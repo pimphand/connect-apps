@@ -1,0 +1,152 @@
+---
+import EmptyState from '@/components/dashboard/EmptyState.astro';
+import ErrorState from '@/components/dashboard/ErrorState.astro';
+import FlashMessage from '@/components/dashboard/FlashMessage.astro';
+import PageHeader from '@/components/dashboard/PageHeader.astro';
+import DashboardLayout from '@/layouts/DashboardLayout.astro';
+import { assertPermission, hasPermission } from '@/lib/auth/rbac';
+import { formatAppDateTime } from '@/lib/datetime';
+import { isAppError } from '@/lib/http/errors';
+import { formatRupiah } from '@/lib/money';
+import { SERVICE_TYPE_LABELS } from '@/lib/order-status';
+import { listFareConfigs } from '@/server/fare.service';
+import { SERVICE_TYPES } from '@/types/orders';
+
+export const prerender = false;
+
+const staff = Astro.locals.staff;
+if (!staff) return Astro.redirect('/login');
+
+assertPermission(staff.role, 'fare:read');
+
+let configs: Awaited<ReturnType<typeof listFareConfigs>> | null = null;
+let loadError: string | null = null;
+
+try {
+  configs = await listFareConfigs();
+} catch (error) {
+  if (!isAppError(error)) throw error;
+  loadError = error.message;
+}
+
+const canEdit = hasPermission(staff.role, 'fare:update');
+const now = new Date();
+
+// listFareConfigs mengurutkan per layanan dengan effective_from terbaru di atas,
+// jadi konfigurasi pertama yang sudah berlaku adalah yang sedang dipakai.
+const activeConfigByService = new Map<string, string>();
+for (const config of configs ?? []) {
+  if (new Date(config.effective_from) > now) continue;
+  if (!activeConfigByService.has(config.service_type)) {
+    activeConfigByService.set(config.service_type, config.id);
+  }
+}
+
+function configStatus(config: { id: string; service_type: string; effective_from: string }): string {
+  if (activeConfigByService.get(config.service_type) === config.id) return 'Sedang berlaku';
+  return new Date(config.effective_from) > now ? 'Terjadwal' : 'Sudah digantikan';
+}
+---
+
+<DashboardLayout title="Pengaturan tarif">
+  <PageHeader
+    title="Pengaturan tarif"
+    description="Tarif hanya dihitung di server memakai konfigurasi aktif. Menambah konfigurasi baru tidak mengubah perhitungan order lama."
+  />
+
+  <FlashMessage />
+
+  {
+    loadError ? (
+      <ErrorState message={loadError} retryHref="/dashboard/settings" />
+    ) : configs && configs.length === 0 ? (
+      <EmptyState
+        title="Belum ada konfigurasi tarif"
+        description="Tanpa konfigurasi tarif, penumpang tidak bisa memesan. Tambahkan konfigurasi untuk setiap layanan."
+      />
+    ) : configs ? (
+      <div class="overflow-x-auto rounded-lg border">
+        <table class="w-full text-sm">
+          <caption class="sr-only">Riwayat konfigurasi tarif</caption>
+          <thead class="bg-muted text-left text-xs text-muted-foreground">
+            <tr>
+              <th scope="col" class="px-3 py-2 font-medium">Layanan</th>
+              <th scope="col" class="px-3 py-2 text-right font-medium">Tarif dasar</th>
+              <th scope="col" class="px-3 py-2 text-right font-medium">Per km</th>
+              <th scope="col" class="px-3 py-2 text-right font-medium">Tarif minimum</th>
+              <th scope="col" class="px-3 py-2 text-right font-medium">Biaya platform</th>
+              <th scope="col" class="px-3 py-2 font-medium">Berlaku mulai</th>
+              <th scope="col" class="px-3 py-2 font-medium">Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            {configs.map((config) => (
+                <tr class="border-t">
+                  <td class="px-3 py-2">{SERVICE_TYPE_LABELS[config.service_type] ?? config.service_type}</td>
+                  <td class="px-3 py-2 text-right tabular-nums">{formatRupiah(config.base_fare)}</td>
+                  <td class="px-3 py-2 text-right tabular-nums">{formatRupiah(config.per_km)}</td>
+                  <td class="px-3 py-2 text-right tabular-nums">{formatRupiah(config.min_fare)}</td>
+                  <td class="px-3 py-2 text-right tabular-nums">{formatRupiah(config.platform_fee)}</td>
+                  <td class="px-3 py-2 text-muted-foreground">{formatAppDateTime(new Date(config.effective_from))}</td>
+                  <td class="px-3 py-2">{configStatus(config)}</td>
+                </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    ) : null
+  }
+
+  {
+    canEdit && (
+      <section class="space-y-3 rounded-lg border bg-card p-4">
+        <h2 class="text-sm font-semibold">Tambah konfigurasi tarif</h2>
+        <p class="text-sm text-muted-foreground">
+          Konfigurasi baru selalu menjadi versi terbaru untuk layanan tersebut mulai tanggal yang dipilih.
+        </p>
+
+        <form method="post" action="/api/dashboard/fares" class="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+          <div class="space-y-1">
+            <label for="service_type" class="text-xs font-medium">Layanan</label>
+            <select id="service_type" name="service_type" class="h-9 w-full rounded-md border bg-background px-2 text-sm">
+              {SERVICE_TYPES.map((service) => (
+                <option value={service}>{SERVICE_TYPE_LABELS[service] ?? service}</option>
+              ))}
+            </select>
+          </div>
+
+          <div class="space-y-1">
+            <label for="base_fare" class="text-xs font-medium">Tarif dasar (Rp)</label>
+            <input id="base_fare" name="base_fare" type="number" min="0" step="1" required class="h-9 w-full rounded-md border bg-background px-2 text-sm" />
+          </div>
+
+          <div class="space-y-1">
+            <label for="per_km" class="text-xs font-medium">Tarif per km (Rp)</label>
+            <input id="per_km" name="per_km" type="number" min="0" step="1" required class="h-9 w-full rounded-md border bg-background px-2 text-sm" />
+          </div>
+
+          <div class="space-y-1">
+            <label for="min_fare" class="text-xs font-medium">Tarif minimum (Rp)</label>
+            <input id="min_fare" name="min_fare" type="number" min="0" step="1" required class="h-9 w-full rounded-md border bg-background px-2 text-sm" />
+          </div>
+
+          <div class="space-y-1">
+            <label for="platform_fee" class="text-xs font-medium">Biaya platform (Rp)</label>
+            <input id="platform_fee" name="platform_fee" type="number" min="0" step="1" required class="h-9 w-full rounded-md border bg-background px-2 text-sm" />
+          </div>
+
+          <div class="space-y-1">
+            <label for="effective_from" class="text-xs font-medium">Berlaku mulai</label>
+            <input id="effective_from" name="effective_from" type="datetime-local" required class="h-9 w-full rounded-md border bg-background px-2 text-sm" />
+          </div>
+
+          <div class="flex items-end">
+            <button type="submit" class="h-9 w-full rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground hover:bg-primary/90">
+              Simpan konfigurasi
+            </button>
+          </div>
+        </form>
+      </section>
+    )
+  }
+</DashboardLayout>

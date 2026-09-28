@@ -1,0 +1,260 @@
+---
+import EmptyState from '@/components/dashboard/EmptyState.astro';
+import ErrorState from '@/components/dashboard/ErrorState.astro';
+import FlashMessage from '@/components/dashboard/FlashMessage.astro';
+import PageHeader from '@/components/dashboard/PageHeader.astro';
+import CancelOrderDialog from '@/components/orders/CancelOrderDialog.vue';
+import AssignDriverDialog from '@/components/orders/AssignDriverDialog.vue';
+import OrderStatusBadge from '@/components/orders/OrderStatusBadge.vue';
+import DashboardLayout from '@/layouts/DashboardLayout.astro';
+import { hasPermission, assertPermission } from '@/lib/auth/rbac';
+import { formatAppDateTime } from '@/lib/datetime';
+import { isAppError } from '@/lib/http/errors';
+import { formatRupiah } from '@/lib/money';
+import {
+  ACTOR_TYPE_LABELS,
+  PAYMENT_METHOD_LABELS,
+  SERVICE_TYPE_LABELS,
+  DRIVER_STATUS_LABELS,
+} from '@/lib/order-status';
+import { orderIdParamSchema } from '@/schemas/orders';
+import { getOrderDetail } from '@/server/order.service';
+
+export const prerender = false;
+
+const staff = Astro.locals.staff;
+if (!staff) return Astro.redirect('/login');
+
+assertPermission(staff.role, 'order:read');
+
+const parsedParams = orderIdParamSchema.safeParse(Astro.params);
+let order: Awaited<ReturnType<typeof getOrderDetail>> | null = null;
+let loadError: string | null = null;
+
+if (!parsedParams.success) {
+  loadError = 'ID order tidak valid.';
+} else {
+  try {
+    order = await getOrderDetail(parsedParams.data.id);
+  } catch (error) {
+    if (!isAppError(error)) throw error;
+    loadError = error.message;
+  }
+}
+
+const canAssign = hasPermission(staff.role, 'order:assign');
+const canCancel = hasPermission(staff.role, 'order:cancel');
+const canNote = hasPermission(staff.role, 'order:note');
+const actionUrl = order ? `/api/dashboard/orders/${order.id}` : '';
+---
+
+<DashboardLayout title={order ? `Order ${order.code}` : 'Order'}>
+  <PageHeader
+    title={order ? `Order ${order.code}` : 'Detail order'}
+    description="Riwayat status, rincian tarif, dan catatan internal untuk penanganan oleh tim ops."
+    crumbs={[
+      { label: 'Order', href: '/dashboard/orders' },
+      ...(order ? [{ label: order.code }] : []),
+    ]}
+  />
+
+  <FlashMessage />
+
+  {
+    loadError || !order ? (
+      <ErrorState message={loadError ?? 'Order tidak ditemukan.'} retryHref="/dashboard/orders" />
+    ) : (
+      <div class="space-y-6">
+        <section class="flex flex-wrap items-center gap-3 rounded-lg border bg-card p-4">
+          <OrderStatusBadge status={order.status} />
+          <p class="text-sm text-muted-foreground">
+            Dibuat {formatAppDateTime(new Date(order.created_at))} · Diperbarui{' '}
+            {formatAppDateTime(new Date(order.updated_at))}
+          </p>
+          <div class="ml-auto flex flex-wrap gap-2">
+            {canAssign && (order.status === 'pending' || order.status === 'searching_driver' || order.status === 'driver_assigned') && (
+              <AssignDriverDialog
+                client:load
+                actionUrl={actionUrl}
+                currentDriverId={order.driver?.id ?? null}
+              />
+            )}
+            {canCancel && order.can_cancel && (
+              <CancelOrderDialog client:load actionUrl={actionUrl} orderCode={order.code} />
+            )}
+          </div>
+        </section>
+
+        <div class="grid gap-4 lg:grid-cols-2">
+          <section class="space-y-3 rounded-lg border bg-card p-4">
+            <h2 class="text-sm font-semibold">Rute</h2>
+            <dl class="space-y-3 text-sm">
+              <div>
+                <dt class="text-xs text-muted-foreground">Jemput</dt>
+                <dd>{order.pickup.address}</dd>
+                <dd class="font-mono text-xs text-muted-foreground">
+                  {order.pickup.lat.toFixed(5)}, {order.pickup.lng.toFixed(5)}
+                </dd>
+              </div>
+              <div>
+                <dt class="text-xs text-muted-foreground">Tujuan</dt>
+                <dd>{order.drop.address}</dd>
+                <dd class="font-mono text-xs text-muted-foreground">
+                  {order.drop.lat.toFixed(5)}, {order.drop.lng.toFixed(5)}
+                </dd>
+              </div>
+              <div>
+                <dt class="text-xs text-muted-foreground">Jarak</dt>
+                <dd class="tabular-nums">{(order.distance_meters / 1000).toFixed(1)} km</dd>
+              </div>
+            </dl>
+          </section>
+
+          <section class="space-y-3 rounded-lg border bg-card p-4">
+            <h2 class="text-sm font-semibold">Tarif dan pembayaran</h2>
+            <dl class="space-y-2 text-sm">
+              <div class="flex justify-between">
+                <dt class="text-muted-foreground">Tarif sebelum diskon</dt>
+                <dd class="tabular-nums">{formatRupiah(order.fare)}</dd>
+              </div>
+              <div class="flex justify-between">
+                <dt class="text-muted-foreground">
+                  Diskon{order.voucher_code ? ` (${order.voucher_code})` : ''}
+                </dt>
+                <dd class="tabular-nums">-{formatRupiah(order.discount)}</dd>
+              </div>
+              <div class="flex justify-between border-t pt-2 font-medium">
+                <dt>Total</dt>
+                <dd class="tabular-nums">{formatRupiah(order.total)}</dd>
+              </div>
+              <div class="flex justify-between">
+                <dt class="text-muted-foreground">Metode bayar</dt>
+                <dd>{PAYMENT_METHOD_LABELS[order.payment_method] ?? order.payment_method}</dd>
+              </div>
+              <div class="flex justify-between">
+                <dt class="text-muted-foreground">Layanan</dt>
+                <dd>{SERVICE_TYPE_LABELS[order.service_type] ?? order.service_type}</dd>
+              </div>
+            </dl>
+
+            {
+              order.cancel && (
+                <div class="rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm">
+                  <p class="font-medium text-destructive">Order dibatalkan</p>
+                  <p class="mt-1 text-muted-foreground">
+                    Alasan: {order.cancel.reason ?? 'tidak dicatat'}
+                  </p>
+                  <p class="text-xs text-muted-foreground">
+                    Oleh {ACTOR_TYPE_LABELS[order.cancel.by ?? ''] ?? order.cancel.by ?? 'sistem'}
+                    {order.cancel.at ? ` pada ${formatAppDateTime(new Date(order.cancel.at))}` : ''}
+                  </p>
+                </div>
+              )
+            }
+          </section>
+
+          <section class="space-y-3 rounded-lg border bg-card p-4">
+            <h2 class="text-sm font-semibold">Penumpang</h2>
+            <p class="text-sm">{order.customer?.name ?? '—'}</p>
+            <p class="text-sm text-muted-foreground">{order.customer?.phone ?? '—'}</p>
+          </section>
+
+          <section class="space-y-3 rounded-lg border bg-card p-4">
+            <h2 class="text-sm font-semibold">Driver</h2>
+            {order.driver ? (
+              <>
+                <p class="text-sm">{order.driver.name}</p>
+                <p class="text-sm text-muted-foreground">
+                  {order.driver.vehicle_type} · {order.driver.plate_number} · {order.driver.phone}
+                </p>
+                <p class="text-xs text-muted-foreground">
+                  {DRIVER_STATUS_LABELS[order.driver.status] ?? order.driver.status} ·{' '}
+                  {order.driver.is_online ? 'online' : 'offline'}
+                </p>
+                <a
+                  class="text-sm underline-offset-4 hover:underline"
+                  href={`/dashboard/drivers/${order.driver.id}`}
+                >
+                  Buka profil driver
+                </a>
+              </>
+            ) : (
+              <p class="text-sm text-muted-foreground">Belum ada driver yang ditugaskan.</p>
+            )}
+          </section>
+        </div>
+
+        <section class="space-y-3">
+          <h2 class="text-sm font-semibold">Riwayat status</h2>
+          <ol class="space-y-3 border-l pl-4">
+            {order.timeline.map((event) => (
+              <li class="relative">
+                <span class="absolute -left-[21px] top-1.5 size-2 rounded-full bg-primary" aria-hidden="true" />
+                <p class="text-sm">
+                  <span class="font-medium">
+                    {event.from_status ? 'Perubahan status' : 'Order dibuat'}
+                  </span>{' '}
+                  <span class="text-muted-foreground">
+                    oleh {ACTOR_TYPE_LABELS[event.actor_type] ?? event.actor_type}
+                    {event.actor_name ? ` (${event.actor_name})` : ''}
+                  </span>
+                </p>
+                <p class="text-xs text-muted-foreground">
+                  {formatAppDateTime(new Date(event.created_at))}
+                  {event.note ? ` · ${event.note}` : ''}
+                </p>
+              </li>
+            ))}
+          </ol>
+        </section>
+
+        <section class="space-y-3">
+          <h2 class="text-sm font-semibold">Catatan internal</h2>
+
+          {order.notes.length === 0 ? (
+            <EmptyState
+              title="Belum ada catatan internal"
+              description="Catatan membantu tim lain memahami penanganan order ini. Hanya staff yang bisa melihatnya."
+            />
+          ) : (
+            <ul class="space-y-2">
+              {order.notes.map((note) => (
+                <li class="rounded-md border bg-card p-3 text-sm">
+                  <p>{note.body}</p>
+                  <p class="mt-1 text-xs text-muted-foreground">
+                    {note.staff_name} · {formatAppDateTime(new Date(note.created_at))}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          )}
+
+          {canNote && (
+            <form method="post" action={actionUrl} class="space-y-2 rounded-lg border bg-card p-3">
+              <input type="hidden" name="action" value="note" />
+              <label for="note-body" class="text-sm font-medium">
+                Tambah catatan
+              </label>
+              <textarea
+                id="note-body"
+                name="body"
+                rows="3"
+                required
+                minlength="3"
+                maxlength="1000"
+                placeholder="Contoh: penumpang minta dijemput di lobi gedung B"
+                class="w-full rounded-md border bg-background px-3 py-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/40"
+              ></textarea>
+              <button
+                type="submit"
+                class="h-9 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground hover:bg-primary/90"
+              >
+                Simpan catatan
+              </button>
+            </form>
+          )}
+        </section>
+      </div>
+    )
+  }
+</DashboardLayout>

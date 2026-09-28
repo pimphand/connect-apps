@@ -1,0 +1,39 @@
+---
+import '@/styles/globals.css';
+
+import DashboardShell from '@/components/dashboard/DashboardShell.vue';
+import { env } from '@/env';
+import { ROLE_LABELS } from '@/lib/auth/rbac';
+import { visibleNavItems } from '@/lib/navigation';
+
+import BaseLayout from './BaseLayout.astro';
+
+interface Props {
+  title: string;
+}
+
+const { title } = Astro.props;
+const staff = Astro.locals.staff;
+
+// Middleware sudah menjaga /dashboard/*; ini jaring pengaman kedua kalau layout dipakai di tempat lain.
+if (!staff) {
+  return Astro.redirect('/login');
+}
+
+const navItems = visibleNavItems(staff.role, Astro.url.pathname);
+---
+
+<BaseLayout title={title}>
+  <DashboardShell
+    client:load
+    items={navItems}
+    staff={{ name: staff.name, email: staff.email, role: staff.role }}
+    roleLabel={ROLE_LABELS[staff.role]}
+    appName={env.PUBLIC_APP_NAME}
+    city={env.DEFAULT_CITY}
+  >
+    <main class="flex flex-col gap-6 p-4 md:p-6">
+      <slot />
+    </main>
+  </DashboardShell>
+</BaseLayout>

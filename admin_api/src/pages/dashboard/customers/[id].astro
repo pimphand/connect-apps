@@ -1,0 +1,213 @@
+---
+import ErrorState from '@/components/dashboard/ErrorState.astro';
+import FlashMessage from '@/components/dashboard/FlashMessage.astro';
+import PageHeader from '@/components/dashboard/PageHeader.astro';
+import OrderStatusBadge from '@/components/orders/OrderStatusBadge.vue';
+import DashboardLayout from '@/layouts/DashboardLayout.astro';
+import { assertPermission, hasPermission } from '@/lib/auth/rbac';
+import { formatAppDateTime } from '@/lib/datetime';
+import { isAppError } from '@/lib/http/errors';
+import { formatRupiah } from '@/lib/money';
+import { USER_STATUS_LABELS } from '@/lib/order-status';
+import { getCustomerDetail } from '@/server/customer.service';
+import { listOrders } from '@/server/order.service';
+import { listWalletLedger } from '@/server/payment.service';
+
+export const prerender = false;
+
+const staff = Astro.locals.staff;
+if (!staff) return Astro.redirect('/login');
+
+assertPermission(staff.role, 'user:read');
+
+const userId = Astro.params.id ?? '';
+
+let customer: Awaited<ReturnType<typeof getCustomerDetail>> | null = null;
+let history: Awaited<ReturnType<typeof listOrders>> | null = null;
+let ledger: Awaited<ReturnType<typeof listWalletLedger>> | null = null;
+let loadError: string | null = null;
+
+try {
+  customer = await getCustomerDetail(userId);
+  [history, ledger] = await Promise.all([
+    listOrders({ scopeCustomerId: userId, limit: 10 }),
+    listWalletLedger({ userId, limit: 10 }),
+  ]);
+} catch (error) {
+  if (!isAppError(error)) throw error;
+  loadError = error.message;
+}
+
+const canBlock = hasPermission(staff.role, 'user:block');
+---
+
+<DashboardLayout title={customer ? `Penumpang ${customer.name}` : 'Penumpang'}>
+  <PageHeader
+    title={customer ? customer.name : 'Detail penumpang'}
+    description="Riwayat order terakhir, mutasi saldo ConnectPay, dan status akun."
+    crumbs={[
+      { label: 'Penumpang', href: '/dashboard/customers' },
+      ...(customer ? [{ label: customer.name }] : []),
+    ]}
+  />
+
+  <FlashMessage />
+
+  {
+    loadError || !customer ? (
+      <ErrorState
+        message={loadError ?? 'Penumpang tidak ditemukan.'}
+        retryHref="/dashboard/customers"
+      />
+    ) : (
+      <div class="space-y-6">
+        <section class="grid gap-4 rounded-lg border bg-card p-4 sm:grid-cols-2 xl:grid-cols-4">
+          <div>
+            <p class="text-xs text-muted-foreground">Status akun</p>
+            <p class="text-sm font-medium">{USER_STATUS_LABELS[customer.status] ?? customer.status}</p>
+          </div>
+          <div>
+            <p class="text-xs text-muted-foreground">Email</p>
+            <p class="text-sm">{customer.email}</p>
+          </div>
+          <div>
+            <p class="text-xs text-muted-foreground">Telepon</p>
+            <p class="text-sm">{customer.phone}</p>
+          </div>
+          <div>
+            <p class="text-xs text-muted-foreground">Saldo ConnectPay</p>
+            <p class="text-sm tabular-nums">{formatRupiah(customer.balance)}</p>
+          </div>
+          <div>
+            <p class="text-xs text-muted-foreground">Total order</p>
+            <p class="text-sm tabular-nums">{customer.total_orders}</p>
+          </div>
+          <div>
+            <p class="text-xs text-muted-foreground">Order selesai</p>
+            <p class="text-sm tabular-nums">{customer.completed_orders}</p>
+          </div>
+          <div>
+            <p class="text-xs text-muted-foreground">Order dibatalkan</p>
+            <p class="text-sm tabular-nums">{customer.cancelled_orders}</p>
+          </div>
+          <div>
+            <p class="text-xs text-muted-foreground">Total belanja</p>
+            <p class="text-sm tabular-nums">{formatRupiah(customer.total_spend)}</p>
+          </div>
+        </section>
+
+        <section class="space-y-3">
+          <h2 class="text-sm font-semibold">Riwayat order terakhir</h2>
+          {history && history.items.length > 0 ? (
+            <div class="overflow-x-auto rounded-lg border">
+              <table class="w-full text-sm">
+                <caption class="sr-only">Riwayat order penumpang</caption>
+                <thead class="bg-muted text-left text-xs text-muted-foreground">
+                  <tr>
+                    <th scope="col" class="px-3 py-2 font-medium">Kode</th>
+                    <th scope="col" class="px-3 py-2 font-medium">Status</th>
+                    <th scope="col" class="px-3 py-2 text-right font-medium">Total</th>
+                    <th scope="col" class="px-3 py-2 font-medium">Dibuat</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {history.items.map((order) => (
+                    <tr class="border-t">
+                      <td class="px-3 py-2 font-mono text-xs">
+                        <a class="underline-offset-4 hover:underline" href={`/dashboard/orders/${order.id}`}>
+                          {order.code}
+                        </a>
+                      </td>
+                      <td class="px-3 py-2"><OrderStatusBadge status={order.status} /></td>
+                      <td class="px-3 py-2 text-right tabular-nums">{formatRupiah(order.total)}</td>
+                      <td class="px-3 py-2 text-muted-foreground">
+                        {formatAppDateTime(new Date(order.created_at))}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <p class="rounded-lg border border-dashed px-4 py-6 text-sm text-muted-foreground">
+              Penumpang ini belum pernah membuat order.
+            </p>
+          )}
+        </section>
+
+        <section class="space-y-3">
+          <h2 class="text-sm font-semibold">Mutasi saldo ConnectPay</h2>
+          {ledger && ledger.items.length > 0 ? (
+            <ul class="divide-y rounded-lg border bg-card text-sm">
+              {ledger.items.map((entry) => (
+                <li class="flex items-center justify-between px-3 py-2">
+                  <span>
+                    {entry.reason}
+                    <span class="ml-2 text-xs text-muted-foreground">
+                      {formatAppDateTime(new Date(entry.created_at))}
+                    </span>
+                  </span>
+                  <span class="flex items-center gap-3 tabular-nums">
+                    <span class={entry.delta < 0 ? 'text-destructive' : 'text-success'}>
+                      {entry.delta < 0 ? '-' : '+'}
+                      {formatRupiah(Math.abs(entry.delta))}
+                    </span>
+                    <span class="text-xs text-muted-foreground">Saldo {formatRupiah(entry.balance_after)}</span>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p class="rounded-lg border border-dashed px-4 py-6 text-sm text-muted-foreground">
+              Belum ada mutasi saldo untuk penumpang ini.
+            </p>
+          )}
+        </section>
+
+        {canBlock && (
+          <section class="space-y-3 rounded-lg border bg-card p-4">
+            <h2 class="text-sm font-semibold">
+              {customer.status === 'blocked' ? 'Buka blokir akun' : 'Blokir akun'}
+            </h2>
+            <p class="text-sm text-muted-foreground">
+              {customer.status === 'blocked'
+                ? 'Penumpang bisa masuk dan memesan lagi setelah blokir dibuka.'
+                : 'Penumpang tidak bisa masuk atau memesan selama diblokir. Alasan wajib diisi.'}
+            </p>
+
+            <form method="post" action={`/api/dashboard/customers/${customer.id}`} class="space-y-2">
+              <input type="hidden" name="action" value={customer.status === 'blocked' ? 'unblock' : 'block'} />
+              {customer.status !== 'blocked' && (
+                <>
+                  <label for="block-reason" class="text-sm font-medium">
+                    Alasan
+                  </label>
+                  <input
+                    id="block-reason"
+                    name="reason"
+                    required
+                    minlength="5"
+                    maxlength="280"
+                    placeholder="Contoh: penyalahgunaan promo berulang"
+                    class="h-9 w-full rounded-md border bg-background px-3 text-sm"
+                  />
+                </>
+              )}
+              <button
+                type="submit"
+                class:list={[
+                  'h-9 rounded-md px-4 text-sm font-medium',
+                  customer.status === 'blocked'
+                    ? 'bg-primary text-primary-foreground hover:bg-primary/90'
+                    : 'border border-destructive/50 text-destructive hover:bg-destructive/10',
+                ]}
+              >
+                {customer.status === 'blocked' ? 'Buka blokir akun' : 'Blokir akun'}
+              </button>
+            </form>
+          </section>
+        )}
+      </div>
+    )
+  }
+</DashboardLayout>

@@ -1,0 +1,221 @@
+---
+import EmptyState from '@/components/dashboard/EmptyState.astro';
+import ErrorState from '@/components/dashboard/ErrorState.astro';
+import FlashMessage from '@/components/dashboard/FlashMessage.astro';
+import PageHeader from '@/components/dashboard/PageHeader.astro';
+import DashboardLayout from '@/layouts/DashboardLayout.astro';
+import { assertPermission, hasPermission } from '@/lib/auth/rbac';
+import { formatAppDateTime } from '@/lib/datetime';
+import { isAppError } from '@/lib/http/errors';
+import { formatRupiah } from '@/lib/money';
+import { VOUCHER_TYPE_LABELS } from '@/lib/order-status';
+import { voucherListQuerySchema } from '@/schemas/vouchers';
+import { listVouchers } from '@/server/voucher.service';
+
+export const prerender = false;
+
+const staff = Astro.locals.staff;
+if (!staff) return Astro.redirect('/login');
+
+assertPermission(staff.role, 'voucher:read');
+
+const parsed = voucherListQuerySchema.safeParse(Object.fromEntries(Astro.url.searchParams.entries()));
+
+let vouchers: Awaited<ReturnType<typeof listVouchers>> | null = null;
+let loadError: string | null = null;
+
+if (parsed.success) {
+  try {
+    vouchers = await listVouchers({
+      isActive: parsed.data.active,
+      search: parsed.data.search,
+      cursor: parsed.data.cursor,
+      limit: parsed.data.limit,
+    });
+  } catch (error) {
+    if (!isAppError(error)) throw error;
+    loadError = error.message;
+  }
+} else {
+  loadError = 'Filter yang dikirim tidak valid. Reset filter lalu coba lagi.';
+}
+
+const canManage = hasPermission(staff.role, 'voucher:create');
+const now = new Date();
+---
+
+<DashboardLayout title="Voucher">
+  <PageHeader
+    title="Voucher"
+    description="Kode diskon yang bisa dipakai penumpang. Kuota dan masa berlaku dicek di server setiap kali order dibuat."
+  />
+
+  <FlashMessage />
+
+  <form method="get" class="grid gap-3 rounded-lg border bg-card p-3 sm:grid-cols-3">
+    <div class="space-y-1">
+      <label for="search" class="text-xs font-medium">Cari kode</label>
+      <input
+        id="search"
+        name="search"
+        type="search"
+        value={parsed.success ? (parsed.data.search ?? '') : ''}
+        placeholder="Contoh: HEMAT"
+        class="h-9 w-full rounded-md border bg-background px-2 text-sm"
+      />
+    </div>
+    <div class="space-y-1">
+      <label for="active" class="text-xs font-medium">Status</label>
+      <select id="active" name="active" class="h-9 w-full rounded-md border bg-background px-2 text-sm">
+        <option value="">Semua</option>
+        <option value="true" selected={parsed.success && parsed.data.active === true}>Aktif</option>
+        <option value="false" selected={parsed.success && parsed.data.active === false}>Nonaktif</option>
+      </select>
+    </div>
+    <div class="flex items-end gap-2">
+      <button type="submit" class="h-9 flex-1 rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground hover:bg-primary/90">
+        Terapkan filter
+      </button>
+      <a href="/dashboard/vouchers" class="flex h-9 items-center rounded-md border px-3 text-sm hover:bg-accent">
+        Reset
+      </a>
+    </div>
+  </form>
+
+  {
+    loadError ? (
+      <ErrorState message={loadError} retryHref="/dashboard/vouchers" />
+    ) : vouchers && vouchers.items.length === 0 ? (
+      <EmptyState
+        title="Belum ada voucher"
+        description="Buat voucher pertama untuk mendorong penumpang mencoba layanan ini."
+      />
+    ) : vouchers ? (
+      <div class="overflow-x-auto rounded-lg border">
+        <table class="w-full text-sm">
+          <caption class="sr-only">Daftar voucher</caption>
+          <thead class="bg-muted text-left text-xs text-muted-foreground">
+            <tr>
+              <th scope="col" class="px-3 py-2 font-medium">Kode</th>
+              <th scope="col" class="px-3 py-2 font-medium">Diskon</th>
+              <th scope="col" class="px-3 py-2 text-right font-medium">Minimum</th>
+              <th scope="col" class="px-3 py-2 text-right font-medium">Kuota</th>
+              <th scope="col" class="px-3 py-2 font-medium">Masa berlaku</th>
+              <th scope="col" class="px-3 py-2 font-medium">Status</th>
+              {canManage && <th scope="col" class="px-3 py-2 font-medium">Aksi</th>}
+            </tr>
+          </thead>
+          <tbody>
+            {vouchers.items.map((voucher) => (
+              <tr class="border-t">
+                <td class="px-3 py-2 font-mono text-xs">{voucher.code}</td>
+                <td class="px-3 py-2">
+                  {voucher.type === 'percent'
+                    ? `${voucher.value}%${voucher.max_discount ? ` (maks ${formatRupiah(voucher.max_discount)})` : ''}`
+                    : formatRupiah(voucher.value)}
+                  <span class="block text-xs text-muted-foreground">
+                    {VOUCHER_TYPE_LABELS[voucher.type] ?? voucher.type}
+                  </span>
+                </td>
+                <td class="px-3 py-2 text-right tabular-nums">{formatRupiah(voucher.min_fare)}</td>
+                <td class="px-3 py-2 text-right tabular-nums">
+                  {voucher.used_count}/{voucher.quota}
+                </td>
+                <td class="px-3 py-2 text-muted-foreground">
+                  {formatAppDateTime(new Date(voucher.starts_at))} —{' '}
+                  {formatAppDateTime(new Date(voucher.ends_at))}
+                  {now > new Date(voucher.ends_at) && (
+                    <span class="block text-xs text-destructive">Sudah kedaluwarsa</span>
+                  )}
+                </td>
+                <td class="px-3 py-2">{voucher.is_active ? 'Aktif' : 'Nonaktif'}</td>
+                {canManage && (
+                  <td class="px-3 py-2">
+                    <form method="post" action={`/api/dashboard/vouchers/${voucher.id}`}>
+                      <input type="hidden" name="is_active" value={voucher.is_active ? 'false' : 'true'} />
+                      <button type="submit" class="h-8 rounded-md border px-3 text-xs hover:bg-accent">
+                        {voucher.is_active ? 'Nonaktifkan' : 'Aktifkan'}
+                      </button>
+                    </form>
+                  </td>
+                )}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    ) : null
+  }
+
+  {
+    canManage && (
+      <details class="rounded-lg border bg-card p-4">
+        <summary class="cursor-pointer text-sm font-semibold">Buat voucher baru</summary>
+
+        <form method="post" action="/api/dashboard/vouchers" class="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          <div class="space-y-1">
+            <label for="code" class="text-xs font-medium">Kode</label>
+            <input id="code" name="code" required minlength="3" maxlength="32" class="h-9 w-full rounded-md border bg-background px-2 text-sm" />
+          </div>
+
+          <div class="space-y-1 sm:col-span-2 xl:col-span-3">
+            <label for="description" class="text-xs font-medium">Deskripsi</label>
+            <input id="description" name="description" required minlength="5" maxlength="140" class="h-9 w-full rounded-md border bg-background px-2 text-sm" />
+          </div>
+
+          <div class="space-y-1">
+            <label for="type" class="text-xs font-medium">Tipe diskon</label>
+            <select id="type" name="type" class="h-9 w-full rounded-md border bg-background px-2 text-sm">
+              <option value="fixed">Potongan tetap (Rp)</option>
+              <option value="percent">Persentase (%)</option>
+            </select>
+          </div>
+
+          <div class="space-y-1">
+            <label for="value" class="text-xs font-medium">Nilai</label>
+            <input id="value" name="value" type="number" min="0" step="1" required class="h-9 w-full rounded-md border bg-background px-2 text-sm" />
+          </div>
+
+          <div class="space-y-1">
+            <label for="max_discount" class="text-xs font-medium">Maksimum diskon (opsional)</label>
+            <input id="max_discount" name="max_discount" type="number" min="0" step="1" class="h-9 w-full rounded-md border bg-background px-2 text-sm" />
+          </div>
+
+          <div class="space-y-1">
+            <label for="min_fare" class="text-xs font-medium">Minimum transaksi</label>
+            <input id="min_fare" name="min_fare" type="number" min="0" step="1" required value="0" class="h-9 w-full rounded-md border bg-background px-2 text-sm" />
+          </div>
+
+          <div class="space-y-1">
+            <label for="quota" class="text-xs font-medium">Kuota</label>
+            <input id="quota" name="quota" type="number" min="1" step="1" required value="100" class="h-9 w-full rounded-md border bg-background px-2 text-sm" />
+          </div>
+
+          <div class="space-y-1">
+            <label for="starts_at" class="text-xs font-medium">Mulai berlaku</label>
+            <input id="starts_at" name="starts_at" type="datetime-local" required class="h-9 w-full rounded-md border bg-background px-2 text-sm" />
+          </div>
+
+          <div class="space-y-1">
+            <label for="ends_at" class="text-xs font-medium">Berakhir</label>
+            <input id="ends_at" name="ends_at" type="datetime-local" required class="h-9 w-full rounded-md border bg-background px-2 text-sm" />
+          </div>
+
+          <div class="space-y-1">
+            <label for="is_active" class="text-xs font-medium">Status</label>
+            <select id="is_active" name="is_active" class="h-9 w-full rounded-md border bg-background px-2 text-sm">
+              <option value="true">Aktif</option>
+              <option value="false">Nonaktif</option>
+            </select>
+          </div>
+
+          <div class="flex items-end">
+            <button type="submit" class="h-9 w-full rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground hover:bg-primary/90">
+              Simpan voucher
+            </button>
+          </div>
+        </form>
+      </details>
+    )
+  }
+</DashboardLayout>

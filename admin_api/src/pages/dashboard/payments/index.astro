@@ -1,0 +1,188 @@
+---
+import EmptyState from '@/components/dashboard/EmptyState.astro';
+import ErrorState from '@/components/dashboard/ErrorState.astro';
+import FlashMessage from '@/components/dashboard/FlashMessage.astro';
+import PageHeader from '@/components/dashboard/PageHeader.astro';
+import DashboardLayout from '@/layouts/DashboardLayout.astro';
+import { assertPermission, hasPermission } from '@/lib/auth/rbac';
+import { formatAppDateTime } from '@/lib/datetime';
+import { isAppError } from '@/lib/http/errors';
+import { formatRupiah } from '@/lib/money';
+import { PAYMENT_METHOD_LABELS, PAYMENT_STATUS_LABELS } from '@/lib/order-status';
+import { paymentListQuerySchema } from '@/schemas/payments';
+import { listPayments } from '@/server/payment.service';
+
+export const prerender = false;
+
+const staff = Astro.locals.staff;
+if (!staff) return Astro.redirect('/login');
+
+assertPermission(staff.role, 'payment:read');
+
+const parsed = paymentListQuerySchema.safeParse(Object.fromEntries(Astro.url.searchParams.entries()));
+
+let payments: Awaited<ReturnType<typeof listPayments>> | null = null;
+let loadError: string | null = null;
+
+if (parsed.success) {
+  try {
+    payments = await listPayments({
+      status: parsed.data.status,
+      method: parsed.data.method,
+      cursor: parsed.data.cursor,
+      limit: parsed.data.limit,
+    });
+  } catch (error) {
+    if (!isAppError(error)) throw error;
+    loadError = error.message;
+  }
+} else {
+  loadError = 'Filter yang dikirim tidak valid. Reset filter lalu coba lagi.';
+}
+
+const canRefund = hasPermission(staff.role, 'refund:approve');
+---
+
+<DashboardLayout title="Pembayaran">
+  <PageHeader
+    title="Pembayaran"
+    description="Transaksi ConnectPay dan tunai. Refund hanya bisa dijalankan oleh role Finance atau Admin."
+  />
+
+  <FlashMessage />
+
+  <form method="get" class="grid gap-3 rounded-lg border bg-card p-3 sm:grid-cols-3">
+    <div class="space-y-1">
+      <label for="status" class="text-xs font-medium">Status transaksi</label>
+      <select id="status" name="status" class="h-9 w-full rounded-md border bg-background px-2 text-sm">
+        <option value="">Semua status</option>
+        {
+          (['pending', 'paid', 'failed', 'refunded'] as const).map((status) => (
+            <option value={status} selected={parsed.success && parsed.data.status === status}>
+              {PAYMENT_STATUS_LABELS[status]}
+            </option>
+          ))
+        }
+      </select>
+    </div>
+
+    <div class="space-y-1">
+      <label for="method" class="text-xs font-medium">Metode</label>
+      <select id="method" name="method" class="h-9 w-full rounded-md border bg-background px-2 text-sm">
+        <option value="">Semua metode</option>
+        {
+          (['cash', 'connectpay'] as const).map((method) => (
+            <option value={method} selected={parsed.success && parsed.data.method === method}>
+              {PAYMENT_METHOD_LABELS[method]}
+            </option>
+          ))
+        }
+      </select>
+    </div>
+
+    <div class="flex items-end gap-2">
+      <button type="submit" class="h-9 flex-1 rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground hover:bg-primary/90">
+        Terapkan filter
+      </button>
+      <a href="/dashboard/payments" class="flex h-9 items-center rounded-md border px-3 text-sm hover:bg-accent">
+        Reset
+      </a>
+    </div>
+  </form>
+
+  {
+    loadError ? (
+      <ErrorState message={loadError} retryHref="/dashboard/payments" />
+    ) : payments && payments.items.length === 0 ? (
+      <EmptyState
+        title="Belum ada transaksi dengan filter ini"
+        description="Coba longgarkan filter status atau metode pembayaran."
+        actionLabel="Reset filter"
+        actionHref="/dashboard/payments"
+      />
+    ) : payments ? (
+      <div class="space-y-3">
+        <div class="overflow-x-auto rounded-lg border">
+          <table class="w-full text-sm">
+            <caption class="sr-only">Daftar pembayaran</caption>
+            <thead class="bg-muted text-left text-xs text-muted-foreground">
+              <tr>
+                <th scope="col" class="px-3 py-2 font-medium">Order</th>
+                <th scope="col" class="px-3 py-2 font-medium">Metode</th>
+                <th scope="col" class="px-3 py-2 text-right font-medium">Nilai</th>
+                <th scope="col" class="px-3 py-2 font-medium">Status</th>
+                <th scope="col" class="px-3 py-2 font-medium">Dibayar</th>
+                <th scope="col" class="px-3 py-2 font-medium">Dibuat</th>
+                {canRefund && <th scope="col" class="px-3 py-2 font-medium">Refund</th>}
+              </tr>
+            </thead>
+            <tbody>
+              {payments.items.map((payment) => (
+                <tr class="border-t align-top">
+                  <td class="px-3 py-2 font-mono text-xs">
+                    <a class="underline-offset-4 hover:underline" href={`/dashboard/orders/${payment.order_id}`}>
+                      {payment.order_code ?? payment.order_id}
+                    </a>
+                  </td>
+                  <td class="px-3 py-2">{PAYMENT_METHOD_LABELS[payment.method] ?? payment.method}</td>
+                  <td class="px-3 py-2 text-right tabular-nums">{formatRupiah(payment.amount)}</td>
+                  <td class="px-3 py-2">
+                    {PAYMENT_STATUS_LABELS[payment.status] ?? payment.status}
+                    {payment.refund_amount !== null && (
+                      <span class="block text-xs text-muted-foreground">
+                        Refund {formatRupiah(payment.refund_amount)}
+                      </span>
+                    )}
+                  </td>
+                  <td class="px-3 py-2 text-muted-foreground">
+                    {payment.paid_at ? formatAppDateTime(new Date(payment.paid_at)) : '—'}
+                  </td>
+                  <td class="px-3 py-2 text-muted-foreground">
+                    {formatAppDateTime(new Date(payment.created_at))}
+                  </td>
+                  {canRefund && (
+                    <td class="px-3 py-2">
+                      {payment.status === 'paid' ? (
+                        <form method="post" action={`/api/dashboard/payments/${payment.id}`} class="space-y-1">
+                          <label class="sr-only" for={`refund-reason-${payment.id}`}>
+                            Alasan refund untuk order {payment.order_code}
+                          </label>
+                          <input
+                            id={`refund-reason-${payment.id}`}
+                            name="reason"
+                            required
+                            minlength="5"
+                            maxlength="280"
+                            placeholder="Alasan refund"
+                            class="h-8 w-52 rounded-md border bg-background px-2 text-xs"
+                          />
+                          <button
+                            type="submit"
+                            class="h-8 rounded-md border border-destructive/50 px-3 text-xs text-destructive hover:bg-destructive/10"
+                          >
+                            Proses refund penuh
+                          </button>
+                        </form>
+                      ) : (
+                        <span class="text-xs text-muted-foreground">Tidak bisa direfund</span>
+                      )}
+                    </td>
+                  )}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        {payments.nextCursor && (
+          <a
+            href={`/dashboard/payments?${new URLSearchParams({ ...Object.fromEntries(Astro.url.searchParams), cursor: payments.nextCursor }).toString()}`}
+            class="inline-flex h-8 items-center rounded-md border px-3 text-sm hover:bg-accent"
+          >
+            Muat berikutnya
+          </a>
+        )}
+      </div>
+    ) : null
+  }
+</DashboardLayout>

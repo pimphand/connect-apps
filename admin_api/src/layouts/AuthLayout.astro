@@ -1,0 +1,44 @@
+---
+import '@/styles/globals.css';
+
+import { env } from '@/env';
+
+import BaseLayout from './BaseLayout.astro';
+
+interface Props {
+  title: string;
+  heading: string;
+  description: string;
+}
+
+const { title, heading, description } = Astro.props;
+---
+
+<BaseLayout title={title}>
+  <div class="grid min-h-screen lg:grid-cols-2">
+    <div class="flex items-center justify-center px-4 py-10">
+      <div class="w-full max-w-sm space-y-6">
+        <div class="space-y-1">
+          <p class="text-sm font-medium text-muted-foreground">{env.PUBLIC_APP_NAME} Admin</p>
+          <h1 class="text-xl font-semibold tracking-tight">{heading}</h1>
+          <p class="text-sm text-muted-foreground">{description}</p>
+        </div>
+        <slot />
+      </div>
+    </div>
+
+    <aside class="hidden bg-primary/10 p-10 lg:flex lg:flex-col lg:justify-between">
+      <div class="text-sm font-medium text-primary">{env.PUBLIC_APP_NAME}</div>
+      <div class="space-y-3">
+        <p class="text-lg font-semibold">Panel operasional harian</p>
+        <p class="max-w-sm text-sm text-muted-foreground">
+          Pantau order, verifikasi driver, dan tangani pembayaran dari satu tempat. Semua aksi
+          tercatat di audit log.
+        </p>
+      </div>
+      <p class="text-xs text-muted-foreground">
+        Zona waktu {env.PUBLIC_TZ} · Kota {env.DEFAULT_CITY}
+      </p>
+    </aside>
+  </div>
+</BaseLayout>

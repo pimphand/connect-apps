@@ -1,0 +1,24 @@
+# Rahasia — jangan pernah di-commit (safety net, sudah juga di .gitignore tiap app)
+.env
+.env.*
+!.env.example
+
+# Artefak build / dependensi
+node_modules/
+dist/
+.astro/
+coverage/
+build/
+.dart_tool/
+.gradle/
+
+# Log & sistem
+*.log
+.DS_Store
+
+# State tooling AI (bukan bagian proyek)
+.freebuff/
+
+# Editor
+.idea/
+*.swp

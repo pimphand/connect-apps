@@ -1,0 +1,80 @@
+{
+  "name": "connect-admin",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20.12"
+  },
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build",
+    "preview": "astro preview",
+    "start": "node ./dist/server/entry.mjs",
+    "astro": "astro",
+    "check": "astro check",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:e2e": "playwright test",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "drizzle-kit migrate",
+    "db:seed": "tsx src/db/seed.ts",
+    "db:check-wallet": "tsx scripts/check-wallet-integrity.ts",
+    "staff:create": "tsx scripts/create-staff.ts",
+    "driver:token": "tsx scripts/issue-driver-token.ts"
+  },
+  "dependencies": {
+    "@astrojs/node": "^9.4.0",
+    "@astrojs/vue": "^5.1.0",
+    "@date-fns/tz": "^1.5.0",
+    "@lucide/vue": "^1.48.0",
+    "@node-rs/argon2": "^2.0.2",
+    "@tanstack/vue-table": "^8.21.3",
+    "@vee-validate/zod": "^4.15.0",
+    "@vueuse/core": "^15.0.0",
+    "astro": "^5.14.0",
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
+    "date-fns": "^4.1.0",
+    "drizzle-orm": "^0.44.0",
+    "jose": "^6.0.10",
+    "pg": "^8.23.0",
+    "reka-ui": "^2.10.5",
+    "shadcn-vue": "^2.8.2",
+    "tailwind-merge": "^2.6.1",
+    "tw-animate-css": "^1.4.0",
+    "vee-validate": "^4.15.0",
+    "vue": "^3.5.13",
+    "vue-sonner": "^2.0.9",
+    "zod": "^3.24.1"
+  },
+  "devDependencies": {
+    "@astrojs/check": "^0.9.4",
+    "@eslint/js": "^9.39.5",
+    "@playwright/test": "^1.50.0",
+    "@tailwindcss/vite": "^4.1.0",
+    "@types/node": "^22.10.0",
+    "@types/pg": "^8.23.1",
+    "@vitest/coverage-v8": "^3.0.0",
+    "drizzle-kit": "^0.31.0",
+    "eslint": "^9.18.0",
+    "eslint-plugin-vue": "^9.32.0",
+    "prettier": "^3.4.2",
+    "prettier-plugin-astro": "^0.14.1",
+    "tailwindcss": "^4.1.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.7.0",
+    "typescript-eslint": "^8.20.0",
+    "vitest": "^3.0.0"
+  },
+  "trustedDependencies": [
+    "esbuild",
+    "sharp",
+    "vue-demi"
+  ],
+  "overrides": {
+    "vite": "^6.4.3"
+  }
+}

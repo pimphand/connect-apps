@@ -1,0 +1,69 @@
+---
+import AuthLayout from '@/layouts/AuthLayout.astro';
+import { errorMessage } from '@/lib/flash';
+
+export const prerender = false;
+
+// Sudah login? Langsung ke dashboard.
+if (Astro.locals.staff) {
+  return Astro.redirect('/dashboard');
+}
+
+const nextParam = Astro.url.searchParams.get('next') ?? '/dashboard';
+const next = nextParam.startsWith('/') && !nextParam.startsWith('//') ? nextParam : '/dashboard';
+const errorCode = Astro.url.searchParams.get('error');
+---
+
+<AuthLayout
+  title="Masuk"
+  heading="Masuk ke panel admin"
+  description="Gunakan akun staff yang diberikan admin. Tidak ada pendaftaran mandiri."
+>
+  {
+    errorCode && (
+      <p role="alert" class="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+        {errorMessage(errorCode)}
+      </p>
+    )
+  }
+
+  <form method="post" action="/api/auth/login" class="space-y-4">
+    <input type="hidden" name="next" value={next} />
+
+    <div class="space-y-1.5">
+      <label for="email" class="text-sm font-medium">Email</label>
+      <input
+        id="email"
+        name="email"
+        type="email"
+        required
+        autocomplete="username"
+        class="h-9 w-full rounded-md border bg-background px-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/40"
+      />
+    </div>
+
+    <div class="space-y-1.5">
+      <label for="password" class="text-sm font-medium">Kata sandi</label>
+      <input
+        id="password"
+        name="password"
+        type="password"
+        required
+        autocomplete="current-password"
+        class="h-9 w-full rounded-md border bg-background px-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/40"
+      />
+    </div>
+
+    <button
+      type="submit"
+      class="h-9 w-full rounded-md bg-primary text-sm font-medium text-primary-foreground hover:bg-primary/90"
+    >
+      Masuk
+    </button>
+  </form>
+
+  <p class="text-xs text-muted-foreground">
+    Akun dashboard dibuat lewat CLI (<code class="font-mono">bun run staff:create</code>). Hubungi admin
+    kalau Anda belum punya akses.
+  </p>
+</AuthLayout>

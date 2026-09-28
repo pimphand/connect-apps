@@ -1,0 +1,220 @@
+---
+import EmptyState from '@/components/dashboard/EmptyState.astro';
+import ErrorState from '@/components/dashboard/ErrorState.astro';
+import FlashMessage from '@/components/dashboard/FlashMessage.astro';
+import PageHeader from '@/components/dashboard/PageHeader.astro';
+import OrderStatusBadge from '@/components/orders/OrderStatusBadge.vue';
+import DashboardLayout from '@/layouts/DashboardLayout.astro';
+import { assertPermission } from '@/lib/auth/rbac';
+import { formatAppDateTime } from '@/lib/datetime';
+import { isAppError } from '@/lib/http/errors';
+import { formatRupiah } from '@/lib/money';
+import { PAYMENT_METHOD_LABELS, SERVICE_TYPE_LABELS, orderStatusLabel } from '@/lib/order-status';
+import { orderListQuerySchema } from '@/schemas/orders';
+import { listOrders } from '@/server/order.service';
+import { ORDER_STATUSES, PAYMENT_METHODS, SERVICE_TYPES } from '@/types/orders';
+
+export const prerender = false;
+
+const staff = Astro.locals.staff;
+if (!staff) return Astro.redirect('/login');
+
+assertPermission(staff.role, 'order:read');
+
+const rawQuery = Object.fromEntries(Astro.url.searchParams.entries());
+const parsedQuery = orderListQuerySchema.safeParse(rawQuery);
+
+let orders: Awaited<ReturnType<typeof listOrders>> | null = null;
+let loadError: string | null = null;
+
+if (parsedQuery.success) {
+  try {
+    orders = await listOrders({
+      status: parsedQuery.data.status,
+      serviceType: parsedQuery.data.service,
+      paymentMethod: parsedQuery.data.payment_method,
+      customerId: parsedQuery.data.customer_id,
+      driverId: parsedQuery.data.driver_id,
+      from: parsedQuery.data.from,
+      to: parsedQuery.data.to,
+      cursor: parsedQuery.data.cursor,
+      limit: parsedQuery.data.limit,
+    });
+  } catch (error) {
+    if (!isAppError(error)) throw error;
+    loadError = error.message;
+  }
+} else {
+  loadError = 'Filter yang dikirim tidak valid. Reset filter lalu coba lagi.';
+}
+
+const hasActiveFilter = ['status', 'service', 'payment_method', 'from', 'to'].some((key) =>
+  Astro.url.searchParams.has(key),
+);
+
+function buildPageHref(cursor: string | null): string {
+  const params = new URLSearchParams(Astro.url.searchParams);
+  if (cursor) params.set('cursor', cursor);
+  else params.delete('cursor');
+  return `/dashboard/orders?${params.toString()}`;
+}
+---
+
+<DashboardLayout title="Order">
+  <PageHeader
+    title="Order"
+    description="Semua order penumpang, terbaru di atas. Filter tersimpan di URL sehingga bisa dibagikan ke rekan tim."
+  />
+
+  <FlashMessage />
+
+  <form method="get" class="grid gap-3 rounded-lg border bg-card p-3 sm:grid-cols-2 xl:grid-cols-6">
+    <div class="space-y-1">
+      <label for="status" class="text-xs font-medium">Status</label>
+      <select id="status" name="status" class="h-9 w-full rounded-md border bg-background px-2 text-sm">
+        <option value="">Semua status</option>
+        {
+          ORDER_STATUSES.map((status) => (
+            <option value={status} selected={parsedQuery.success && parsedQuery.data.status === status}>
+              {orderStatusLabel(status)}
+            </option>
+          ))
+        }
+      </select>
+    </div>
+
+    <div class="space-y-1">
+      <label for="service" class="text-xs font-medium">Layanan</label>
+      <select id="service" name="service" class="h-9 w-full rounded-md border bg-background px-2 text-sm">
+        <option value="">Semua layanan</option>
+        {
+          SERVICE_TYPES.map((service) => (
+            <option value={service} selected={parsedQuery.success && parsedQuery.data.service === service}>
+              {SERVICE_TYPE_LABELS[service]}
+            </option>
+          ))
+        }
+      </select>
+    </div>
+
+    <div class="space-y-1">
+      <label for="payment_method" class="text-xs font-medium">Metode bayar</label>
+      <select id="payment_method" name="payment_method" class="h-9 w-full rounded-md border bg-background px-2 text-sm">
+        <option value="">Semua metode</option>
+        {
+          PAYMENT_METHODS.map((method) => (
+            <option value={method} selected={parsedQuery.success && parsedQuery.data.payment_method === method}>
+              {PAYMENT_METHOD_LABELS[method]}
+            </option>
+          ))
+        }
+      </select>
+    </div>
+
+    <div class="space-y-1">
+      <label for="from" class="text-xs font-medium">Dari tanggal</label>
+      <input
+        id="from"
+        name="from"
+        type="date"
+        value={parsedQuery.success ? (parsedQuery.data.from ?? '') : ''}
+        class="h-9 w-full rounded-md border bg-background px-2 text-sm"
+      />
+    </div>
+
+    <div class="space-y-1">
+      <label for="to" class="text-xs font-medium">Sampai tanggal</label>
+      <input
+        id="to"
+        name="to"
+        type="date"
+        value={parsedQuery.success ? (parsedQuery.data.to ?? '') : ''}
+        class="h-9 w-full rounded-md border bg-background px-2 text-sm"
+      />
+    </div>
+
+    <div class="flex items-end gap-2">
+      <button type="submit" class="h-9 flex-1 rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground hover:bg-primary/90">
+        Terapkan filter
+      </button>
+      <a href="/dashboard/orders" class="flex h-9 items-center rounded-md border px-3 text-sm hover:bg-accent">
+        Reset
+      </a>
+    </div>
+  </form>
+
+  {
+    loadError ? (
+      <ErrorState message={loadError} retryHref="/dashboard/orders" />
+    ) : orders && orders.items.length === 0 ? (
+      <EmptyState
+        title={hasActiveFilter ? 'Belum ada order dengan filter ini' : 'Belum ada order sama sekali'}
+        description={
+          hasActiveFilter
+            ? 'Coba longgarkan rentang tanggal atau hapus sebagian filter.'
+            : 'Order baru dari aplikasi penumpang akan muncul di sini.'
+        }
+        actionLabel={hasActiveFilter ? 'Reset filter' : undefined}
+        actionHref={hasActiveFilter ? '/dashboard/orders' : undefined}
+      />
+    ) : orders ? (
+      <div class="space-y-3">
+        <div class="overflow-x-auto rounded-lg border">
+          <table class="w-full text-sm">
+            <caption class="sr-only">Daftar order</caption>
+            <thead class="sticky top-0 bg-muted text-left text-xs text-muted-foreground">
+              <tr>
+                <th scope="col" class="px-3 py-2 font-medium">Kode</th>
+                <th scope="col" class="px-3 py-2 font-medium">Penumpang</th>
+                <th scope="col" class="px-3 py-2 font-medium">Driver</th>
+                <th scope="col" class="px-3 py-2 font-medium">Layanan</th>
+                <th scope="col" class="px-3 py-2 font-medium">Status</th>
+                <th scope="col" class="px-3 py-2 text-right font-medium">Jarak</th>
+                <th scope="col" class="px-3 py-2 text-right font-medium">Total</th>
+                <th scope="col" class="px-3 py-2 font-medium">Dibuat</th>
+              </tr>
+            </thead>
+            <tbody>
+              {orders.items.map((order) => (
+                <tr class="border-t align-top">
+                  <td class="px-3 py-2 font-mono text-xs">
+                    <a class="underline-offset-4 hover:underline" href={`/dashboard/orders/${order.id}`}>
+                      {order.code}
+                    </a>
+                  </td>
+                  <td class="px-3 py-2">{order.customer?.name ?? '—'}</td>
+                  <td class="px-3 py-2">{order.driver?.name ?? 'Belum ditugaskan'}</td>
+                  <td class="px-3 py-2">{SERVICE_TYPE_LABELS[order.service_type] ?? order.service_type}</td>
+                  <td class="px-3 py-2"><OrderStatusBadge status={order.status} /></td>
+                  <td class="px-3 py-2 text-right tabular-nums">
+                    {(order.distance_meters / 1000).toFixed(1)} km
+                  </td>
+                  <td class="px-3 py-2 text-right tabular-nums">{formatRupiah(order.total)}</td>
+                  <td class="px-3 py-2 text-muted-foreground">{formatAppDateTime(new Date(order.created_at))}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        <div class="flex items-center justify-between text-sm">
+          <p class="text-muted-foreground">
+            {orders.hasMore ? 'Masih ada order lebih lama.' : 'Semua order sudah ditampilkan.'}
+          </p>
+          <div class="flex gap-2">
+            {orders.nextCursor && (
+              <a href={buildPageHref(orders.nextCursor)} class="inline-flex h-8 items-center rounded-md border px-3 hover:bg-accent">
+                Muat berikutnya
+              </a>
+            )}
+            {Astro.url.searchParams.has('cursor') && (
+              <a href={buildPageHref(null)} class="inline-flex h-8 items-center rounded-md border px-3 hover:bg-accent">
+                Kembali ke halaman terbaru
+              </a>
+            )}
+          </div>
+        </div>
+      </div>
+    ) : null
+  }
+</DashboardLayout>

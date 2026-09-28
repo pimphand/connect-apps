@@ -1,0 +1,53 @@
+import { z } from 'zod';
+
+/**
+ * Astro (Vite) tidak mengisi process.env dari file .env, dan nilai import.meta.env
+ * ikut di-inline saat build — artinya rahasia bisa ikut terbundel. Karena itu env
+ * dibaca dari process.env pada runtime, dengan .env dimuat sekali lewat API Node.
+ * Di produksi, variabel disediakan platform (bukan file .env yang di-commit).
+ */
+function loadDotEnvIfNeeded(): void {
+  if (process.env.DATABASE_URL) return;
+  if (typeof process.loadEnvFile !== 'function') return;
+
+  try {
+    process.loadEnvFile('.env');
+  } catch {
+    // .env tidak ada: biarkan validasi di bawah melaporkan variabel yang kurang.
+  }
+}
+
+loadDotEnvIfNeeded();
+
+const EnvSchema = z.object({
+  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  DATABASE_URL: z.string().min(1, 'DATABASE_URL wajib diisi (connection string Postgres)'),
+  JWT_SECRET: z.string().min(32, 'JWT_SECRET minimal 32 byte acak (openssl rand -base64 48)'),
+  JWT_ISSUER: z.string().min(1).default('connect-api'),
+  SESSION_COOKIE_NAME: z.string().min(1).default('connect_admin_session'),
+  SESSION_TTL_HOURS: z.coerce.number().int().positive().max(72).default(12),
+  COOKIE_DOMAIN: z.string().optional(),
+  PUBLIC_APP_NAME: z.string().min(1).default('Connect'),
+  PUBLIC_TZ: z.string().min(1).default('Asia/Jakarta'),
+  DEFAULT_CITY: z.string().min(1).default('BANDUNG'),
+  WS_TOKEN_SECRET: z.string().optional(),
+});
+
+export type Env = z.infer<typeof EnvSchema>;
+
+function loadEnv(source: NodeJS.ProcessEnv): Env {
+  const parsed = EnvSchema.safeParse(source);
+
+  if (!parsed.success) {
+    const problems = parsed.error.issues
+      .map((issue) => `  - ${issue.path.join('.') || '(root)'}: ${issue.message}`)
+      .join('\n');
+    throw new Error(
+      `Environment tidak valid, server tidak dijalankan:\n${problems}\n\nSalin .env.example ke .env lalu isi nilainya.`,
+    );
+  }
+
+  return parsed.data;
+}
+
+export const env: Env = loadEnv(process.env);

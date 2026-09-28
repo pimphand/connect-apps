@@ -1,0 +1,61 @@
+import {
+  boolean,
+  doublePrecision,
+  index,
+  pgEnum,
+  pgTable,
+  text,
+  timestamp,
+  uniqueIndex,
+  uuid,
+} from 'drizzle-orm/pg-core';
+
+import { staffUsers, users } from './users';
+
+export const driverStatus = pgEnum('driver_status', ['pending', 'active', 'suspended']);
+export const driverDocumentKind = pgEnum('driver_document_kind', ['ktp', 'sim', 'stnk']);
+
+export const drivers = pgTable(
+  'drivers',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: uuid('user_id').references(() => users.id, { onDelete: 'set null' }),
+    name: text('name').notNull(),
+    phone: text('phone').notNull(),
+    vehicleType: text('vehicle_type').notNull(),
+    plateNumber: text('plate_number').notNull(),
+    status: driverStatus('status').notNull().default('pending'),
+    isOnline: boolean('is_online').notNull().default(false),
+    lastLat: doublePrecision('last_lat'),
+    lastLng: doublePrecision('last_lng'),
+    lastSeenAt: timestamp('last_seen_at', { withTimezone: true }),
+    deletedAt: timestamp('deleted_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('drivers_phone_idx').on(t.phone),
+    index('drivers_status_idx').on(t.status, t.isOnline),
+  ],
+);
+
+export const driverDocuments = pgTable(
+  'driver_documents',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    driverId: uuid('driver_id')
+      .notNull()
+      .references(() => drivers.id, { onDelete: 'cascade' }),
+    kind: driverDocumentKind('kind').notNull(),
+    fileUrl: text('file_url').notNull(),
+    verifiedAt: timestamp('verified_at', { withTimezone: true }),
+    verifiedBy: uuid('verified_by').references(() => staffUsers.id, { onDelete: 'set null' }),
+    rejectionReason: text('rejection_reason'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('driver_documents_driver_kind_idx').on(t.driverId, t.kind),
+    index('driver_documents_verified_idx').on(t.verifiedAt),
+  ],
+);

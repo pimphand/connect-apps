@@ -1,0 +1,23 @@
+---
+import '@/styles/globals.css';
+
+interface Props {
+  title: string;
+}
+
+const { title } = Astro.props;
+const appName = import.meta.env.PUBLIC_APP_NAME ?? 'Connect';
+---
+
+<!doctype html>
+<html lang="id" class="h-full">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex, nofollow" />
+    <title>{title} — {appName} Admin</title>
+  </head>
+  <body class="min-h-full bg-background text-foreground antialiased">
+    <slot />
+  </body>
+</html>

@@ -1,0 +1,166 @@
+---
+import EmptyState from '@/components/dashboard/EmptyState.astro';
+import ErrorState from '@/components/dashboard/ErrorState.astro';
+import FlashMessage from '@/components/dashboard/FlashMessage.astro';
+import PageHeader from '@/components/dashboard/PageHeader.astro';
+import DashboardLayout from '@/layouts/DashboardLayout.astro';
+import { assertPermission } from '@/lib/auth/rbac';
+import { formatAppRelative } from '@/lib/datetime';
+import { isAppError } from '@/lib/http/errors';
+import { DRIVER_STATUS_LABELS } from '@/lib/order-status';
+import { driverListQuerySchema } from '@/schemas/drivers';
+import { listDrivers } from '@/server/driver.service';
+
+export const prerender = false;
+
+const staff = Astro.locals.staff;
+if (!staff) return Astro.redirect('/login');
+
+assertPermission(staff.role, 'driver:read');
+
+const parsed = driverListQuerySchema.safeParse(Object.fromEntries(Astro.url.searchParams.entries()));
+
+let drivers: Awaited<ReturnType<typeof listDrivers>> | null = null;
+let loadError: string | null = null;
+
+if (parsed.success) {
+  try {
+    drivers = await listDrivers({
+      status: parsed.data.status,
+      online: parsed.data.online,
+      search: parsed.data.search,
+      cursor: parsed.data.cursor,
+      limit: parsed.data.limit,
+    });
+  } catch (error) {
+    if (!isAppError(error)) throw error;
+    loadError = error.message;
+  }
+} else {
+  loadError = 'Filter yang dikirim tidak valid. Reset filter lalu coba lagi.';
+}
+
+function pageHref(cursor: string | null): string {
+  const params = new URLSearchParams(Astro.url.searchParams);
+  if (cursor) params.set('cursor', cursor);
+  else params.delete('cursor');
+  return `/dashboard/drivers?${params.toString()}`;
+}
+---
+
+<DashboardLayout title="Driver">
+  <PageHeader
+    title="Driver"
+    description="Verifikasi dokumen, pantau status online, dan suspend driver yang melanggar prosedur."
+  />
+
+  <FlashMessage />
+
+  <form method="get" class="grid gap-3 rounded-lg border bg-card p-3 sm:grid-cols-2 xl:grid-cols-4">
+    <div class="space-y-1">
+      <label for="search" class="text-xs font-medium">Cari driver</label>
+      <input
+        id="search"
+        name="search"
+        type="search"
+        value={parsed.success ? (parsed.data.search ?? '') : ''}
+        placeholder="Nama, telepon, atau nomor polisi"
+        class="h-9 w-full rounded-md border bg-background px-2 text-sm"
+      />
+    </div>
+
+    <div class="space-y-1">
+      <label for="status" class="text-xs font-medium">Status</label>
+      <select id="status" name="status" class="h-9 w-full rounded-md border bg-background px-2 text-sm">
+        <option value="">Semua status</option>
+        {
+          (['pending', 'active', 'suspended'] as const).map((status) => (
+            <option value={status} selected={parsed.success && parsed.data.status === status}>
+              {DRIVER_STATUS_LABELS[status]}
+            </option>
+          ))
+        }
+      </select>
+    </div>
+
+    <div class="space-y-1">
+      <label for="online" class="text-xs font-medium">Ketersediaan</label>
+      <select id="online" name="online" class="h-9 w-full rounded-md border bg-background px-2 text-sm">
+        <option value="">Semua</option>
+        <option value="true" selected={parsed.success && parsed.data.online === true}>Online</option>
+        <option value="false" selected={parsed.success && parsed.data.online === false}>Offline</option>
+      </select>
+    </div>
+
+    <div class="flex items-end gap-2">
+      <button type="submit" class="h-9 flex-1 rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground hover:bg-primary/90">
+        Terapkan filter
+      </button>
+      <a href="/dashboard/drivers" class="flex h-9 items-center rounded-md border px-3 text-sm hover:bg-accent">
+        Reset
+      </a>
+    </div>
+  </form>
+
+  {
+    loadError ? (
+      <ErrorState message={loadError} retryHref="/dashboard/drivers" />
+    ) : drivers && drivers.items.length === 0 ? (
+      <EmptyState
+        title="Belum ada driver yang cocok"
+        description="Ubah kata kunci pencarian atau reset filter untuk melihat semua driver."
+        actionLabel="Reset filter"
+        actionHref="/dashboard/drivers"
+      />
+    ) : drivers ? (
+      <div class="space-y-3">
+        <div class="overflow-x-auto rounded-lg border">
+          <table class="w-full text-sm">
+            <caption class="sr-only">Daftar driver</caption>
+            <thead class="bg-muted text-left text-xs text-muted-foreground">
+              <tr>
+                <th scope="col" class="px-3 py-2 font-medium">Nama</th>
+                <th scope="col" class="px-3 py-2 font-medium">Kontak</th>
+                <th scope="col" class="px-3 py-2 font-medium">Kendaraan</th>
+                <th scope="col" class="px-3 py-2 font-medium">Status</th>
+                <th scope="col" class="px-3 py-2 font-medium">Online</th>
+                <th scope="col" class="px-3 py-2 font-medium">Terakhir aktif</th>
+              </tr>
+            </thead>
+            <tbody>
+              {drivers.items.map((driver) => (
+                <tr class="border-t">
+                  <td class="px-3 py-2">
+                    <a class="underline-offset-4 hover:underline" href={`/dashboard/drivers/${driver.id}`}>
+                      {driver.name}
+                    </a>
+                  </td>
+                  <td class="px-3 py-2">{driver.phone}</td>
+                  <td class="px-3 py-2">
+                    {driver.vehicle_type} · {driver.plate_number}
+                  </td>
+                  <td class="px-3 py-2">{DRIVER_STATUS_LABELS[driver.status] ?? driver.status}</td>
+                  <td class="px-3 py-2">{driver.is_online ? 'Online' : 'Offline'}</td>
+                  <td class="px-3 py-2 text-muted-foreground">
+                    {driver.last_seen_at ? formatAppRelative(new Date(driver.last_seen_at)) : 'Belum pernah'}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        <div class="flex items-center justify-between text-sm">
+          <p class="text-muted-foreground">
+            {drivers.hasMore ? 'Masih ada driver lain.' : 'Semua driver sudah ditampilkan.'}
+          </p>
+          {drivers.nextCursor && (
+            <a href={pageHref(drivers.nextCursor)} class="inline-flex h-8 items-center rounded-md border px-3 hover:bg-accent">
+              Muat berikutnya
+            </a>
+          )}
+        </div>
+      </div>
+    ) : null
+  }
+</DashboardLayout>

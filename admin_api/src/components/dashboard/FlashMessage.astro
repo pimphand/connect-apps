@@ -1,0 +1,21 @@
+---
+import { flashFrom } from '@/lib/flash';
+
+const flash = flashFrom(Astro.url);
+---
+
+{
+  flash && (
+    <p
+      role={flash.kind === 'error' ? 'alert' : 'status'}
+      class:list={[
+        'rounded-md border px-3 py-2 text-sm',
+        flash.kind === 'error'
+          ? 'border-destructive/40 bg-destructive/10 text-destructive'
+          : 'border-success/40 bg-success/10 text-foreground',
+      ]}
+    >
+      {flash.message}
+    </p>
+  )
+}

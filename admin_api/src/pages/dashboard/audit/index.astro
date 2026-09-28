@@ -1,0 +1,141 @@
+---
+import EmptyState from '@/components/dashboard/EmptyState.astro';
+import ErrorState from '@/components/dashboard/ErrorState.astro';
+import PageHeader from '@/components/dashboard/PageHeader.astro';
+import DashboardLayout from '@/layouts/DashboardLayout.astro';
+import { assertPermission } from '@/lib/auth/rbac';
+import { formatAppDateTime } from '@/lib/datetime';
+import { isAppError } from '@/lib/http/errors';
+import { auditLogQuerySchema } from '@/schemas/admin';
+import { AUDIT_ACTIONS, listAuditLogs } from '@/server/audit.service';
+
+export const prerender = false;
+
+const staff = Astro.locals.staff;
+if (!staff) return Astro.redirect('/login');
+
+assertPermission(staff.role, 'audit:read');
+
+const parsed = auditLogQuerySchema.safeParse(Object.fromEntries(Astro.url.searchParams.entries()));
+
+let logs: Awaited<ReturnType<typeof listAuditLogs>> | null = null;
+let loadError: string | null = null;
+
+if (parsed.success) {
+  try {
+    logs = await listAuditLogs({
+      action: parsed.data.action,
+      entityType: parsed.data.entity_type,
+      cursor: parsed.data.cursor,
+      limit: parsed.data.limit,
+    });
+  } catch (error) {
+    if (!isAppError(error)) throw error;
+    loadError = error.message;
+  }
+} else {
+  loadError = 'Filter yang dikirim tidak valid. Reset filter lalu coba lagi.';
+}
+---
+
+<DashboardLayout title="Audit log">
+  <PageHeader
+    title="Audit log"
+    description="Semua aksi mutasi oleh staff. Isinya hanya bisa dibaca, tidak bisa diubah atau dihapus."
+  />
+
+  <form method="get" class="grid gap-3 rounded-lg border bg-card p-3 sm:grid-cols-3">
+    <div class="space-y-1">
+      <label for="action" class="text-xs font-medium">Aksi</label>
+      <select id="action" name="action" class="h-9 w-full rounded-md border bg-background px-2 text-sm">
+        <option value="">Semua aksi</option>
+        {
+          AUDIT_ACTIONS.map((action) => (
+            <option value={action} selected={parsed.success && parsed.data.action === action}>
+              {action}
+            </option>
+          ))
+        }
+      </select>
+    </div>
+
+    <div class="space-y-1">
+      <label for="entity_type" class="text-xs font-medium">Jenis entitas</label>
+      <input
+        id="entity_type"
+        name="entity_type"
+        type="search"
+        value={parsed.success ? (parsed.data.entity_type ?? '') : ''}
+        placeholder="order, driver, user, payment, voucher"
+        class="h-9 w-full rounded-md border bg-background px-2 text-sm"
+      />
+    </div>
+
+    <div class="flex items-end gap-2">
+      <button type="submit" class="h-9 flex-1 rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground hover:bg-primary/90">
+        Terapkan filter
+      </button>
+      <a href="/dashboard/audit" class="flex h-9 items-center rounded-md border px-3 text-sm hover:bg-accent">
+        Reset
+      </a>
+    </div>
+  </form>
+
+  {
+    loadError ? (
+      <ErrorState message={loadError} retryHref="/dashboard/audit" />
+    ) : logs && logs.items.length === 0 ? (
+      <EmptyState
+        title="Belum ada catatan audit dengan filter ini"
+        description="Catatan muncul setiap kali staff mengubah order, driver, penumpang, voucher, atau tarif."
+        actionLabel="Reset filter"
+        actionHref="/dashboard/audit"
+      />
+    ) : logs ? (
+      <div class="space-y-3">
+        <div class="overflow-x-auto rounded-lg border">
+          <table class="w-full text-sm">
+            <caption class="sr-only">Audit log staff</caption>
+            <thead class="bg-muted text-left text-xs text-muted-foreground">
+              <tr>
+                <th scope="col" class="px-3 py-2 font-medium">Waktu</th>
+                <th scope="col" class="px-3 py-2 font-medium">Staff</th>
+                <th scope="col" class="px-3 py-2 font-medium">Aksi</th>
+                <th scope="col" class="px-3 py-2 font-medium">Entitas</th>
+                <th scope="col" class="px-3 py-2 font-medium">Perubahan</th>
+                <th scope="col" class="px-3 py-2 font-medium">IP</th>
+              </tr>
+            </thead>
+            <tbody>
+              {logs.items.map((log) => (
+                <tr class="border-t align-top">
+                  <td class="px-3 py-2 text-muted-foreground">{formatAppDateTime(new Date(log.created_at))}</td>
+                  <td class="px-3 py-2">{log.staff_name ?? 'Sistem'}</td>
+                  <td class="px-3 py-2 font-mono text-xs">{log.action}</td>
+                  <td class="px-3 py-2">
+                    {log.entity_type}
+                    {log.entity_id && <span class="block font-mono text-xs text-muted-foreground">{log.entity_id}</span>}
+                  </td>
+                  <td class="px-3 py-2 font-mono text-xs">
+                    {log.before && <span class="block">sebelum: {JSON.stringify(log.before)}</span>}
+                    {log.after && <span class="block">sesudah: {JSON.stringify(log.after)}</span>}
+                  </td>
+                  <td class="px-3 py-2 text-muted-foreground">{log.ip ?? '—'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        {logs.nextCursor && (
+          <a
+            href={`/dashboard/audit?${new URLSearchParams({ ...Object.fromEntries(Astro.url.searchParams), cursor: logs.nextCursor }).toString()}`}
+            class="inline-flex h-8 items-center rounded-md border px-3 text-sm hover:bg-accent"
+          >
+            Muat berikutnya
+          </a>
+        )}
+      </div>
+    ) : null
+  }
+</DashboardLayout>

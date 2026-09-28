@@ -1,0 +1,83 @@
+export type FlashKind = 'success' | 'error';
+
+export interface Flash {
+  kind: FlashKind;
+  message: string;
+}
+
+/** Pesan sukses per kode aksi (dipakai ?ok=<kode>). */
+const SUCCESS_MESSAGES: Record<string, string> = {
+  'order.assigned': 'Driver berhasil ditugaskan ke order ini.',
+  'order.cancelled': 'Order dibatalkan. Alasan dan pelakunya tercatat di audit log.',
+  'order.note': 'Catatan internal ditambahkan.',
+  'driver.document_verified': 'Dokumen driver diverifikasi.',
+  'driver.document_rejected': 'Dokumen driver ditolak.',
+  'driver.suspended': 'Driver disuspend dan tidak menerima order baru.',
+  'driver.activated': 'Driver diaktifkan kembali.',
+  'customer.blocked': 'Akun penumpang diblokir.',
+  'customer.unblocked': 'Blokir akun penumpang dibuka.',
+  'voucher.created': 'Voucher dibuat.',
+  'voucher.updated': 'Perubahan voucher disimpan.',
+  'fare.created': 'Konfigurasi tarif baru disimpan.',
+  'payment.refunded': 'Refund diproses dan tercatat di audit log.',
+  'staff.activated': 'Akun staff diaktifkan.',
+  'staff.deactivated': 'Akun staff dinonaktifkan dan sesinya dicabut.',
+};
+
+/** Pesan error per kode AppError (dipakai ?error=<code>). */
+const ERROR_MESSAGES: Record<string, string> = {
+  VALIDATION_ERROR: 'Data yang dikirim belum lengkap atau tidak valid. Periksa kembali isian Anda.',
+  FORBIDDEN: 'Anda tidak punya izin untuk aksi ini.',
+  NOT_FOUND: 'Data yang Anda cari tidak ditemukan. Muat ulang daftar.',
+  UNAUTHENTICATED: 'Sesi Anda berakhir. Silakan masuk kembali.',
+  LOGIN_FAILED: 'Email atau kata sandi tidak sesuai.',
+  ACCOUNT_LOCKED: 'Akun terkunci sementara setelah 5 kali gagal masuk. Coba lagi sekitar 15 menit lagi.',
+  ACCOUNT_BLOCKED: 'Akun ini diblokir. Hubungi dukungan Connect.',
+  STAFF_INACTIVE: 'Akun ini tidak bisa dipakai lagi. Hubungi admin.',
+  EMAIL_TAKEN: 'Email ini sudah terdaftar.',
+  PHONE_TAKEN: 'Nomor telepon ini sudah terdaftar.',
+  ORDER_INVALID_STATUS: 'Order pada tahap ini tidak bisa diubah. Muat ulang halaman order.',
+  ORDER_STATUS_CHANGED: 'Status order sudah berubah oleh proses lain. Muat ulang halaman.',
+  DRIVER_NOT_ACTIVE: 'Driver ini belum aktif atau sedang disuspend.',
+  DRIVER_ALREADY_SUSPENDED: 'Driver ini sudah disuspend.',
+  DOCUMENT_ALREADY_VERIFIED: 'Dokumen ini sudah diverifikasi sebelumnya.',
+  REJECTION_REASON_REQUIRED: 'Alasan penolakan wajib diisi.',
+  REASON_REQUIRED: 'Alasan wajib diisi.',
+  CUSTOMER_ALREADY_BLOCKED: 'Akun ini sudah diblokir.',
+  CUSTOMER_NOT_BLOCKED: 'Akun ini tidak sedang diblokir.',
+  VOUCHER_CODE_TAKEN: 'Kode voucher ini sudah dipakai. Gunakan kode lain.',
+  VOUCHER_NOT_APPLICABLE: 'Voucher tidak berlaku untuk transaksi ini.',
+  REFUND_NOT_ALLOWED: 'Hanya transaksi berstatus dibayar yang bisa direfund.',
+  REFUND_AMOUNT_INVALID: 'Nominal refund harus antara Rp1 dan nilai transaksi.',
+  STAFF_STATUS_UNCHANGED: 'Status akun ini sudah sesuai.',
+  STAFF_SELF_DEACTIVATION: 'Anda tidak bisa menonaktifkan akun sendiri.',
+  STAFF_EMAIL_TAKEN: 'Email staff ini sudah terdaftar.',
+  INVALID_CURSOR: 'Penanda halaman tidak valid. Muat ulang daftar.',
+};
+
+export function successMessage(code: string): string | null {
+  return SUCCESS_MESSAGES[code] ?? null;
+}
+
+export function errorMessage(code: string): string {
+  return ERROR_MESSAGES[code] ?? 'Aksi gagal dijalankan. Coba lagi sebentar lagi.';
+}
+
+/** Membaca ?ok= / ?error= dari URL halaman. */
+export function flashFrom(url: URL): Flash | null {
+  const ok = url.searchParams.get('ok');
+  if (ok) {
+    const message = successMessage(ok);
+    if (message) return { kind: 'success', message };
+  }
+
+  const error = url.searchParams.get('error');
+  if (error) return { kind: 'error', message: errorMessage(error) };
+
+  return null;
+}
+
+export function withFlash(path: string, kind: FlashKind, code: string): string {
+  const separator = path.includes('?') ? '&' : '?';
+  return `${path}${separator}${kind === 'success' ? 'ok' : 'error'}=${encodeURIComponent(code)}`;
+}

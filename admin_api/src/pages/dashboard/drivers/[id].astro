@@ -1,0 +1,223 @@
+---
+import ErrorState from '@/components/dashboard/ErrorState.astro';
+import FlashMessage from '@/components/dashboard/FlashMessage.astro';
+import PageHeader from '@/components/dashboard/PageHeader.astro';
+import DashboardLayout from '@/layouts/DashboardLayout.astro';
+import { assertPermission, hasPermission } from '@/lib/auth/rbac';
+import { formatAppDateTime, formatAppRelative } from '@/lib/datetime';
+import { isAppError } from '@/lib/http/errors';
+import { DRIVER_STATUS_LABELS } from '@/lib/order-status';
+import { getDriverDetail } from '@/server/driver.service';
+
+export const prerender = false;
+
+const staff = Astro.locals.staff;
+if (!staff) return Astro.redirect('/login');
+
+assertPermission(staff.role, 'driver:read');
+
+const driverId = Astro.params.id ?? '';
+const DOCUMENT_LABELS: Record<string, string> = { ktp: 'KTP', sim: 'SIM', stnk: 'STNK' };
+
+let driver: Awaited<ReturnType<typeof getDriverDetail>> | null = null;
+let loadError: string | null = null;
+
+try {
+  driver = await getDriverDetail(driverId);
+} catch (error) {
+  if (!isAppError(error)) throw error;
+  loadError = error.message;
+}
+
+const canVerify = hasPermission(staff.role, 'driver:verify_document');
+const canSuspend = hasPermission(staff.role, 'driver:suspend');
+---
+
+<DashboardLayout title={driver ? `Driver ${driver.name}` : 'Driver'}>
+  <PageHeader
+    title={driver ? driver.name : 'Detail driver'}
+    description="Periksa dokumen sebelum mengaktifkan driver. Setiap keputusan tercatat di audit log."
+    crumbs={[{ label: 'Driver', href: '/dashboard/drivers' }, ...(driver ? [{ label: driver.name }] : [])]}
+  />
+
+  <FlashMessage />
+
+  {
+    loadError || !driver ? (
+      <ErrorState message={loadError ?? 'Driver tidak ditemukan.'} retryHref="/dashboard/drivers" />
+    ) : (
+      <div class="space-y-6">
+        <section class="grid gap-4 rounded-lg border bg-card p-4 sm:grid-cols-2 xl:grid-cols-4">
+          <div>
+            <p class="text-xs text-muted-foreground">Status</p>
+            <p class="text-sm font-medium">{DRIVER_STATUS_LABELS[driver.status] ?? driver.status}</p>
+          </div>
+          <div>
+            <p class="text-xs text-muted-foreground">Kendaraan</p>
+            <p class="text-sm">
+              {driver.vehicle_type} · {driver.plate_number}
+            </p>
+          </div>
+          <div>
+            <p class="text-xs text-muted-foreground">Kontak</p>
+            <p class="text-sm">{driver.phone}</p>
+          </div>
+          <div>
+            <p class="text-xs text-muted-foreground">Terakhir aktif</p>
+            <p class="text-sm">
+              {driver.last_seen_at ? formatAppRelative(new Date(driver.last_seen_at)) : 'Belum pernah'}
+            </p>
+          </div>
+          <div>
+            <p class="text-xs text-muted-foreground">Order selesai</p>
+            <p class="text-sm tabular-nums">{driver.completed_orders}</p>
+          </div>
+          <div>
+            <p class="text-xs text-muted-foreground">Order dibatalkan</p>
+            <p class="text-sm tabular-nums">{driver.cancelled_orders}</p>
+          </div>
+          <div>
+            <p class="text-xs text-muted-foreground">Posisi terakhir</p>
+            <p class="font-mono text-xs">
+              {driver.location ? `${driver.location.lat.toFixed(5)}, ${driver.location.lng.toFixed(5)}` : 'Belum ada'}
+            </p>
+          </div>
+          <div>
+            <p class="text-xs text-muted-foreground">Terdaftar</p>
+            <p class="text-sm">{formatAppDateTime(new Date(driver.created_at))}</p>
+          </div>
+        </section>
+
+        <section class="space-y-3">
+          <h2 class="text-sm font-semibold">Dokumen</h2>
+
+          {driver.documents.length === 0 ? (
+            <p class="rounded-lg border border-dashed px-4 py-6 text-sm text-muted-foreground">
+              Driver ini belum mengunggah dokumen apa pun, jadi belum bisa diverifikasi.
+            </p>
+          ) : (
+            <ul class="grid gap-3 lg:grid-cols-3">
+              {driver.documents.map((document) => (
+                <li class="space-y-3 rounded-lg border bg-card p-4">
+                  <div class="flex items-center justify-between">
+                    <p class="text-sm font-medium">{DOCUMENT_LABELS[document.kind] ?? document.kind}</p>
+                    <span class="text-xs text-muted-foreground">
+                      {document.verified_at ? `Terverifikasi ${formatAppDateTime(new Date(document.verified_at))}` : 'Belum diverifikasi'}
+                    </span>
+                  </div>
+
+                  <a
+                    class="block truncate text-xs text-muted-foreground underline-offset-4 hover:underline"
+                    href={document.file_url}
+                    target="_blank"
+                    rel="noreferrer noopener"
+                  >
+                    {document.file_url}
+                  </a>
+
+                  {document.rejection_reason && (
+                    <p class="rounded-md border border-destructive/40 bg-destructive/5 px-2 py-1 text-xs text-destructive">
+                      Ditolak: {document.rejection_reason}
+                    </p>
+                  )}
+
+                  {canVerify && !document.verified_at && (
+                    <div class="space-y-2">
+                      <form method="post" action={`/api/dashboard/drivers/${driver.id}`}>
+                        <input type="hidden" name="action" value="document" />
+                        <input type="hidden" name="kind" value={document.kind} />
+                        <input type="hidden" name="decision" value="approve" />
+                        <button
+                          type="submit"
+                          class="h-8 w-full rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground hover:bg-primary/90"
+                        >
+                          Verifikasi dokumen
+                        </button>
+                      </form>
+
+                      <form
+                        method="post"
+                        action={`/api/dashboard/drivers/${driver.id}`}
+                        class="space-y-1"
+                      >
+                        <input type="hidden" name="action" value="document" />
+                        <input type="hidden" name="kind" value={document.kind} />
+                        <input type="hidden" name="decision" value="reject" />
+                        <label for={`reason-${document.id}`} class="sr-only">
+                          Alasan penolakan {DOCUMENT_LABELS[document.kind] ?? document.kind}
+                        </label>
+                        <input
+                          id={`reason-${document.id}`}
+                          name="rejection_reason"
+                          required
+                          minlength="5"
+                          maxlength="280"
+                          placeholder="Alasan penolakan"
+                          class="h-8 w-full rounded-md border bg-background px-2 text-xs"
+                        />
+                        <button
+                          type="submit"
+                          class="h-8 w-full rounded-md border border-destructive/50 px-3 text-sm text-destructive hover:bg-destructive/10"
+                        >
+                          Tolak dokumen
+                        </button>
+                      </form>
+                    </div>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
+        {canSuspend && (
+          <section class="space-y-3 rounded-lg border bg-card p-4">
+            <h2 class="text-sm font-semibold">
+              {driver.status === 'suspended' ? 'Aktifkan driver' : 'Suspend driver'}
+            </h2>
+            <p class="text-sm text-muted-foreground">
+              {driver.status === 'suspended'
+                ? 'Driver akan kembali bisa menerima order setelah diaktifkan.'
+                : 'Driver tidak akan menerima order baru selama disuspend. Alasan wajib diisi dan tercatat di audit log.'}
+            </p>
+
+            <form method="post" action={`/api/dashboard/drivers/${driver.id}`} class="space-y-2">
+              <input
+                type="hidden"
+                name="status_action"
+                value={driver.status === 'suspended' ? 'activate' : 'suspend'}
+              />
+              {driver.status !== 'suspended' && (
+                <>
+                  <label for="status-reason" class="text-sm font-medium">
+                    Alasan
+                  </label>
+                  <input
+                    id="status-reason"
+                    name="reason"
+                    required
+                    minlength="5"
+                    maxlength="280"
+                    placeholder="Contoh: menolak order berulang tanpa alasan"
+                    class="h-9 w-full rounded-md border bg-background px-3 text-sm"
+                  />
+                </>
+              )}
+              <button
+                type="submit"
+                class:list={[
+                  'h-9 rounded-md px-4 text-sm font-medium',
+                  driver.status === 'suspended'
+                    ? 'bg-primary text-primary-foreground hover:bg-primary/90'
+                    : 'border border-destructive/50 text-destructive hover:bg-destructive/10',
+                ]}
+              >
+                {driver.status === 'suspended' ? 'Aktifkan driver' : 'Suspend driver'}
+              </button>
+            </form>
+          </section>
+        )}
+      </div>
+    )
+  }
+</DashboardLayout>

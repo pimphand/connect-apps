@@ -1,0 +1,144 @@
+---
+import EmptyState from '@/components/dashboard/EmptyState.astro';
+import FlashMessage from '@/components/dashboard/FlashMessage.astro';
+import PageHeader from '@/components/dashboard/PageHeader.astro';
+import StatCard from '@/components/dashboard/StatCard.astro';
+import OrderStatusBadge from '@/components/orders/OrderStatusBadge.vue';
+import DashboardLayout from '@/layouts/DashboardLayout.astro';
+import { assertPermission } from '@/lib/auth/rbac';
+import { formatAppDateTime } from '@/lib/datetime';
+import { formatRupiah } from '@/lib/money';
+import { orderStatusLabel } from '@/lib/order-status';
+import { getDashboardSummary, getRecentOrders } from '@/server/dashboard.service';
+
+export const prerender = false;
+
+const staff = Astro.locals.staff;
+if (!staff) return Astro.redirect('/login');
+
+assertPermission(staff.role, 'order:read');
+
+const [summary, recentOrders] = await Promise.all([getDashboardSummary(), getRecentOrders(5)]);
+
+const waitLabel =
+  summary.average_wait_seconds === null
+    ? 'Belum ada data'
+    : `${Math.floor(summary.average_wait_seconds / 60)} menit ${summary.average_wait_seconds % 60} detik`;
+
+const queueNeedsAttention = (summary.oldest_waiting_minutes ?? 0) > 10;
+---
+
+<DashboardLayout title="Ringkasan">
+  <PageHeader
+    title="Ringkasan hari ini"
+    description={`Angka dihitung dari data Postgres untuk tanggal berjalan. Terakhir dimuat ${formatAppDateTime(new Date())}.`}
+  />
+
+  <FlashMessage />
+
+  {
+    queueNeedsAttention && (
+      <p role="alert" class="rounded-md border border-warning/50 bg-warning/10 px-3 py-2 text-sm">
+        Ada {summary.waiting_orders} order belum dapat driver, tertua {summary.oldest_waiting_minutes}{' '}
+        menit. <a class="font-medium underline" href="/dashboard/orders?status=searching_driver">
+          Buka daftar order
+        </a>.
+      </p>
+    )
+  }
+
+  <section aria-label="Angka utama" class="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+    <StatCard
+      label="Order hari ini"
+      value={String(summary.orders_today)}
+      hint={`${summary.completed_today} selesai, ${summary.cancelled_today} dibatalkan`}
+      href="/dashboard/orders"
+    />
+    <StatCard label="Nilai transaksi selesai (GMV)" value={formatRupiah(summary.gmv_today)} hint="Order berstatus selesai hari ini" />
+    <StatCard label="Order dibatalkan" value={String(summary.cancelled_today)} hint="Termasuk pembatalan oleh tim ops" />
+    <StatCard
+      label="Driver online"
+      value={String(summary.drivers_online)}
+      hint={`${summary.drivers_pending_review} driver menunggu verifikasi dokumen`}
+      href="/dashboard/drivers"
+    />
+    <StatCard label="Rata-rata waktu tunggu driver" value={waitLabel} hint="Dari order dibuat sampai driver ditugaskan" />
+    <StatCard
+      label="Order menunggu driver"
+      value={String(summary.waiting_orders)}
+      hint={
+        summary.oldest_waiting_minutes === null
+          ? 'Tidak ada antrean'
+          : `Antrean tertua ${summary.oldest_waiting_minutes} menit`
+      }
+      href="/dashboard/orders?status=searching_driver"
+    />
+  </section>
+
+  <section class="grid gap-4 lg:grid-cols-[1fr_18rem]">
+    <div class="space-y-3">
+      <h2 class="text-sm font-semibold">Order terbaru</h2>
+
+      {
+        recentOrders.length === 0 ? (
+          <EmptyState
+            title="Belum ada order hari ini"
+            description="Order baru dari aplikasi penumpang akan muncul di sini begitu dibuat."
+            actionLabel="Lihat semua order"
+            actionHref="/dashboard/orders"
+          />
+        ) : (
+          <div class="overflow-x-auto rounded-lg border">
+            <table class="w-full text-sm">
+              <caption class="sr-only">Lima order terbaru</caption>
+              <thead class="bg-muted/50 text-left text-xs text-muted-foreground">
+                <tr>
+                  <th scope="col" class="px-3 py-2 font-medium">Kode</th>
+                  <th scope="col" class="px-3 py-2 font-medium">Penumpang</th>
+                  <th scope="col" class="px-3 py-2 font-medium">Status</th>
+                  <th scope="col" class="px-3 py-2 text-right font-medium">Total</th>
+                  <th scope="col" class="px-3 py-2 font-medium">Dibuat</th>
+                </tr>
+              </thead>
+              <tbody>
+                {recentOrders.map((order) => (
+                  <tr class="border-t">
+                    <td class="px-3 py-2 font-mono text-xs">
+                      <a class="underline-offset-4 hover:underline" href={`/dashboard/orders/${order.id}`}>
+                        {order.code}
+                      </a>
+                    </td>
+                    <td class="px-3 py-2">{order.customer_name}</td>
+                    <td class="px-3 py-2">
+                      <OrderStatusBadge status={order.status} />
+                    </td>
+                    <td class="px-3 py-2 text-right tabular-nums">{formatRupiah(order.total)}</td>
+                    <td class="px-3 py-2 text-muted-foreground">{formatAppDateTime(new Date(order.created_at))}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )
+      }
+    </div>
+
+    <div class="space-y-3">
+      <h2 class="text-sm font-semibold">Sebaran status hari ini</h2>
+      {
+        summary.orders_per_status.length === 0 ? (
+          <p class="text-sm text-muted-foreground">Belum ada order yang tercatat hari ini.</p>
+        ) : (
+          <ul class="space-y-2 rounded-lg border bg-card p-3 text-sm">
+            {summary.orders_per_status.map((entry) => (
+              <li class="flex items-center justify-between gap-2">
+                <span>{orderStatusLabel(entry.status)}</span>
+                <span class="font-medium tabular-nums">{entry.total}</span>
+              </li>
+            ))}
+          </ul>
+        )
+      }
+    </div>
+  </section>
+</DashboardLayout>

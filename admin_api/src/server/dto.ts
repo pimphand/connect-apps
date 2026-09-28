@@ -1,0 +1,366 @@
+import type { InferSelectModel } from 'drizzle-orm';
+
+import type {
+  auditLogs,
+  driverDocuments,
+  drivers,
+  orderEvents,
+  orderNotes,
+  orders,
+  payments,
+  staffUsers,
+  users,
+  vouchers,
+  walletLedger,
+} from '@/db/schema';
+import type { OrderStatus } from '@/types/orders';
+import { CANCELLABLE_STATUSES, nextStatuses } from '@/types/orders';
+
+export type OrderRow = InferSelectModel<typeof orders>;
+export type OrderEventRow = InferSelectModel<typeof orderEvents>;
+export type OrderNoteRow = InferSelectModel<typeof orderNotes>;
+export type DriverRow = InferSelectModel<typeof drivers>;
+export type DriverDocumentRow = InferSelectModel<typeof driverDocuments>;
+export type CustomerRow = InferSelectModel<typeof users>;
+export type StaffRow = InferSelectModel<typeof staffUsers>;
+export type PaymentRow = InferSelectModel<typeof payments>;
+export type VoucherRow = InferSelectModel<typeof vouchers>;
+export type AuditLogRow = InferSelectModel<typeof auditLogs>;
+export type WalletLedgerRow = InferSelectModel<typeof walletLedger>;
+
+export interface OrderPartyDTO {
+  id: string;
+  name: string;
+  phone: string;
+}
+
+export interface OrderDriverDTO extends OrderPartyDTO {
+  vehicle_type: string;
+  plate_number: string;
+  status: DriverRow['status'];
+  is_online: boolean;
+}
+
+export interface OrderLocationDTO {
+  address: string;
+  lat: number;
+  lng: number;
+}
+
+export interface OrderDTO {
+  id: string;
+  code: string;
+  status: OrderStatus;
+  service_type: string;
+  customer: OrderPartyDTO | null;
+  driver: OrderDriverDTO | null;
+  pickup: OrderLocationDTO;
+  drop: OrderLocationDTO;
+  distance_meters: number;
+  fare: number;
+  discount: number;
+  total: number;
+  voucher_code: string | null;
+  payment_method: string;
+  cancel: { reason: string | null; by: string | null; at: string | null } | null;
+  allowed_next_statuses: readonly OrderStatus[];
+  can_cancel: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface OrderEventDTO {
+  id: string;
+  from_status: OrderStatus | null;
+  to_status: OrderStatus;
+  actor_type: string;
+  actor_id: string | null;
+  actor_name: string | null;
+  note: string | null;
+  created_at: string;
+}
+
+export interface OrderNoteDTO {
+  id: string;
+  staff_user_id: string;
+  staff_name: string;
+  body: string;
+  created_at: string;
+}
+
+export interface OrderDetailDTO extends OrderDTO {
+  timeline: OrderEventDTO[];
+  notes: OrderNoteDTO[];
+}
+
+export interface OrderRefs {
+  customer: OrderPartyDTO | null;
+  driver: OrderDriverDTO | null;
+  voucherCode: string | null;
+}
+
+export function toOrderDTO(order: OrderRow, refs: OrderRefs): OrderDTO {
+  return {
+    id: order.id,
+    code: order.code,
+    status: order.status,
+    service_type: order.serviceType,
+    customer: refs.customer,
+    driver: refs.driver,
+    pickup: { address: order.pickupAddress, lat: order.pickupLat, lng: order.pickupLng },
+    drop: { address: order.dropAddress, lat: order.dropLat, lng: order.dropLng },
+    distance_meters: order.distanceMeters,
+    fare: order.fare,
+    discount: order.discount,
+    total: order.total,
+    voucher_code: refs.voucherCode,
+    payment_method: order.paymentMethod,
+    cancel:
+      order.status === 'cancelled'
+        ? {
+            reason: order.cancelReason,
+            by: order.cancelledBy,
+            at: order.cancelledAt ? order.cancelledAt.toISOString() : null,
+          }
+        : null,
+    allowed_next_statuses: nextStatuses(order.status),
+    can_cancel: CANCELLABLE_STATUSES.includes(order.status),
+    created_at: order.createdAt.toISOString(),
+    updated_at: order.updatedAt.toISOString(),
+  };
+}
+
+export function toOrderEventDTO(event: OrderEventRow, actorName: string | null): OrderEventDTO {
+  return {
+    id: event.id,
+    from_status: event.fromStatus,
+    to_status: event.toStatus,
+    actor_type: event.actorType,
+    actor_id: event.actorId,
+    actor_name: actorName,
+    note: event.note,
+    created_at: event.createdAt.toISOString(),
+  };
+}
+
+export function toOrderNoteDTO(note: OrderNoteRow, staffName: string): OrderNoteDTO {
+  return {
+    id: note.id,
+    staff_user_id: note.staffUserId,
+    staff_name: staffName,
+    body: note.body,
+    created_at: note.createdAt.toISOString(),
+  };
+}
+
+export interface DriverDTO {
+  id: string;
+  name: string;
+  phone: string;
+  vehicle_type: string;
+  plate_number: string;
+  status: DriverRow['status'];
+  is_online: boolean;
+  last_seen_at: string | null;
+  created_at: string;
+}
+
+export interface DriverDocumentDTO {
+  id: string;
+  kind: DriverDocumentRow['kind'];
+  file_url: string;
+  verified_at: string | null;
+  rejection_reason: string | null;
+}
+
+export interface DriverDetailDTO extends DriverDTO {
+  location: { lat: number; lng: number } | null;
+  documents: DriverDocumentDTO[];
+  completed_orders: number;
+  cancelled_orders: number;
+}
+
+export function toDriverDTO(driver: DriverRow): DriverDTO {
+  return {
+    id: driver.id,
+    name: driver.name,
+    phone: driver.phone,
+    vehicle_type: driver.vehicleType,
+    plate_number: driver.plateNumber,
+    status: driver.status,
+    is_online: driver.isOnline,
+    last_seen_at: driver.lastSeenAt ? driver.lastSeenAt.toISOString() : null,
+    created_at: driver.createdAt.toISOString(),
+  };
+}
+
+export function toDriverDocumentDTO(document: DriverDocumentRow): DriverDocumentDTO {
+  return {
+    id: document.id,
+    kind: document.kind,
+    file_url: document.fileUrl,
+    verified_at: document.verifiedAt ? document.verifiedAt.toISOString() : null,
+    rejection_reason: document.rejectionReason,
+  };
+}
+
+export interface CustomerDTO {
+  id: string;
+  name: string;
+  email: string;
+  phone: string;
+  status: CustomerRow['status'];
+  balance: number;
+  created_at: string;
+}
+
+export interface CustomerDetailDTO extends CustomerDTO {
+  total_orders: number;
+  completed_orders: number;
+  cancelled_orders: number;
+  total_spend: number;
+}
+
+export function toCustomerDTO(customer: CustomerRow, balance: number): CustomerDTO {
+  return {
+    id: customer.id,
+    name: customer.name,
+    email: customer.email,
+    phone: customer.phone,
+    status: customer.status,
+    balance,
+    created_at: customer.createdAt.toISOString(),
+  };
+}
+
+export interface StaffDTO {
+  id: string;
+  name: string;
+  email: string;
+  role: StaffRow['role'];
+  status: StaffRow['status'];
+  last_login_at: string | null;
+}
+
+export function toStaffDTO(staff: StaffRow): StaffDTO {
+  return {
+    id: staff.id,
+    name: staff.name,
+    email: staff.email,
+    role: staff.role,
+    status: staff.status,
+    last_login_at: staff.lastLoginAt ? staff.lastLoginAt.toISOString() : null,
+  };
+}
+
+export interface PaymentDTO {
+  id: string;
+  order_id: string;
+  order_code: string | null;
+  method: string;
+  amount: number;
+  status: PaymentRow['status'];
+  provider_ref: string | null;
+  refund_amount: number | null;
+  refund_reason: string | null;
+  refunded_at: string | null;
+  paid_at: string | null;
+  created_at: string;
+}
+
+export function toPaymentDTO(payment: PaymentRow, orderCode: string | null): PaymentDTO {
+  return {
+    id: payment.id,
+    order_id: payment.orderId,
+    order_code: orderCode,
+    method: payment.method,
+    amount: payment.amount,
+    status: payment.status,
+    provider_ref: payment.providerRef,
+    refund_amount: payment.refundAmount,
+    refund_reason: payment.refundReason,
+    refunded_at: payment.refundedAt ? payment.refundedAt.toISOString() : null,
+    paid_at: payment.paidAt ? payment.paidAt.toISOString() : null,
+    created_at: payment.createdAt.toISOString(),
+  };
+}
+
+export interface VoucherDTO {
+  id: string;
+  code: string;
+  description: string;
+  type: VoucherRow['type'];
+  value: number;
+  max_discount: number | null;
+  min_fare: number;
+  quota: number;
+  used_count: number;
+  starts_at: string;
+  ends_at: string;
+  is_active: boolean;
+}
+
+export function toVoucherDTO(voucher: VoucherRow): VoucherDTO {
+  return {
+    id: voucher.id,
+    code: voucher.code,
+    description: voucher.description,
+    type: voucher.type,
+    value: voucher.value,
+    max_discount: voucher.maxDiscount,
+    min_fare: voucher.minFare,
+    quota: voucher.quota,
+    used_count: voucher.usedCount,
+    starts_at: voucher.startsAt.toISOString(),
+    ends_at: voucher.endsAt.toISOString(),
+    is_active: voucher.isActive,
+  };
+}
+
+export interface WalletLedgerDTO {
+  id: string;
+  delta: number;
+  reason: string;
+  ref_order_id: string | null;
+  balance_after: number;
+  created_at: string;
+}
+
+export function toWalletLedgerDTO(entry: WalletLedgerRow): WalletLedgerDTO {
+  return {
+    id: entry.id,
+    delta: entry.delta,
+    reason: entry.reason,
+    ref_order_id: entry.refOrderId,
+    balance_after: entry.balanceAfter,
+    created_at: entry.createdAt.toISOString(),
+  };
+}
+
+export interface AuditLogDTO {
+  id: string;
+  staff_user_id: string | null;
+  staff_name: string | null;
+  action: string;
+  entity_type: string;
+  entity_id: string | null;
+  before: Record<string, unknown> | null;
+  after: Record<string, unknown> | null;
+  ip: string | null;
+  created_at: string;
+}
+
+export function toAuditLogDTO(log: AuditLogRow, staffName: string | null): AuditLogDTO {
+  return {
+    id: log.id,
+    staff_user_id: log.staffUserId,
+    staff_name: staffName,
+    action: log.action,
+    entity_type: log.entityType,
+    entity_id: log.entityId,
+    before: (log.before as Record<string, unknown> | null) ?? null,
+    after: (log.after as Record<string, unknown> | null) ?? null,
+    ip: log.ip,
+    created_at: log.createdAt.toISOString(),
+  };
+}

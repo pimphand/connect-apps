@@ -1,0 +1,136 @@
+import type { APIContext } from 'astro';
+import { defineMiddleware } from 'astro:middleware';
+
+import { resolveDashboardSession, sessionCookieName, type StaffPrincipal } from '@/lib/auth/session';
+import { createRequestId, runWithRequestId } from '@/lib/http/context';
+import { fail } from '@/lib/http/envelope';
+import { isAppError, unauthorized } from '@/lib/http/errors';
+import { readCookie } from '@/lib/http/request';
+import { logger } from '@/lib/logging';
+
+const STAFF_ONLY_PREFIXES = ['/dashboard', '/api/dashboard', '/api/v1/admin'];
+
+export const onRequest = defineMiddleware(async (context, next) => {
+  const requestId = context.request.headers.get('x-request-id') ?? createRequestId();
+  const startedAt = Date.now();
+  const { pathname } = context.url;
+  const isApiRequest = pathname.startsWith('/api/');
+
+  context.locals.requestId = requestId;
+  context.locals.staff = null;
+
+  return runWithRequestId(requestId, async () => {
+    try {
+      if (STAFF_ONLY_PREFIXES.some((prefix) => pathname.startsWith(prefix))) {
+        const staff = await resolveStaffSession(context.request);
+
+        if (!staff) {
+          if (isApiRequest) return withHeaders(fail(unauthorized()), requestId);
+          return context.redirect(`/login?next=${encodeURIComponent(pathname + context.url.search)}`);
+        }
+
+        context.locals.staff = staff;
+      }
+
+      const response = await next();
+      logRequest(context, response.status, startedAt);
+
+      return withHeaders(response, requestId);
+    } catch (error) {
+      const duration = Date.now() - startedAt;
+      const status = isAppError(error) ? error.status : 500;
+
+      if (status >= 500) {
+        logger.error('request_failed', {
+          request_id: requestId,
+          route: pathname,
+          method: context.request.method,
+          status,
+          duration_ms: duration,
+          code: isAppError(error) ? error.code : 'UNEXPECTED_ERROR',
+          error: error instanceof Error ? error.message : String(error),
+          stack: error instanceof Error ? error.stack : undefined,
+        });
+      } else {
+        logger.warn('request_rejected', {
+          request_id: requestId,
+          route: pathname,
+          method: context.request.method,
+          status,
+          duration_ms: duration,
+          code: isAppError(error) ? error.code : 'UNEXPECTED_ERROR',
+        });
+      }
+
+      if (isApiRequest) return withHeaders(fail(error), requestId);
+
+      return withHeaders(
+        new Response(errorPage(status), {
+          status,
+          headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
+        }),
+        requestId,
+      );
+    }
+  });
+});
+
+async function resolveStaffSession(request: Request): Promise<StaffPrincipal | null> {
+  const token = readCookie(request, sessionCookieName());
+  if (!token) return null;
+
+  const staff = await resolveDashboardSession(token);
+  if (!staff || staff.status !== 'active') return null;
+
+  return staff;
+}
+
+function withHeaders(response: Response, requestId: string): Response {
+  const headers = new Headers(response.headers);
+  headers.set('X-Request-Id', requestId);
+  headers.set('X-Content-Type-Options', 'nosniff');
+  headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
+  headers.set('X-Frame-Options', 'DENY');
+  headers.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+
+  if (process.env.NODE_ENV === 'production') {
+    headers.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  }
+
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
+
+/** Log terstruktur: tanpa PII, tanpa body request. */
+function logRequest(context: APIContext, status: number, startedAt: number): void {
+  logger.info('request', {
+    request_id: context.locals.requestId,
+    route: context.url.pathname,
+    method: context.request.method,
+    status,
+    duration_ms: Date.now() - startedAt,
+    actor_type: context.locals.staff ? 'staff' : undefined,
+    actor_id: context.locals.staff?.id,
+  });
+}
+
+function errorPage(status: number): string {
+  const heading = status === 404 ? 'Halaman tidak ditemukan' : 'Terjadi kesalahan';
+  const message =
+    status === 404
+      ? 'Halaman ini tidak ada. Periksa kembali alamat yang Anda buka.'
+      : 'Gagal memuat halaman. Coba muat ulang sebentar lagi.';
+
+  return `<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>${heading} — Connect Admin</title>
+  </head>
+  <body style="font-family: system-ui, sans-serif; margin: 4rem auto; max-width: 32rem; line-height: 1.6">
+    <h1 style="font-size: 1.25rem">${heading}</h1>
+    <p>${message}</p>
+    <p><a href="/dashboard">Kembali ke ringkasan</a></p>
+  </body>
+</html>`;
+}
