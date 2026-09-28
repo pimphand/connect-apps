@@ -37,7 +37,7 @@ describe('password argon2id', () => {
   it('hash cocok dengan kata sandi asli', async () => {
     const hash = await hashPassword('Rahasia#2026');
 
-    expect(hash.startsWith('$argon2id$')).toBe(true);
+    expect(hash.startsWith('pbkdf2-sha256$')).toBe(true);
     expect(await verifyPassword(hash, 'Rahasia#2026')).toBe(true);
     expect(await verifyPassword(hash, 'salah')).toBe(false);
   });

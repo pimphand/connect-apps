@@ -159,9 +159,14 @@ async function insertSeedOrder(input: SeedOrderInput): Promise<string> {
 
 async function advanceOrder(orderId: string, statuses: OrderStatus[]): Promise<void> {
   for (const status of statuses) {
-    await transitionOrder(orderId, status, { type: 'system', id: null }, {
-      note: 'Dijalankan seed dev',
-    });
+    await transitionOrder(
+      orderId,
+      status,
+      { type: 'system', id: null },
+      {
+        note: 'Dijalankan seed dev',
+      },
+    );
   }
 }
 
@@ -236,10 +241,42 @@ async function main(): Promise<void> {
 
   console.log('Membuat driver dan dokumen…');
   const driverSeeds = [
-    { name: 'Eko Saputra', phone: '081298765401', vehicle: 'motor', plate: 'D 1234 ABC', status: 'active' as const, verified: true, online: true },
-    { name: 'Wahyu Hidayat', phone: '081298765402', vehicle: 'car', plate: 'D 5678 DEF', status: 'active' as const, verified: true, online: false },
-    { name: 'Rizky Pratama', phone: '081298765403', vehicle: 'motor', plate: 'D 9012 GHI', status: 'pending' as const, verified: false, online: false },
-    { name: 'Joko Susilo', phone: '081298765404', vehicle: 'motor', plate: 'D 3456 JKL', status: 'suspended' as const, verified: true, online: false },
+    {
+      name: 'Eko Saputra',
+      phone: '081298765401',
+      vehicle: 'motor',
+      plate: 'D 1234 ABC',
+      status: 'active' as const,
+      verified: true,
+      online: true,
+    },
+    {
+      name: 'Wahyu Hidayat',
+      phone: '081298765402',
+      vehicle: 'car',
+      plate: 'D 5678 DEF',
+      status: 'active' as const,
+      verified: true,
+      online: false,
+    },
+    {
+      name: 'Rizky Pratama',
+      phone: '081298765403',
+      vehicle: 'motor',
+      plate: 'D 9012 GHI',
+      status: 'pending' as const,
+      verified: false,
+      online: false,
+    },
+    {
+      name: 'Joko Susilo',
+      phone: '081298765404',
+      vehicle: 'motor',
+      plate: 'D 3456 JKL',
+      status: 'suspended' as const,
+      verified: true,
+      online: false,
+    },
   ];
 
   const createdDrivers: { id: string; name: string }[] = [];
@@ -269,8 +306,7 @@ async function main(): Promise<void> {
         driverId: created.id,
         kind,
         fileUrl: `https://storage.example.com/drivers/${created.id}/${kind}.jpg`,
-        verifiedAt:
-          driver.verified && driver.status !== 'pending' ? new Date() : null,
+        verifiedAt: driver.verified && driver.status !== 'pending' ? new Date() : null,
         rejectionReason: null,
       });
     }
@@ -327,9 +363,10 @@ async function main(): Promise<void> {
     customerId: ayu.id,
     serviceType: 'car',
     paymentMethod: 'connectpay',
-    // Rute cukup panjang supaya fare ≥ min_fare HEMAT20 (Rp30.000).
+    // Rute cukup panjang supaya fare ≥ min_fare HEMAT20 (Rp30.000):
+    // pasteur → riau ≈ 4,1 km → fare Rp32.575 (pasteur → dago hanya Rp29.965).
     pickup: BANDUNG.pasteur,
-    drop: BANDUNG.dago,
+    drop: BANDUNG.riau,
     code: `ORD-${year}-0001`,
     createdAt: new Date(now.getTime() - 5 * hour),
     voucherCode: voucherHemat.code,
@@ -339,7 +376,14 @@ async function main(): Promise<void> {
     .set({ driverId: wahyu.id })
     .where(sql`${orders.id} = ${orderSelesai}`);
 
-  await advanceOrder(orderSelesai, ['searching_driver', 'driver_assigned', 'completed']);
+  await advanceOrder(orderSelesai, [
+    'searching_driver',
+    'driver_assigned',
+    'driver_arriving',
+    'driver_arrived',
+    'trip_started',
+    'completed',
+  ]);
 
   const orderBerjalan = await insertSeedOrder({
     customerId: dimas.id,
@@ -354,7 +398,13 @@ async function main(): Promise<void> {
     .update(orders)
     .set({ driverId: wahyu.id })
     .where(sql`${orders.id} = ${orderBerjalan}`);
-  await advanceOrder(orderBerjalan, ['searching_driver', 'driver_assigned', 'trip_started']);
+  await advanceOrder(orderBerjalan, [
+    'searching_driver',
+    'driver_assigned',
+    'driver_arriving',
+    'driver_arrived',
+    'trip_started',
+  ]);
 
   const orderTunggu = await insertSeedOrder({
     customerId: nadia.id,
@@ -377,9 +427,14 @@ async function main(): Promise<void> {
     createdAt: new Date(now.getTime() - 26 * hour),
   });
   await advanceOrder(orderBatal, ['searching_driver']);
-  await transitionOrder(orderBatal, 'cancelled', { type: 'ops', id: null }, {
-    cancelReason: 'Penumpang tidak bisa dihubungi setelah 3 kali percobaan',
-  });
+  await transitionOrder(
+    orderBatal,
+    'cancelled',
+    { type: 'ops', id: null },
+    {
+      cancelReason: 'Penumpang tidak bisa dihubungi setelah 3 kali percobaan',
+    },
+  );
 
   const orderMenungguDriver = await insertSeedOrder({
     customerId: dimas.id,

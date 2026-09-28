@@ -1,0 +1,28 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "connect-admin",
+  // Entry worker untuk Astro 7 + @astrojs/cloudflare@14 (build via @cloudflare/vite-plugin).
+  "main": "@astrojs/cloudflare/entrypoints/server",
+  // nodejs_compat diperlukan pg (net.Socket), node:crypto, dan process.env berisi secrets.
+  "compatibility_date": "2026-09-28",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS"
+  },
+  "observability": { "enabled": true },
+  // Variabel non-rahasia. Rahasia (JWT_SECRET, ...) via `wrangler secret put`.
+  "vars": {
+    "PUBLIC_APP_NAME": "Connect",
+    "PUBLIC_TZ": "Asia/Jakarta",
+    "DEFAULT_CITY": "BANDUNG",
+    "JWT_ISSUER": "connect-api",
+    "SESSION_COOKIE_NAME": "connect_admin_session",
+    "SESSION_TTL_HOURS": "12"
+  },
+  // Koneksi ke Supabase Postgres lewat Hyperdrive (connection pooling).
+  "hyperdrive": [{
+    "binding": "HYPERDRIVE",
+    "id": "80c98b6fda2e461c825c6100f231b0ac"
+  }]
+}

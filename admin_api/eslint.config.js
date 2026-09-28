@@ -6,7 +6,16 @@ import tseslint from 'typescript-eslint';
 export default defineConfig(
   {
     // File .astro diperiksa lewat `bun run check` (astro check), bukan ESLint.
-    ignores: ['dist/**', '.astro/**', 'node_modules/**', 'drizzle/**', '**/*.astro', 'coverage/**'],
+    ignores: [
+      'dist/**',
+      '.astro/**',
+      'node_modules/**',
+      'drizzle/**',
+      '**/*.astro',
+      'coverage/**',
+      // Tipe yang dibuat `wrangler types` (berisi eslint-disable bawaan).
+      'worker-configuration.d.ts',
+    ],
   },
   js.configs.recommended,
   ...tseslint.configs.recommended,

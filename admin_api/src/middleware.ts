@@ -1,7 +1,14 @@
 import type { APIContext } from 'astro';
 import { defineMiddleware } from 'astro:middleware';
+// Binding Cloudflare (HYPERDRIVE) — `Astro.locals.runtime.env` sudah dihapus di Astro 6.
+import { env as cloudflareEnv } from 'cloudflare:workers';
 
-import { resolveDashboardSession, sessionCookieName, type StaffPrincipal } from '@/lib/auth/session';
+import { runWithDatabase, type DatabaseRuntimeEnv } from '@/db/client';
+import {
+  resolveDashboardSession,
+  sessionCookieName,
+  type StaffPrincipal,
+} from '@/lib/auth/session';
 import { createRequestId, runWithRequestId } from '@/lib/http/context';
 import { fail } from '@/lib/http/envelope';
 import { isAppError, unauthorized } from '@/lib/http/errors';
@@ -19,60 +26,67 @@ export const onRequest = defineMiddleware(async (context, next) => {
   context.locals.requestId = requestId;
   context.locals.staff = null;
 
-  return runWithRequestId(requestId, async () => {
-    try {
-      if (STAFF_ONLY_PREFIXES.some((prefix) => pathname.startsWith(prefix))) {
-        const staff = await resolveStaffSession(context.request);
+  // Di Cloudflare, koneksi DB disediakan binding Hyperdrive (bukan DATABASE_URL).
+  // Satu pool per request: pool global dipakai lintas request context di isolate
+  // Workers dan membuat request sesekali menggantung (lihat src/db/client.ts).
+  return runWithDatabase(cloudflareEnv as DatabaseRuntimeEnv, () =>
+    runWithRequestId(requestId, async () => {
+      try {
+        if (STAFF_ONLY_PREFIXES.some((prefix) => pathname.startsWith(prefix))) {
+          const staff = await resolveStaffSession(context.request);
 
-        if (!staff) {
-          if (isApiRequest) return withHeaders(fail(unauthorized()), requestId);
-          return context.redirect(`/login?next=${encodeURIComponent(pathname + context.url.search)}`);
+          if (!staff) {
+            if (isApiRequest) return withHeaders(fail(unauthorized()), requestId);
+            return context.redirect(
+              `/login?next=${encodeURIComponent(pathname + context.url.search)}`,
+            );
+          }
+
+          context.locals.staff = staff;
         }
 
-        context.locals.staff = staff;
+        const response = await next();
+        logRequest(context, response.status, startedAt);
+
+        return withHeaders(response, requestId);
+      } catch (error) {
+        const duration = Date.now() - startedAt;
+        const status = isAppError(error) ? error.status : 500;
+
+        if (status >= 500) {
+          logger.error('request_failed', {
+            request_id: requestId,
+            route: pathname,
+            method: context.request.method,
+            status,
+            duration_ms: duration,
+            code: isAppError(error) ? error.code : 'UNEXPECTED_ERROR',
+            error: error instanceof Error ? error.message : String(error),
+            stack: error instanceof Error ? error.stack : undefined,
+          });
+        } else {
+          logger.warn('request_rejected', {
+            request_id: requestId,
+            route: pathname,
+            method: context.request.method,
+            status,
+            duration_ms: duration,
+            code: isAppError(error) ? error.code : 'UNEXPECTED_ERROR',
+          });
+        }
+
+        if (isApiRequest) return withHeaders(fail(error), requestId);
+
+        return withHeaders(
+          new Response(errorPage(status), {
+            status,
+            headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
+          }),
+          requestId,
+        );
       }
-
-      const response = await next();
-      logRequest(context, response.status, startedAt);
-
-      return withHeaders(response, requestId);
-    } catch (error) {
-      const duration = Date.now() - startedAt;
-      const status = isAppError(error) ? error.status : 500;
-
-      if (status >= 500) {
-        logger.error('request_failed', {
-          request_id: requestId,
-          route: pathname,
-          method: context.request.method,
-          status,
-          duration_ms: duration,
-          code: isAppError(error) ? error.code : 'UNEXPECTED_ERROR',
-          error: error instanceof Error ? error.message : String(error),
-          stack: error instanceof Error ? error.stack : undefined,
-        });
-      } else {
-        logger.warn('request_rejected', {
-          request_id: requestId,
-          route: pathname,
-          method: context.request.method,
-          status,
-          duration_ms: duration,
-          code: isAppError(error) ? error.code : 'UNEXPECTED_ERROR',
-        });
-      }
-
-      if (isApiRequest) return withHeaders(fail(error), requestId);
-
-      return withHeaders(
-        new Response(errorPage(status), {
-          status,
-          headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
-        }),
-        requestId,
-      );
-    }
-  });
+    }),
+  );
 });
 
 async function resolveStaffSession(request: Request): Promise<StaffPrincipal | null> {
@@ -97,7 +111,11 @@ function withHeaders(response: Response, requestId: string): Response {
     headers.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
   }
 
-  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
 }
 
 /** Log terstruktur: tanpa PII, tanpa body request. */

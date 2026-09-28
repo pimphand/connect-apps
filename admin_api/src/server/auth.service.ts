@@ -37,7 +37,9 @@ export interface AuthSession {
 }
 
 async function recordLoginAttempt(email: string, ip: string, success: boolean): Promise<void> {
-  await db.insert(loginAttempts).values({ id: randomUUID(), email: email.toLowerCase(), ip, success });
+  await db
+    .insert(loginAttempts)
+    .values({ id: randomUUID(), email: email.toLowerCase(), ip, success });
 }
 
 async function recentFailures(email: string): Promise<number> {
@@ -80,10 +82,19 @@ export async function registerCustomer(input: RegisterCustomerInput): Promise<Au
   const email = input.email.trim().toLowerCase();
   const phone = input.phone.trim();
 
-  const [emailTaken] = await db.select({ id: users.id }).from(users).where(eq(users.email, email)).limit(1);
-  if (emailTaken) throw conflict('EMAIL_TAKEN', 'Email ini sudah terdaftar. Masuk dengan email tersebut.');
+  const [emailTaken] = await db
+    .select({ id: users.id })
+    .from(users)
+    .where(eq(users.email, email))
+    .limit(1);
+  if (emailTaken)
+    throw conflict('EMAIL_TAKEN', 'Email ini sudah terdaftar. Masuk dengan email tersebut.');
 
-  const [phoneTaken] = await db.select({ id: users.id }).from(users).where(eq(users.phone, phone)).limit(1);
+  const [phoneTaken] = await db
+    .select({ id: users.id })
+    .from(users)
+    .where(eq(users.phone, phone))
+    .limit(1);
   if (phoneTaken) throw conflict('PHONE_TAKEN', 'Nomor telepon ini sudah terdaftar.');
 
   const passwordHash = await hashPassword(input.password);
@@ -100,7 +111,8 @@ export async function registerCustomer(input: RegisterCustomerInput): Promise<Au
     })
     .returning();
 
-  if (!created) throw businessError('REGISTER_FAILED', 'Pendaftaran gagal. Coba lagi sebentar lagi.');
+  if (!created)
+    throw businessError('REGISTER_FAILED', 'Pendaftaran gagal. Coba lagi sebentar lagi.');
 
   return buildSession(created);
 }
@@ -200,7 +212,11 @@ export async function loginStaff(input: {
   ip: string;
   userAgent: string;
 }): Promise<StaffLoginResult> {
-  await enforceRateLimit({ bucket: `auth:staff-login:ip:${input.ip}`, limit: 10, windowSeconds: 60 });
+  await enforceRateLimit({
+    bucket: `auth:staff-login:ip:${input.ip}`,
+    limit: 10,
+    windowSeconds: 60,
+  });
   await assertAccountNotLocked(input.email);
 
   const email = input.email.trim().toLowerCase();
@@ -227,8 +243,14 @@ export async function loginStaff(input: {
 
   await recordLoginAttempt(email, input.ip, true);
 
-  const session = await createDashboardSession(staff.id, { ip: input.ip, userAgent: input.userAgent });
-  await db.update(staffUsers).set({ lastLoginAt: new Date(), updatedAt: new Date() }).where(eq(staffUsers.id, staff.id));
+  const session = await createDashboardSession(staff.id, {
+    ip: input.ip,
+    userAgent: input.userAgent,
+  });
+  await db
+    .update(staffUsers)
+    .set({ lastLoginAt: new Date(), updatedAt: new Date() })
+    .where(eq(staffUsers.id, staff.id));
 
   await recordAudit({
     staffUserId: staff.id,

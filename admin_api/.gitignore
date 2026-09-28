@@ -7,5 +7,10 @@ dist/
 coverage/
 playwright-report/
 test-results/
+
+# Cloudflare
+.wrangler/
+.dev.vars
+.dev.vars.*
 .DS_Store
 *.log

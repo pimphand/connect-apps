@@ -2,6 +2,10 @@
 .env
 .env.*
 !.env.example
+.dev.vars
+
+# State tooling Cloudflare Wrangler
+.wrangler/
 
 # Artefak build / dependensi
 node_modules/

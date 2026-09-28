@@ -4,7 +4,9 @@ import { z } from 'zod';
  * Astro (Vite) tidak mengisi process.env dari file .env, dan nilai import.meta.env
  * ikut di-inline saat build — artinya rahasia bisa ikut terbundel. Karena itu env
  * dibaca dari process.env pada runtime, dengan .env dimuat sekali lewat API Node.
- * Di produksi, variabel disediakan platform (bukan file .env yang di-commit).
+ * Di Cloudflare Workers, process.env terisi otomatis dari vars + secrets Worker
+ * (nodejs_compat_populate_process_env, aktif sejak compatibility date 2025-04-01);
+ * koneksi DB-nya lewat binding HYPERDRIVE, jadi DATABASE_URL boleh kosong di sana.
  */
 function loadDotEnvIfNeeded(): void {
   if (process.env.DATABASE_URL) return;
@@ -21,7 +23,8 @@ loadDotEnvIfNeeded();
 
 const EnvSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
-  DATABASE_URL: z.string().min(1, 'DATABASE_URL wajib diisi (connection string Postgres)'),
+  // Opsional: wajib hanya untuk dev lokal & script (migrate/seed). Di Workers pakai HYPERDRIVE.
+  DATABASE_URL: z.string().min(1, 'DATABASE_URL tidak boleh kosong').optional(),
   JWT_SECRET: z.string().min(32, 'JWT_SECRET minimal 32 byte acak (openssl rand -base64 48)'),
   JWT_ISSUER: z.string().min(1).default('connect-api'),
   SESSION_COOKIE_NAME: z.string().min(1).default('connect_admin_session'),
