@@ -1,0 +1,326 @@
+import 'dart:async';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../core/models/api_models.dart';
+import '../../../core/models/models.dart';
+import '../../../core/network/api_exception.dart';
+import '../../../core/network/idempotency.dart';
+import '../../../core/realtime/realtime_service.dart';
+import '../../../core/realtime/ws_realtime_service.dart';
+import '../../../core/repositories/booking_repository.dart';
+
+/// Leg rute yang sesuai dengan status order — cerminan `routeLegForStatus()`
+/// di backend supaya app dan server sepakat garis mana yang digambar.
+RouteLeg routeLegForStatus(OrderStatus status) => switch (status) {
+  OrderStatus.pending || OrderStatus.searchingDriver => RouteLeg.trip,
+  OrderStatus.driverAssigned ||
+  OrderStatus.driverArriving ||
+  OrderStatus.driverArrived => RouteLeg.pickup,
+  OrderStatus.tripStarted || OrderStatus.completed || OrderStatus.cancelled => RouteLeg.trip,
+};
+
+class OrderTrackingState {
+  const OrderTrackingState({
+    this.order,
+    this.tracking,
+    this.polyline = const [],
+    this.leg,
+    this.connection = RealtimeConnectionState.idle,
+    this.loading = true,
+    this.cancelling = false,
+    this.errorMessage,
+    this.lastUpdated,
+  });
+
+  /// Detail order (alamat, tarif, status boleh dibatalkan).
+  final ApiOrder? order;
+
+  /// Snapshot pelacakan terakhir (driver, posisi, progres).
+  final ApiOrderTracking? tracking;
+
+  /// Geometri rute yang sedang digambar; dipertahankan saat polling memakai
+  /// `include_route=false` supaya garis tidak hilang.
+  final List<ApiRoutePoint> polyline;
+  final RouteLeg? leg;
+
+  final RealtimeConnectionState connection;
+  final bool loading;
+  final bool cancelling;
+  final String? errorMessage;
+  final DateTime? lastUpdated;
+
+  OrderStatus get status => tracking?.status ?? order?.status ?? OrderStatus.searchingDriver;
+
+  ApiRouteProgress? get progress => tracking?.progress;
+
+  /// Posisi ikon motor: pakai `progress.snapped` (sudah menempel di jalan);
+  /// kalau belum ada, jatuh ke posisi mentah driver supaya peta tidak kosong.
+  ApiRoutePoint? get vehicle {
+    final snapped = tracking?.progress?.snapped;
+    if (snapped != null) return snapped;
+
+    final location = tracking?.driverLocation;
+    if (location == null) return null;
+
+    return ApiRoutePoint(lat: location.lat, lng: location.lng);
+  }
+
+  double get bearing => tracking?.progress?.bearingDegrees ?? 0;
+
+  int get etaSeconds => tracking?.progress?.etaSeconds ?? 0;
+
+  int get remainingMeters => tracking?.progress?.remainingMeters ?? 0;
+
+  int get nextPollSeconds => tracking?.nextPollSeconds ?? 5;
+
+  ApiDriverSummary? get driver => tracking?.driver ?? order?.driver;
+
+  bool get isFinished =>
+      status == OrderStatus.completed || status == OrderStatus.cancelled;
+
+  bool get isOngoing => !isFinished;
+
+  /// Realtime aktif: socket tersambung, atau app sadar sedang menyambung ulang.
+  bool get realtimeActive =>
+      connection == RealtimeConnectionState.connected ||
+      connection == RealtimeConnectionState.reconnecting ||
+      connection == RealtimeConnectionState.connecting;
+
+  OrderTrackingState copyWith({
+    ApiOrder? order,
+    ApiOrderTracking? tracking,
+    List<ApiRoutePoint>? polyline,
+    RouteLeg? leg,
+    RealtimeConnectionState? connection,
+    bool? loading,
+    bool? cancelling,
+    String? errorMessage,
+    bool clearError = false,
+    DateTime? lastUpdated,
+  }) {
+    return OrderTrackingState(
+      order: order ?? this.order,
+      tracking: tracking ?? this.tracking,
+      polyline: polyline ?? this.polyline,
+      leg: leg ?? this.leg,
+      connection: connection ?? this.connection,
+      loading: loading ?? this.loading,
+      cancelling: cancelling ?? this.cancelling,
+      errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
+      lastUpdated: lastUpdated ?? this.lastUpdated,
+    );
+  }
+}
+
+/// Menggabungkan dua sumber data untuk satu order:
+///
+/// 1. **Snapshot** `GET /orders/{id}/track` — satu-satunya sumber geometri rute.
+/// 2. **Kanal WebSocket** — pembaruan seketika (`order.status`, `driver.location`).
+///
+/// Kalau socket tidak tersambung, polling `track` berjalan otomatis setiap
+/// `next_poll_seconds` supaya layar tidak pernah diam (aturan di
+/// `docs/realtime_channel.md`).
+class OrderTrackingController extends StateNotifier<OrderTrackingState> {
+  OrderTrackingController(this._repository, this._realtime, this.orderId)
+    : super(const OrderTrackingState());
+
+  final BookingRepository _repository;
+  final RealtimeService _realtime;
+  final String orderId;
+
+  StreamSubscription<OrderChannelEvent>? _events;
+  StreamSubscription<RealtimeConnectionState>? _connection;
+  Timer? _poll;
+  bool _started = false;
+
+  Future<void> start() async {
+    if (_started) return;
+    _started = true;
+
+    _events = _realtime.events.listen(_onEvent);
+    _connection = _realtime.connectionState.listen(_onConnectionChange);
+
+    await _loadOrder();
+    await refresh(includeRoute: true);
+
+    unawaited(_realtime.subscribeToOrder(orderId));
+  }
+
+  Future<void> _loadOrder() async {
+    try {
+      final order = await _repository.getOrder(orderId);
+      if (!mounted) return;
+      state = state.copyWith(order: order);
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      state = state.copyWith(errorMessage: error.message);
+    }
+  }
+
+  /// Mengambil snapshot terbaru. `includeRoute` hanya perlu `true` saat geometri
+  /// belum dimiliki atau saat leg berganti.
+  Future<void> refresh({bool includeRoute = false}) async {
+    try {
+      final tracking = await _repository.trackOrder(orderId, includeRoute: includeRoute);
+      if (!mounted) return;
+
+      final route = tracking.route;
+      final fetched = route?.polyline ?? const <ApiRoutePoint>[];
+
+      state = state.copyWith(
+        tracking: tracking,
+        // Geometri lama dipertahankan kalau respons ini tidak membawa titik.
+        polyline: fetched.isNotEmpty ? fetched : state.polyline,
+        leg: route?.leg ?? state.leg,
+        loading: false,
+        clearError: true,
+        lastUpdated: DateTime.now(),
+      );
+
+      _syncPolling();
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      state = state.copyWith(loading: false, errorMessage: error.message);
+    }
+  }
+
+  void _onConnectionChange(RealtimeConnectionState connection) {
+    if (!mounted) return;
+    state = state.copyWith(connection: connection);
+
+    // Kanal tidak menyimpan riwayat: setiap kali tersambung, ambil snapshot dulu.
+    if (connection == RealtimeConnectionState.connected) {
+      unawaited(refresh(includeRoute: state.polyline.isEmpty));
+    }
+
+    _syncPolling();
+  }
+
+  void _onEvent(OrderChannelEvent event) {
+    if (!mounted) return;
+
+    switch (event) {
+      case ChannelOrderStatusEvent(:final status):
+        _applyStatus(status);
+
+      case ChannelDriverLocationEvent(
+        :final status,
+        :final driverLocation,
+        :final route,
+        :final progress,
+      ):
+        final current = state.tracking;
+        final legChanged = route != null && route.leg != state.leg;
+
+        state = state.copyWith(
+          tracking: current?.copyWith(
+            status: status,
+            driverLocation: driverLocation ?? current.driverLocation,
+            route: route ?? current.route,
+            progress: progress ?? current.progress,
+          ),
+          polyline: route != null && route.polyline.isNotEmpty
+              ? route.polyline
+              : state.polyline,
+          leg: route?.leg ?? state.leg,
+          lastUpdated: DateTime.now(),
+        );
+
+        // Leg berganti (mis. penjemputan selesai) → geometri baru harus diambil.
+        if (legChanged) unawaited(refresh(includeRoute: true));
+
+      case ChannelErrorEvent(:final code):
+        state = state.copyWith(errorMessage: 'Kanal realtime: $code');
+
+      case ChannelReadyEvent():
+      case ChannelPongEvent():
+        break;
+    }
+  }
+
+  void _applyStatus(OrderStatus status) {
+    final current = state.tracking;
+    final legChanged = routeLegForStatus(status) != state.leg;
+
+    state = state.copyWith(
+      tracking: current?.copyWith(status: status),
+      order: state.order?.copyWith(status: status),
+      leg: legChanged ? routeLegForStatus(status) : state.leg,
+      lastUpdated: DateTime.now(),
+    );
+
+    if (legChanged) unawaited(refresh(includeRoute: true));
+  }
+
+  /// Polling hanya jalan saat socket tidak tersambung (fallback).
+  void _syncPolling() {
+    final shouldPoll = _started && state.connection != RealtimeConnectionState.connected;
+
+    if (!shouldPoll) {
+      _poll?.cancel();
+      _poll = null;
+      return;
+    }
+
+    if (_poll != null) return;
+
+    _poll = Timer.periodic(Duration(seconds: state.nextPollSeconds), (_) {
+      if (!mounted) return;
+      // Geometri sudah dipegang klien → respons cukup ringan.
+      unawaited(refresh());
+    });
+  }
+
+  Future<bool> cancelOrder(String reason) async {
+    if (state.cancelling) return false;
+    state = state.copyWith(cancelling: true, clearError: true);
+
+    try {
+      final order = await _repository.cancelOrder(
+        orderId: orderId,
+        reason: reason,
+        idempotencyKey: newIdempotencyKey('cancel'),
+      );
+
+      if (!mounted) return false;
+      state = state.copyWith(
+        order: order,
+        tracking: state.tracking?.copyWith(status: order.status),
+        cancelling: false,
+      );
+      return true;
+    } on ApiException catch (error) {
+      if (!mounted) return false;
+      state = state.copyWith(cancelling: false, errorMessage: error.message);
+      return false;
+    }
+  }
+
+  @override
+  void dispose() {
+    _poll?.cancel();
+    _events?.cancel();
+    _connection?.cancel();
+    // Layanan realtime milik controller ini (dibuat per layar) → aman untuk ditutup.
+    unawaited(_realtime.dispose());
+    super.dispose();
+  }
+}
+
+final orderTrackingProvider = StateNotifierProvider.autoDispose
+    .family<OrderTrackingController, OrderTrackingState, String>((ref, orderId) {
+      final controller = OrderTrackingController(
+        ref.watch(bookingRepositoryProvider),
+        ref.watch(realtimeServiceFactoryProvider)(),
+        orderId,
+      );
+
+      unawaited(controller.start());
+      return controller;
+    });
+
+/// Detail order untuk layar riwayat/detail (`GET /order/{id}`).
+final orderDetailProvider = FutureProvider.autoDispose.family<ApiOrder, String>((ref, orderId) {
+  return ref.watch(bookingRepositoryProvider).getOrder(orderId);
+});

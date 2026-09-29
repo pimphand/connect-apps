@@ -1,8 +1,5 @@
 import 'dart:math' as math;
 
-import 'package:flutter_riverpod/flutter_riverpod.dart';
-
-import '../../app/config/app_config.dart';
 import 'map_service.dart';
 import 'map_types.dart';
 
@@ -26,6 +23,13 @@ class MockMapService implements MapService {
       address: 'Rumah, Jl. Melati No. 14',
     ),
   ];
+
+  @override
+  Future<List<LocationResult>> search(String query) async {
+    await Future<void>.delayed(const Duration(milliseconds: 400));
+    if (query.trim().length < 3) return const [];
+    return _searchResults;
+  }
 
   @override
   Future<LocationResult> searchLocation(String query) async {
@@ -99,7 +103,3 @@ double _haversineMeters(LocationResult a, LocationResult b) {
 
 double _toRad(double deg) => deg * math.pi / 180;
 
-final mapServiceProvider = Provider<MapService>((ref) {
-  if (AppConfig.useMockRepository) return MockMapService();
-  return MockMapService(); // TODO: inject Google Maps implementation.
-});

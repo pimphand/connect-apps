@@ -1,13 +1,17 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/maps/map_service.dart';
 import '../../../core/maps/map_types.dart';
-import '../../../core/models/models.dart';
+import '../../../core/models/api_models.dart';
+import '../../../core/network/api_exception.dart';
+import '../../../core/network/idempotency.dart';
 import '../../../core/repositories/booking_repository.dart';
 
 /// Booking screen state.
 enum BookingStatus {
   idle,
   selectingLocation,
+  loadingOptions,
   calculatingFare,
   readyToOrder,
   creatingOrder,
@@ -17,116 +21,174 @@ enum BookingStatus {
 class BookingState {
   const BookingState({
     this.status = BookingStatus.idle,
+    this.serviceType = 'ojek',
     this.pickup,
-    this.destination,
-    this.selectedServiceId = 'ojek',
-    this.fareEstimate,
+    this.drop,
+    this.estimate,
+    this.paymentMethods = const [],
     this.selectedPaymentMethodId = 'cash',
-    this.selectedVoucherId,
+    this.vouchers = const [],
+    this.voucherCode,
+    this.previewRoute = const [],
+    this.idempotencyKey,
     this.errorMessage,
   });
 
   final BookingStatus status;
-  final LocationResult? pickup;
-  final LocationResult? destination;
-  final String selectedServiceId;
-  final FareEstimate? fareEstimate;
+  final String serviceType;
+  final ApiLocation? pickup;
+  final ApiLocation? drop;
+  final ApiFareEstimate? estimate;
+  final List<ApiPaymentMethod> paymentMethods;
   final String selectedPaymentMethodId;
-  final String? selectedVoucherId;
+  final List<ApiVoucher> vouchers;
+  final String? voucherCode;
+
+  /// Geometri pratinjau dari OSRM untuk digambar di peta Leaflet.
+  final List<ApiRoutePoint> previewRoute;
+
+  /// Dibuat sekali per percobaan order; dipakai ulang saat retry supaya tidak dobel.
+  final String? idempotencyKey;
   final String? errorMessage;
+
+  bool get hasRoutePoints => pickup != null && drop != null;
 
   bool get canOrder =>
       pickup != null &&
-      destination != null &&
-      fareEstimate != null &&
+      drop != null &&
+      estimate != null &&
       status == BookingStatus.readyToOrder;
 
-  int get totalFare => fareEstimate?.totalFare ?? 0;
+  int get total => estimate?.total ?? 0;
 
   BookingState copyWith({
     BookingStatus? status,
-    LocationResult? pickup,
-    LocationResult? destination,
-    bool clearPickup = false,
-    bool clearDestination = false,
-    String? selectedServiceId,
-    FareEstimate? fareEstimate,
-    bool clearFare = false,
+    String? serviceType,
+    ApiLocation? pickup,
+    ApiLocation? drop,
+    ApiFareEstimate? estimate,
+    List<ApiPaymentMethod>? paymentMethods,
     String? selectedPaymentMethodId,
-    String? selectedVoucherId,
+    List<ApiVoucher>? vouchers,
+    String? voucherCode,
     bool clearVoucher = false,
+    List<ApiRoutePoint>? previewRoute,
+    String? idempotencyKey,
+    bool clearIdempotencyKey = false,
     String? errorMessage,
   }) {
     return BookingState(
       status: status ?? this.status,
-      pickup: clearPickup ? null : (pickup ?? this.pickup),
-      destination:
-          clearDestination ? null : (destination ?? this.destination),
-      selectedServiceId: selectedServiceId ?? this.selectedServiceId,
-      fareEstimate: clearFare ? null : (fareEstimate ?? this.fareEstimate),
-      selectedPaymentMethodId:
-          selectedPaymentMethodId ?? this.selectedPaymentMethodId,
-      selectedVoucherId:
-          clearVoucher ? null : (selectedVoucherId ?? this.selectedVoucherId),
+      serviceType: serviceType ?? this.serviceType,
+      pickup: pickup ?? this.pickup,
+      drop: drop ?? this.drop,
+      estimate: estimate ?? this.estimate,
+      paymentMethods: paymentMethods ?? this.paymentMethods,
+      selectedPaymentMethodId: selectedPaymentMethodId ?? this.selectedPaymentMethodId,
+      vouchers: vouchers ?? this.vouchers,
+      voucherCode: clearVoucher ? null : (voucherCode ?? this.voucherCode),
+      previewRoute: previewRoute ?? this.previewRoute,
+      idempotencyKey: clearIdempotencyKey ? null : (idempotencyKey ?? this.idempotencyKey),
       errorMessage: errorMessage,
     );
   }
 }
 
-/// Notifier for booking state.
-class BookingNotifier extends StateNotifier<BookingState> {
-  BookingNotifier(this._repository) : super(const BookingState());
+/// Controller booking: tarif & rute dihitung server/app, pembuatan order idempoten.
+class BookingController extends StateNotifier<BookingState> {
+  BookingController(this._repository, this._mapService) : super(const BookingState());
 
   final BookingRepository _repository;
+  final MapService _mapService;
 
-  void setPickup(LocationResult location) {
-    state = state.copyWith(pickup: location);
-    _recalculateFare();
+  void start(String serviceType, {ApiLocation? destination}) {
+    state = BookingState(serviceType: serviceType, drop: destination);
+    loadOptions();
   }
 
-  void setDestination(LocationResult location) {
-    state = state.copyWith(destination: location);
-    _recalculateFare();
+  void setPickup(ApiLocation location) {
+    state = state.copyWith(pickup: location, status: BookingStatus.selectingLocation);
+    _recalculate();
+  }
+
+  void setDrop(ApiLocation location) {
+    state = state.copyWith(drop: location, status: BookingStatus.selectingLocation);
+    _recalculate();
   }
 
   void selectPaymentMethod(String methodId) {
     state = state.copyWith(selectedPaymentMethodId: methodId);
   }
 
-  void selectVoucher(String? voucherId) {
-    if (voucherId == null) {
-      state = state.copyWith(clearVoucher: true);
-    } else {
-      state = state.copyWith(selectedVoucherId: voucherId);
+  Future<void> selectVoucher(String? code) async {
+    state = code == null
+        ? state.copyWith(clearVoucher: true)
+        : state.copyWith(voucherCode: code);
+    await _recalculate();
+  }
+
+  /// Metode bayar & voucher diambil sekali saat layar dibuka.
+  Future<void> loadOptions() async {
+    state = state.copyWith(status: BookingStatus.loadingOptions);
+
+    try {
+      final methods = await _repository.getPaymentMethods();
+      state = state.copyWith(
+        paymentMethods: methods,
+        status: BookingStatus.idle,
+        selectedPaymentMethodId: methods.any((m) => m.id == state.selectedPaymentMethodId)
+            ? state.selectedPaymentMethodId
+            : (methods.firstWhere((m) => m.available, orElse: () => methods.first).id),
+      );
+    } on ApiException catch (error) {
+      state = state.copyWith(status: BookingStatus.error, errorMessage: error.message);
     }
   }
 
-  Future<void> _recalculateFare() async {
-    if (state.pickup == null || state.destination == null) return;
+  /// Estimasi tarif (`POST /fare/estimate`) + geometri pratinjau dari OSRM.
+  Future<void> _recalculate() async {
+    final pickup = state.pickup;
+    final drop = state.drop;
+    if (pickup == null || drop == null) return;
 
-    state = state.copyWith(status: BookingStatus.calculatingFare);
+    state = state.copyWith(status: BookingStatus.calculatingFare, errorMessage: null);
 
     try {
-      final fare = await _repository.calculateFare(
-        pickup: LocationPoint(
-          latitude: state.pickup!.latitude,
-          longitude: state.pickup!.longitude,
-          address: state.pickup!.address,
+      // Tarif resmi selalu dari server; jarak dihitung server dari koordinat.
+      final estimate = await _repository.calculateFare(
+        pickup: pickup,
+        drop: drop,
+        serviceType: state.serviceType,
+        voucherCode: state.voucherCode,
+      );
+
+      final vouchers = await _repository.getAvailableVouchers(fare: estimate.subtotal);
+
+      // Garis di peta hanya pratinjau visual — server tetap menghitung ulang.
+      final preview = await _mapService.getRoute(
+        origin: LocationResult(
+          latitude: pickup.lat,
+          longitude: pickup.lng,
+          address: pickup.address,
         ),
-        destination: LocationPoint(
-          latitude: state.destination!.latitude,
-          longitude: state.destination!.longitude,
-          address: state.destination!.address,
+        destination: LocationResult(
+          latitude: drop.lat,
+          longitude: drop.lng,
+          address: drop.address,
         ),
-        serviceId: state.selectedServiceId,
-        paymentMethodId: state.selectedPaymentMethodId,
       );
 
       state = state.copyWith(
         status: BookingStatus.readyToOrder,
-        fareEstimate: fare,
+        estimate: estimate,
+        vouchers: vouchers,
+        previewRoute: preview.points
+            .map((point) => ApiRoutePoint(lat: point.latitude, lng: point.longitude))
+            .toList(growable: false),
       );
-    } catch (e) {
+    } on ApiException catch (error) {
+      state = state.copyWith(status: BookingStatus.error, errorMessage: error.message);
+    } catch (_) {
       state = state.copyWith(
         status: BookingStatus.error,
         errorMessage: 'Gagal menghitung tarif',
@@ -134,49 +196,64 @@ class BookingNotifier extends StateNotifier<BookingState> {
     }
   }
 
-  Future<Order?> createOrder() async {
-    if (!state.canOrder) return null;
+  /// Membuat order. Mengembalikan `null` bila gagal (pesan ada di state).
+  Future<ApiOrder?> createOrder() async {
+    final pickup = state.pickup;
+    final drop = state.drop;
+    if (pickup == null || drop == null || !state.canOrder) return null;
 
-    state = state.copyWith(status: BookingStatus.creatingOrder);
+    // Satu key per percobaan order. Kalau percobaan sebelumnya gagal karena
+    // jaringan (tanpa respons), key yang sama dipakai lagi di percobaan berikutnya
+    // supaya server mengenali retry dan tidak membuat order kedua.
+    final key = state.idempotencyKey ?? newIdempotencyKey('order');
+    state = state.copyWith(
+      status: BookingStatus.creatingOrder,
+      errorMessage: null,
+      idempotencyKey: key,
+    );
 
     try {
       final order = await _repository.createOrder(
-        pickup: LocationPoint(
-          latitude: state.pickup!.latitude,
-          longitude: state.pickup!.longitude,
-          address: state.pickup!.address,
-        ),
-        destination: LocationPoint(
-          latitude: state.destination!.latitude,
-          longitude: state.destination!.longitude,
-          address: state.destination!.address,
-        ),
-        serviceId: state.selectedServiceId,
-        paymentMethodId: state.selectedPaymentMethodId,
-        voucherId: state.selectedVoucherId,
+        pickup: pickup,
+        drop: drop,
+        serviceType: state.serviceType,
+        paymentMethod: state.selectedPaymentMethodId,
+        voucherCode: state.voucherCode,
+        idempotencyKey: key,
       );
 
+      // Order sudah ada di server: key tidak boleh dipakai lagi.
+      state = state.copyWith(
+        status: BookingStatus.readyToOrder,
+        clearIdempotencyKey: true,
+      );
       return order;
-    } catch (e) {
+    } on ApiException catch (error) {
       state = state.copyWith(
         status: BookingStatus.error,
-        errorMessage: 'Gagal membuat pesanan',
+        // Respons yang sampai ke klien = keputusan final server → key hangus.
+        clearIdempotencyKey: !error.isNetworkFailure,
+        errorMessage: error.code == 'ACTIVE_ORDER_EXISTS'
+            ? 'Masih ada pesanan berjalan. Selesaikan atau batalkan dulu.'
+            : error.message,
       );
       return null;
     }
   }
 
-  void reset() {
-    state = const BookingState();
+  /// Coba lagi setelah gagal: muat ulang opsi dan hitung ulang tarif **tanpa**
+  /// membuang titik jemput/tujuan yang sudah dipilih pengguna.
+  Future<void> retry() async {
+    if (state.paymentMethods.isEmpty) await loadOptions();
+    if (state.pickup != null && state.drop != null) await _recalculate();
   }
 }
 
-final bookingRepositoryProvider = Provider<BookingRepository>((ref) {
-  throw UnimplementedError('bookingRepositoryProvider must be overridden');
-});
-
-final bookingProvider =
-    StateNotifierProvider<BookingNotifier, BookingState>((ref) {
-  final repo = ref.watch(bookingRepositoryProvider);
-  return BookingNotifier(repo);
+final bookingProvider = StateNotifierProvider.autoDispose<BookingController, BookingState>((
+  ref,
+) {
+  return BookingController(
+    ref.watch(bookingRepositoryProvider),
+    ref.watch(mapServiceProvider),
+  );
 });

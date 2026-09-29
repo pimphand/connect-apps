@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../../app/router/app_router.dart';
 import '../../../core/models/models.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/utils/formatters.dart';
 import '../data/home_data.dart';
 
 class HomeScreen extends ConsumerWidget {
@@ -12,26 +13,40 @@ class HomeScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final homeState = ref.watch(homeStateProvider);
+    final profile = ref.watch(homeProfileProvider);
+    final services = ref.watch(homeServicesProvider);
+    final savedLocations = ref.watch(savedLocationsProvider);
 
     return Scaffold(
       backgroundColor: AppColors.background,
       body: SafeArea(
-        child: CustomScrollView(
-          slivers: [
+        child: RefreshIndicator(
+          onRefresh: () => ref.refresh(homeProfileProvider.future),
+          child: CustomScrollView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            slivers: [
             // Header with dark green background
             SliverToBoxAdapter(
               child: _HomeHeader(
-                greeting: homeState.greeting,
-                location: homeState.currentLocation,
+                greeting: greetingFor(DateTime.now()),
+                name: profile.valueOrNull?.name,
+                location: 'Bandung',
+                onProfileTap: () => context.go(AppRoutes.settings),
               ),
             ),
 
             // Promo banner
             const SliverToBoxAdapter(child: _PromoBanner()),
 
-            // ConnectPay wallet card
-            const SliverToBoxAdapter(child: _WalletCard()),
+            // ConnectPay wallet card (saldo dari GET /api/v1/me)
+            SliverToBoxAdapter(
+              child: _WalletCard(
+                balance: profile.valueOrNull?.balance,
+                loading: profile.isLoading,
+                errorMessage: profile.hasError ? 'Gagal memuat saldo' : null,
+                onRetry: () => ref.invalidate(homeProfileProvider),
+              ),
+            ),
 
             // Section title: Layanan
             const SliverToBoxAdapter(
@@ -49,18 +64,14 @@ class HomeScreen extends ConsumerWidget {
             // Service grid
             SliverToBoxAdapter(
               child: _ServiceGrid(
-                services: homeState.services,
-                selectedServiceId: homeState.selectedServiceId,
+                services: services,
+                selectedServiceId: null,
                 onServiceSelected: (service) {
-                  if (service.available) {
-                    ref
-                        .read(homeStateProvider.notifier)
-                        .selectService(service.id);
-                    context.push(
-                      AppRoutes.booking,
-                      extra: BookingArguments(serviceId: service.id),
-                    );
-                  }
+                  if (!service.available) return;
+                  context.push(
+                    AppRoutes.booking,
+                    extra: BookingArguments(serviceId: service.id),
+                  );
                 },
               ),
             ),
@@ -83,12 +94,22 @@ class HomeScreen extends ConsumerWidget {
 
             // Saved locations
             SliverToBoxAdapter(
-              child: _SavedLocations(locations: homeState.savedLocations),
+              child: _SavedLocations(
+                locations: savedLocations,
+                onTap: (location) => context.push(
+                  AppRoutes.booking,
+                  extra: BookingArguments(
+                    serviceId: 'ojek',
+                    destination: location.toApiLocation(),
+                  ),
+                ),
+              ),
             ),
 
             // Bottom padding
             const SliverToBoxAdapter(child: SizedBox(height: 100)),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -97,10 +118,17 @@ class HomeScreen extends ConsumerWidget {
 
 // Header widget with dark green background
 class _HomeHeader extends StatelessWidget {
-  const _HomeHeader({required this.greeting, required this.location});
+  const _HomeHeader({
+    required this.greeting,
+    required this.location,
+    required this.onProfileTap,
+    this.name,
+  });
 
   final String greeting;
   final String location;
+  final String? name;
+  final VoidCallback onProfileTap;
 
   @override
   Widget build(BuildContext context) {
@@ -130,7 +158,9 @@ class _HomeHeader extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      greeting,
+                      name == null ? greeting : '$greeting, $name',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
                         fontSize: 14,
                         fontWeight: FontWeight.w400,
@@ -170,14 +200,17 @@ class _HomeHeader extends StatelessWidget {
                 ),
               ),
               // Profile button
-              Container(
-                width: 44,
-                height: 44,
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.2),
-                  shape: BoxShape.circle,
+              GestureDetector(
+                onTap: onProfileTap,
+                child: Container(
+                  width: 44,
+                  height: 44,
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.2),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(Icons.person, color: Colors.white, size: 24),
                 ),
-                child: const Icon(Icons.person, color: Colors.white, size: 24),
               ),
             ],
           ),
@@ -259,24 +292,50 @@ class _PromoBanner extends StatelessWidget {
 
 // Wallet / ConnectPay card
 class _WalletCard extends StatelessWidget {
-  const _WalletCard();
+  const _WalletCard({
+    required this.balance,
+    required this.loading,
+    required this.onRetry,
+    this.errorMessage,
+  });
+
+  final int? balance;
+  final bool loading;
+  final String? errorMessage;
+  final VoidCallback onRetry;
 
   @override
   Widget build(BuildContext context) {
-    return const Padding(
-      padding: EdgeInsets.fromLTRB(
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
         AppSpacing.lg,
         AppSpacing.lg,
         AppSpacing.lg,
         0,
       ),
-      child: ConnectPayCard(),
+      child: ConnectPayCard(
+        balance: balance,
+        loading: loading,
+        errorMessage: errorMessage,
+        onRetry: onRetry,
+      ),
     );
   }
 }
 
 class ConnectPayCard extends StatelessWidget {
-  const ConnectPayCard({super.key});
+  const ConnectPayCard({
+    super.key,
+    this.balance,
+    this.loading = false,
+    this.errorMessage,
+    this.onRetry,
+  });
+
+  final int? balance;
+  final bool loading;
+  final String? errorMessage;
+  final VoidCallback? onRetry;
 
   @override
   Widget build(BuildContext context) {
@@ -327,14 +386,29 @@ class ConnectPayCard extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 4),
-              const Text(
-                'Rp 90.000',
-                style: TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w800,
-                  color: Colors.black87,
+              if (loading)
+                const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              else
+                Text(
+                  balance == null ? '—' : formatRupiah(balance!),
+                  style: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                    color: Colors.black87,
+                  ),
                 ),
-              ),
+              if (errorMessage != null)
+                GestureDetector(
+                  onTap: onRetry,
+                  child: Text(
+                    errorMessage!,
+                    style: const TextStyle(fontSize: 11, color: AppColors.error),
+                  ),
+                ),
             ],
           ),
           const Spacer(),
@@ -590,9 +664,10 @@ class _ServiceCard extends StatelessWidget {
 
 // Saved locations
 class _SavedLocations extends StatelessWidget {
-  const _SavedLocations({required this.locations});
+  const _SavedLocations({required this.locations, required this.onTap});
 
   final List<SavedLocation> locations;
+  final ValueChanged<SavedLocation> onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -602,7 +677,9 @@ class _SavedLocations extends StatelessWidget {
         children: locations.map((loc) {
           return Padding(
             padding: const EdgeInsets.only(bottom: AppSpacing.md),
-            child: Container(
+            child: GestureDetector(
+              onTap: () => onTap(loc),
+              child: Container(
               width: double.infinity,
               decoration: BoxDecoration(
                 color: AppColors.surface,
@@ -652,6 +729,7 @@ class _SavedLocations extends StatelessWidget {
                     size: 20,
                   ),
                 ],
+              ),
               ),
             ),
           );

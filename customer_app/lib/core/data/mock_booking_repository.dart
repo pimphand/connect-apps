@@ -1,136 +1,326 @@
+import 'dart:math' as math;
+
+import '../models/api_models.dart';
 import '../models/models.dart';
+import '../network/api_client.dart';
 import '../repositories/booking_repository.dart';
+import 'mock_auth_repository.dart';
 
-/// Development-only mock repository. Swap with the HTTP-backed
-/// implementation in production by editing [bookingRepositoryProvider].
+/// Repository tiruan untuk mode offline (`USE_MOCK_REPOSITORY=true`).
+///
+/// Mengikuti aturan yang sama dengan backend supaya angka yang muncul di layar
+/// masuk akal: tarif = max(dasar + jarak, minimum) + biaya platform − diskon,
+/// dan rute bergerak sepanjang garis lurus sebagai pengganti geometri OSRM.
 class MockBookingRepository implements BookingRepository {
-  static const _baseFarePerKm = 5000; // Rp
+  static const _rules = <String, ({int base, int perKm, int min, int platform})>{
+    'ojek': (base: 5000, perKm: 2500, min: 8000, platform: 1000),
+    'motor': (base: 6000, perKm: 3000, min: 10000, platform: 1500),
+    'car': (base: 10000, perKm: 5000, min: 15000, platform: 2000),
+  };
 
-  int _orderSeq = 0;
-  static const _mockOrders = <Order>[];
+  static const _start = ApiRoutePoint(lat: -6.9175, lng: 107.6191);
+  static const _end = ApiRoutePoint(lat: -6.9271, lng: 107.6330);
+
+  final _orders = <String, ApiOrder>{};
+  final _createdAt = <String, DateTime>{};
+  int _sequence = 100;
 
   @override
-  Future<FareEstimate> calculateFare({
-    required LocationPoint pickup,
-    required LocationPoint destination,
-    required String serviceId,
-    required String paymentMethodId,
+  Future<ApiFareEstimate> calculateFare({
+    required ApiLocation pickup,
+    required ApiLocation drop,
+    required String serviceType,
+    String? voucherCode,
   }) async {
-    await Future<void>.delayed(const Duration(milliseconds: 500));
+    await Future<void>.delayed(const Duration(milliseconds: 400));
 
-    final distanceMeters = _estimateDistance(pickup, destination);
-    final km = distanceMeters / 1000;
-    final baseFare = (_baseFarePerKm * km).round().clamp(8000, 250000);
-    final discount = 0;
+    final rules = _rules[serviceType] ?? _rules['ojek']!;
+    final distance = _distanceMeters(
+      pickup.lat,
+      pickup.lng,
+      drop.lat,
+      drop.lng,
+    );
+    final distanceFare = (rules.perKm / 1000 * distance).round();
+    final base = rules.base + distanceFare;
+    final subtotal = base < rules.min ? rules.min : base;
+    final discount = voucherCode == null ? 0 : 3000;
 
-    return FareEstimate(
-      serviceId: serviceId,
-      distanceMeters: distanceMeters,
-      durationSeconds: (km / 30 * 3600).round(),
-      baseFare: baseFare,
+    return ApiFareEstimate(
+      baseFare: rules.base,
+      distanceFare: distanceFare,
+      subtotal: subtotal,
+      platformFee: rules.platform,
       discount: discount,
-      totalFare: baseFare - discount,
+      total: subtotal + rules.platform - discount,
+      serviceType: serviceType,
+      distanceMeters: distance,
+      voucherCode: voucherCode,
     );
   }
 
   @override
-  Future<Order> createOrder({
-    required LocationPoint pickup,
-    required LocationPoint destination,
-    required String serviceId,
-    required String paymentMethodId,
-    String? voucherId,
+  Future<ApiOrder> createOrder({
+    required ApiLocation pickup,
+    required ApiLocation drop,
+    required String serviceType,
+    required String paymentMethod,
+    required String idempotencyKey,
+    String? voucherCode,
   }) async {
-    await Future<void>.delayed(const Duration(milliseconds: 800));
+    await Future<void>.delayed(const Duration(milliseconds: 700));
 
-    _orderSeq++;
-    final orderId = 'ORD-${DateTime.now().year}-${_pad(_orderSeq)}';
-
-    return Order(
-      id: orderId,
-      status: OrderStatus.searchingDriver,
+    final estimate = await calculateFare(
       pickup: pickup,
-      destination: destination,
-      fare: await calculateFare(
-        pickup: pickup,
-        destination: destination,
-        serviceId: serviceId,
-        paymentMethodId: paymentMethodId,
+      drop: drop,
+      serviceType: serviceType,
+      voucherCode: voucherCode,
+    );
+
+    _sequence++;
+    final id = 'mock-order-$_sequence';
+
+    final order = ApiOrder(
+      id: id,
+      code: 'ORD-${DateTime.now().year}-${_sequence.toString().padLeft(4, '0')}',
+      status: OrderStatus.searchingDriver,
+      serviceType: serviceType,
+      customer: ApiParty(
+        id: MockAuthRepository.defaultUser.id,
+        name: MockAuthRepository.defaultUser.name,
       ),
-      paymentMethod: PaymentMethod(
-        id: paymentMethodId,
-        name: paymentMethodId == 'cash' ? 'Tunai' : 'Saldo',
-        available: true,
+      pickup: pickup,
+      drop: drop,
+      distanceMeters: estimate.distanceMeters,
+      fare: estimate.subtotal,
+      discount: estimate.discount,
+      total: estimate.total,
+      voucherCode: voucherCode,
+      paymentMethod: paymentMethod,
+      allowedNextStatuses: const [OrderStatus.driverAssigned, OrderStatus.cancelled],
+      canCancel: true,
+      createdAt: DateTime.now(),
+      updatedAt: DateTime.now(),
+    );
+
+    _orders[id] = order;
+    _createdAt[id] = DateTime.now();
+
+    return order;
+  }
+
+  @override
+  Future<ApiOrder> getOrder(String orderId) async {
+    await Future<void>.delayed(const Duration(milliseconds: 250));
+    return _orders[orderId] ?? _fallbackOrder(orderId);
+  }
+
+  @override
+  Future<ApiPage<ApiOrder>> getOrderHistory({
+    String? status,
+    String? cursor,
+    int limit = 20,
+  }) async {
+    await Future<void>.delayed(const Duration(milliseconds: 400));
+
+    final items = _orders.values.toList().reversed.toList();
+    return ApiPage<ApiOrder>(items: items, hasMore: false, nextCursor: null);
+  }
+
+  @override
+  Future<ApiOrderTracking> trackOrder(String orderId, {bool includeRoute = true}) async {
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+
+    final elapsed = DateTime.now().difference(_createdAt[orderId] ?? DateTime.now());
+    final ratio = (elapsed.inSeconds / 60).clamp(0.0, 1.0);
+    final status = ratio >= 1
+        ? OrderStatus.tripStarted
+        : ratio > 0.05
+        ? OrderStatus.driverArriving
+        : OrderStatus.driverAssigned;
+
+    final position = _lerp(_start, _end, ratio);
+
+    return ApiOrderTracking(
+      orderId: orderId,
+      status: status,
+      driver: _demoDriver,
+      driverLocation: ApiDriverLocation(
+        lat: position.lat,
+        lng: position.lng,
+        updatedAt: DateTime.now(),
       ),
+      route: _route(orderId, status, includeRoute: includeRoute),
+      progress: ApiRouteProgress(
+        index: (ratio * 30).round(),
+        snapped: position,
+        traveledMeters: (2400 * ratio).round(),
+        remainingMeters: (2400 * (1 - ratio)).round(),
+        ratio: ratio,
+        bearingDegrees: 42,
+        etaSeconds: (480 * (1 - ratio)).round(),
+      ),
+      channel: const ApiChannelInfo(
+        path: '/api/v1/orders/mock/channel',
+        ticketPath: '/api/v1/orders/mock/channel-ticket',
+      ),
+      nextPollSeconds: 5,
     );
   }
 
   @override
-  Future<Order> getOrder(String orderId) async {
-    await Future<void>.delayed(const Duration(milliseconds: 300));
-    final match = _mockOrders.where((o) => o.id == orderId).take(1);
-    if (match.isEmpty) {
-      throw StateError('Order $orderId tidak ditemukan');
-    }
-    return match.first;
+  Future<ApiRoute> getOrderRoute(
+    String orderId, {
+    RouteLeg? leg,
+    bool includeRoute = true,
+  }) async {
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    return _route(
+      orderId,
+      _orders[orderId]?.status ?? OrderStatus.driverArriving,
+      leg: leg,
+      includeRoute: includeRoute,
+    );
   }
 
   @override
-  Future<void> cancelOrder({
+  Future<ApiChannelTicket> getChannelTicket(String orderId) async {
+    // Dipakai hanya kalau mode mock digabung dengan kanal sungguhan; di mode mock
+    // murni, MockRealtimeService yang aktif.
+    throw UnimplementedError('Kanal realtime tidak tersedia di mode mock');
+  }
+
+  @override
+  Future<ApiOrder> cancelOrder({
     required String orderId,
     required String reason,
-    String? note,
+    required String idempotencyKey,
   }) async {
     await Future<void>.delayed(const Duration(milliseconds: 500));
+
+    final order = _orders[orderId] ?? _fallbackOrder(orderId);
+    final cancelled = order.copyWith(
+      status: OrderStatus.cancelled,
+      cancel: ApiCancelInfo(reason: reason, by: 'customer', at: DateTime.now()),
+      canCancel: false,
+      allowedNextStatuses: const [],
+    );
+
+    _orders[orderId] = cancelled;
+    return cancelled;
   }
 
   @override
-  Future<List<Order>> getOrderHistory() async {
-    await Future<void>.delayed(const Duration(milliseconds: 400));
-    return _mockOrders;
-  }
-
-  @override
-  Future<List<PaymentMethod>> getPaymentMethods() async {
+  Future<List<ApiPaymentMethod>> getPaymentMethods() async {
     await Future<void>.delayed(const Duration(milliseconds: 200));
+
     return const [
-      PaymentMethod(id: 'cash', name: 'Tunai', available: true),
-      PaymentMethod(id: 'connectpay', name: 'Saldo', available: true),
+      ApiPaymentMethod(
+        id: 'cash',
+        name: 'Tunai',
+        description: 'Bayar langsung ke driver dengan uang tunai.',
+        available: true,
+      ),
+      ApiPaymentMethod(
+        id: 'connectpay',
+        name: 'ConnectPay',
+        description: 'Saldo ConnectPay dipotong saat perjalanan selesai.',
+        balance: 90000,
+        available: true,
+      ),
     ];
   }
 
   @override
-  Future<List<Voucher>> getAvailableVouchers() async {
-    await Future<void>.delayed(const Duration(milliseconds: 300));
+  Future<List<ApiVoucher>> getAvailableVouchers({int? fare}) async {
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+
     return const [
-      Voucher(
-        id: 'VCH-001',
-        code: 'HEMAT10',
-        description: 'Diskon Rp 3.000 minimal transaksi Rp 15.000',
+      ApiVoucher(
+        id: 'mock-voucher-1',
+        code: 'HEMAT3K',
+        description: 'Potongan Rp 3.000 tanpa minimum transaksi',
+        type: 'fixed',
+        value: 3000,
+        minFare: 0,
+        quota: 100,
         discount: 3000,
-        available: true,
-        minTransaction: 15000,
-      ),
-      Voucher(
-        id: 'VCH-002',
-        code: 'BARU5K',
-        description: 'Diskon Rp 5.000 untuk pengguna baru',
-        discount: 5000,
-        available: true,
       ),
     ];
   }
+
+  ApiRoute _route(
+    String orderId,
+    OrderStatus status, {
+    RouteLeg? leg,
+    bool includeRoute = true,
+  }) {
+    final points = List.generate(
+      25,
+      (index) => _lerp(_start, _end, index / 24),
+      growable: false,
+    );
+
+    return ApiRoute(
+      orderId: orderId,
+      status: status,
+      leg: leg ?? (status == OrderStatus.tripStarted ? RouteLeg.trip : RouteLeg.pickup),
+      label: 'Menuju titik jemput',
+      provider: RouteProvider.fallback,
+      origin: _start,
+      destination: _end,
+      distanceMeters: 2400,
+      durationSeconds: 480,
+      computedAt: DateTime.now(),
+      cached: false,
+      points: includeRoute ? points : null,
+      geometry: includeRoute
+          ? ApiRouteGeometry(
+              coordinates: points.map((p) => [p.lng, p.lat]).toList(growable: false),
+            )
+          : null,
+    );
+  }
+
+  ApiOrder _fallbackOrder(String orderId) => ApiOrder(
+    id: orderId,
+    code: orderId,
+    status: OrderStatus.driverArriving,
+    serviceType: 'ojek',
+    pickup: const ApiLocation(address: 'RS Agung, Bandung', lat: -6.9175, lng: 107.6191),
+    drop: const ApiLocation(address: 'Gedung Prima, Bandung', lat: -6.9271, lng: 107.6330),
+    distanceMeters: 2400,
+    fare: 11000,
+    total: 12500,
+    paymentMethod: 'cash',
+    canCancel: true,
+    createdAt: DateTime.now(),
+    updatedAt: DateTime.now(),
+  );
+
+  static ApiDriverSummary get _demoDriver => const ApiDriverSummary(
+    id: 'mock-driver-1',
+    name: 'Budi Santoso',
+    phone: '081298765401',
+    vehicleType: 'motor',
+    plateNumber: 'D 1234 ABC',
+    status: 'busy',
+    isOnline: true,
+  );
 }
 
-Future<void> mockSaveOrder(Order order) async {
-  MockBookingRepository._mockOrders.insert(0, order);
-}
+ApiRoutePoint _lerp(ApiRoutePoint from, ApiRoutePoint to, double t) =>
+    ApiRoutePoint(lat: from.lat + (to.lat - from.lat) * t, lng: from.lng + (to.lng - from.lng) * t);
 
-int _estimateDistance(LocationPoint a, LocationPoint b) {
-  const kmPerDegree = 111.32;
-  final dLat = (a.latitude - b.latitude).abs() * kmPerDegree * 1000;
-  final dLon = (a.longitude - b.longitude).abs() * kmPerDegree * 1000;
-  return (dLat + dLon).round();
-}
+int _distanceMeters(double lat1, double lon1, double lat2, double lon2) {
+  const earthRadius = 6371000.0;
+  final dLat = (lat2 - lat1) * math.pi / 180;
+  final dLon = (lon2 - lon1) * math.pi / 180;
+  final a =
+      math.pow(math.sin(dLat / 2), 2) +
+      math.pow(math.sin(dLon / 2), 2) *
+          math.cos(lat1 * math.pi / 180) *
+          math.cos(lat2 * math.pi / 180);
 
-String _pad(int n) => n.toString().padLeft(4, '0');
+  return (2 * earthRadius * math.asin(math.sqrt(a))).round();
+}

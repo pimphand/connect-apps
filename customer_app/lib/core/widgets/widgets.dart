@@ -8,3 +8,4 @@ export 'error_state.dart';
 export 'bottom_action_bar.dart';
 export 'map_floating_button.dart';
 export 'order_status_badge.dart';
+export 'realtime_badge.dart';

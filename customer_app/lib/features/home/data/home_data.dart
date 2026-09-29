@@ -1,126 +1,75 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/models/api_models.dart';
 import '../../../core/models/models.dart';
+import '../../../core/repositories/auth_repository.dart';
 
-/// Saved location model for home screen.
+/// Shortcut lokasi yang disimpan di perangkat.
+///
+/// Backend belum punya endpoint "lokasi favorit", jadi daftar ini masih lokal
+/// (dicatat di `PROGRESS.md` sebagai pekerjaan lanjutan).
 class SavedLocation {
   const SavedLocation({
     required this.name,
     required this.address,
     required this.icon,
+    required this.latitude,
+    required this.longitude,
   });
 
   final String name;
   final String address;
   final IconData icon;
+  final double latitude;
+  final double longitude;
+
+  ApiLocation toApiLocation() => ApiLocation(address: address, lat: latitude, lng: longitude);
 }
 
-/// Home screen state.
-class HomeState {
-  const HomeState({
-    required this.greeting,
-    required this.currentLocation,
-    required this.services,
-    required this.savedLocations,
-    this.selectedServiceId,
-  });
-
-  final String greeting;
-  final String currentLocation;
-  final List<ServiceType> services;
-  final List<SavedLocation> savedLocations;
-  final String? selectedServiceId;
-
-  HomeState copyWith({
-    String? greeting,
-    String? currentLocation,
-    List<ServiceType>? services,
-    List<SavedLocation>? savedLocations,
-    String? selectedServiceId,
-  }) {
-    return HomeState(
-      greeting: greeting ?? this.greeting,
-      currentLocation: currentLocation ?? this.currentLocation,
-      services: services ?? this.services,
-      savedLocations: savedLocations ?? this.savedLocations,
-      selectedServiceId: selectedServiceId,
-    );
-  }
+/// Greeting mengikuti jam perangkat.
+String greetingFor(DateTime now) {
+  final hour = now.hour;
+  if (hour < 5) return 'Selamat malam';
+  if (hour < 12) return 'Selamat pagi';
+  if (hour < 17) return 'Selamat siang';
+  if (hour < 21) return 'Selamat sore';
+  return 'Selamat malam';
 }
 
-/// Notifier for home screen state.
-class HomeStateNotifier extends StateNotifier<HomeState> {
-  HomeStateNotifier() : super(_initialState());
+/// Profil penumpang (termasuk saldo ConnectPay) langsung dari `GET /api/v1/me`.
+final homeProfileProvider = FutureProvider.autoDispose<ApiCustomerProfile>((ref) {
+  return ref.watch(authRepositoryProvider).me();
+});
 
-  static HomeState _initialState() {
-    return HomeState(
-      greeting: _getGreeting(),
-      currentLocation: 'RS Agung',
-      services: const [
-        ServiceType(
-          id: 'ojek',
-          name: 'Ojek',
-          description: 'Motor, 1 orang',
-          available: true,
-        ),
-        ServiceType(
-          id: 'mobil',
-          name: 'Mobil',
-          description: 'Sampai 4 orang',
-          available: false,
-        ),
-        ServiceType(
-          id: 'makanan',
-          name: 'Makanan',
-          description: 'Antar dari warung',
-          available: false,
-        ),
-        ServiceType(
-          id: 'kirim',
-          name: 'Kirim',
-          description: 'Paket & dokumen',
-          available: false,
-        ),
-      ],
-      savedLocations: const [
-        SavedLocation(
-          name: 'Kantor',
-          address: 'Gedung Prima, Lt. 8',
-          icon: Icons.business,
-        ),
-        SavedLocation(
-          name: 'Rumah',
-          address: 'Jl. Melati No. 14',
-          icon: Icons.home,
-        ),
-      ],
-    );
-  }
+/// Layanan yang bisa dipesan.
+///
+/// Hanya `ojek` dan `motor` yang ditawarkan ke driver
+/// (`OFFERABLE_SERVICE_TYPES` di backend), jadi `car` ditandai belum tersedia
+/// supaya pengguna tidak membuat order yang tidak akan pernah diambil driver.
+final homeServicesProvider = Provider<List<ServiceType>>((ref) {
+  return const [
+    ServiceType(id: 'ojek', name: 'Ojek', description: 'Motor, 1 orang', available: true),
+    ServiceType(id: 'motor', name: 'Motor', description: 'Motor, tarif lebih lega', available: true),
+    ServiceType(id: 'car', name: 'Mobil', description: 'Sampai 4 orang', available: false),
+  ];
+});
 
-  void selectService(String serviceId) {
-    state = state.copyWith(selectedServiceId: serviceId);
-  }
-
-  void updateLocation(String location) {
-    state = state.copyWith(currentLocation: location);
-  }
-
-  void refreshGreeting() {
-    state = state.copyWith(greeting: _getGreeting());
-  }
-
-  static String _getGreeting() {
-    final hour = DateTime.now().hour;
-    if (hour < 5) return 'Selamat malam, Penumpang';
-    if (hour < 12) return 'Selamat pagi, Penumpang';
-    if (hour < 17) return 'Selamat siang, Penumpang';
-    if (hour < 21) return 'Selamat sore, Penumpang';
-    return 'Selamat malam, Penumpang';
-  }
-}
-
-final homeStateProvider =
-    StateNotifierProvider<HomeStateNotifier, HomeState>((ref) {
-  return HomeStateNotifier();
+final savedLocationsProvider = Provider<List<SavedLocation>>((ref) {
+  return const [
+    SavedLocation(
+      name: 'Kantor',
+      address: 'Gedung Prima, Bandung',
+      icon: Icons.business,
+      latitude: -6.9147,
+      longitude: 107.6098,
+    ),
+    SavedLocation(
+      name: 'Rumah',
+      address: 'Jl. Melati No. 14, Bandung',
+      icon: Icons.home,
+      latitude: -6.9271,
+      longitude: 107.6330,
+    ),
+  ];
 });

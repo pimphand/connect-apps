@@ -10,14 +10,14 @@ _User _$UserFromJson(Map<String, dynamic> json) => _User(
   id: json['id'] as String,
   name: json['name'] as String,
   phone: json['phone'] as String,
-  avatarUrl: json['avatarUrl'] as String?,
+  avatarUrl: json['avatar_url'] as String?,
 );
 
 Map<String, dynamic> _$UserToJson(_User instance) => <String, dynamic>{
   'id': instance.id,
   'name': instance.name,
   'phone': instance.phone,
-  'avatarUrl': instance.avatarUrl,
+  'avatar_url': ?instance.avatarUrl,
 };
 
 _LocationPoint _$LocationPointFromJson(Map<String, dynamic> json) =>
@@ -51,22 +51,22 @@ Map<String, dynamic> _$ServiceTypeToJson(_ServiceType instance) =>
 
 _FareEstimate _$FareEstimateFromJson(Map<String, dynamic> json) =>
     _FareEstimate(
-      serviceId: json['serviceId'] as String,
-      distanceMeters: (json['distanceMeters'] as num).toInt(),
-      durationSeconds: (json['durationSeconds'] as num).toInt(),
-      baseFare: (json['baseFare'] as num).toInt(),
+      serviceId: json['service_id'] as String,
+      distanceMeters: (json['distance_meters'] as num).toInt(),
+      durationSeconds: (json['duration_seconds'] as num).toInt(),
+      baseFare: (json['base_fare'] as num).toInt(),
       discount: (json['discount'] as num).toInt(),
-      totalFare: (json['totalFare'] as num).toInt(),
+      totalFare: (json['total_fare'] as num).toInt(),
     );
 
 Map<String, dynamic> _$FareEstimateToJson(_FareEstimate instance) =>
     <String, dynamic>{
-      'serviceId': instance.serviceId,
-      'distanceMeters': instance.distanceMeters,
-      'durationSeconds': instance.durationSeconds,
-      'baseFare': instance.baseFare,
+      'service_id': instance.serviceId,
+      'distance_meters': instance.distanceMeters,
+      'duration_seconds': instance.durationSeconds,
+      'base_fare': instance.baseFare,
       'discount': instance.discount,
-      'totalFare': instance.totalFare,
+      'total_fare': instance.totalFare,
     };
 
 _PaymentMethod _$PaymentMethodFromJson(Map<String, dynamic> json) =>
@@ -87,10 +87,10 @@ _Driver _$DriverFromJson(Map<String, dynamic> json) => _Driver(
   id: json['id'] as String,
   name: json['name'] as String,
   rating: (json['rating'] as num).toDouble(),
-  vehicleName: json['vehicleName'] as String,
-  plateNumber: json['plateNumber'] as String,
+  vehicleName: json['vehicle_name'] as String,
+  plateNumber: json['plate_number'] as String,
   currentLocation: LocationPoint.fromJson(
-    json['currentLocation'] as Map<String, dynamic>,
+    json['current_location'] as Map<String, dynamic>,
   ),
 );
 
@@ -98,9 +98,9 @@ Map<String, dynamic> _$DriverToJson(_Driver instance) => <String, dynamic>{
   'id': instance.id,
   'name': instance.name,
   'rating': instance.rating,
-  'vehicleName': instance.vehicleName,
-  'plateNumber': instance.plateNumber,
-  'currentLocation': instance.currentLocation,
+  'vehicle_name': instance.vehicleName,
+  'plate_number': instance.plateNumber,
+  'current_location': instance.currentLocation.toJson(),
 };
 
 _Order _$OrderFromJson(Map<String, dynamic> json) => _Order(
@@ -112,7 +112,7 @@ _Order _$OrderFromJson(Map<String, dynamic> json) => _Order(
   ),
   fare: FareEstimate.fromJson(json['fare'] as Map<String, dynamic>),
   paymentMethod: PaymentMethod.fromJson(
-    json['paymentMethod'] as Map<String, dynamic>,
+    json['payment_method'] as Map<String, dynamic>,
   ),
   driver: json['driver'] == null
       ? null
@@ -122,11 +122,11 @@ _Order _$OrderFromJson(Map<String, dynamic> json) => _Order(
 Map<String, dynamic> _$OrderToJson(_Order instance) => <String, dynamic>{
   'id': instance.id,
   'status': _$OrderStatusEnumMap[instance.status]!,
-  'pickup': instance.pickup,
-  'destination': instance.destination,
-  'fare': instance.fare,
-  'paymentMethod': instance.paymentMethod,
-  'driver': instance.driver,
+  'pickup': instance.pickup.toJson(),
+  'destination': instance.destination.toJson(),
+  'fare': instance.fare.toJson(),
+  'payment_method': instance.paymentMethod.toJson(),
+  'driver': ?instance.driver?.toJson(),
 };
 
 const _$OrderStatusEnumMap = {
@@ -146,10 +146,10 @@ _Voucher _$VoucherFromJson(Map<String, dynamic> json) => _Voucher(
   description: json['description'] as String,
   discount: (json['discount'] as num).toInt(),
   available: json['available'] as bool,
-  expiresAt: json['expiresAt'] == null
+  expiresAt: json['expires_at'] == null
       ? null
-      : DateTime.parse(json['expiresAt'] as String),
-  minTransaction: (json['minTransaction'] as num?)?.toInt(),
+      : DateTime.parse(json['expires_at'] as String),
+  minTransaction: (json['min_transaction'] as num?)?.toInt(),
 );
 
 Map<String, dynamic> _$VoucherToJson(_Voucher instance) => <String, dynamic>{
@@ -158,6 +158,6 @@ Map<String, dynamic> _$VoucherToJson(_Voucher instance) => <String, dynamic>{
   'description': instance.description,
   'discount': instance.discount,
   'available': instance.available,
-  'expiresAt': instance.expiresAt?.toIso8601String(),
-  'minTransaction': instance.minTransaction,
+  'expires_at': ?instance.expiresAt?.toIso8601String(),
+  'min_transaction': ?instance.minTransaction,
 };

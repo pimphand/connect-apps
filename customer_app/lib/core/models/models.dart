@@ -78,6 +78,55 @@ enum OrderStatus {
   cancelled,
 }
 
+/// Nama status di jaringan (`snake_case`) — lihat `admin_api/src/types/orders.ts`.
+String orderStatusToWire(OrderStatus status) => switch (status) {
+  OrderStatus.pending => 'pending',
+  OrderStatus.searchingDriver => 'searching_driver',
+  OrderStatus.driverAssigned => 'driver_assigned',
+  OrderStatus.driverArriving => 'driver_arriving',
+  OrderStatus.driverArrived => 'driver_arrived',
+  OrderStatus.tripStarted => 'trip_started',
+  OrderStatus.completed => 'completed',
+  OrderStatus.cancelled => 'cancelled',
+};
+
+OrderStatus orderStatusFromWire(String value) => switch (value) {
+  'searching_driver' => OrderStatus.searchingDriver,
+  'driver_assigned' => OrderStatus.driverAssigned,
+  'driver_arriving' => OrderStatus.driverArriving,
+  'driver_arrived' => OrderStatus.driverArrived,
+  'trip_started' => OrderStatus.tripStarted,
+  'completed' => OrderStatus.completed,
+  'cancelled' => OrderStatus.cancelled,
+  _ => OrderStatus.pending,
+};
+
+/// Leg rute yang dikenal server (`admin_api/src/types/routes.ts`).
+///
+/// - [RouteLeg.pickup] : posisi driver → titik jemput (dipakai selama penjemputan).
+/// - [RouteLeg.trip]   : titik jemput → tujuan (setelah `trip_started`).
+///
+/// Garis rute **tidak** dihitung di app: server menyimpannya supaya peta penumpang
+/// dan driver identik (lihat `docs/route_tracking_flow.md`).
+enum RouteLeg { pickup, trip }
+
+String routeLegToWire(RouteLeg leg) => leg == RouteLeg.pickup ? 'pickup' : 'trip';
+
+RouteLeg routeLegFromWire(String value) =>
+    value == 'pickup' ? RouteLeg.pickup : RouteLeg.trip;
+
+String routeLegLabel(RouteLeg leg) =>
+    leg == RouteLeg.pickup ? 'Menuju titik jemput' : 'Menuju titik tujuan';
+
+/// `osm` = geometri asli OpenStreetMap; `fallback` = garis lurus saat penyedia rute gagal.
+enum RouteProvider { osm, fallback }
+
+RouteProvider routeProviderFromWire(String value) =>
+    value == 'osm' ? RouteProvider.osm : RouteProvider.fallback;
+
+String routeProviderToWire(RouteProvider provider) =>
+    provider == RouteProvider.osm ? 'osm' : 'fallback';
+
 @freezed
 abstract class Driver with _$Driver {
   const factory Driver({

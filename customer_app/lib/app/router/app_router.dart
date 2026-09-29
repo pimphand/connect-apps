@@ -2,7 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/models/api_models.dart';
 import '../../features/activity/presentation/activity_screen.dart';
+import '../../features/activity/presentation/order_detail_screen.dart';
+import '../../features/auth/data/auth_controller.dart';
+import '../../features/auth/presentation/login_screen.dart';
 import '../../features/booking/presentation/booking_screen.dart';
 import '../../features/driver_tracking/presentation/driver_tracking_screen.dart';
 import '../../features/home/presentation/home_screen.dart';
@@ -13,15 +17,13 @@ import 'main_navigation_shell.dart';
 
 /// Centralized route paths to avoid string typos across the app.
 abstract final class AppRoutes {
+  static const splash = '/';
   static const login = '/login';
   static const home = '/home';
   static const booking = '/booking';
-  static const bookingLocation = '/booking/location';
-  static const bookingVoucher = '/booking/voucher';
   static String order(String id) => '/order/$id';
   static String orderSearching(String id) => '/order/$id/searching';
   static String orderDriver(String id) => '/order/$id/driver';
-  static String orderCancel(String id) => '/order/$id/cancel';
   static const activity = '/activity';
   static String activityDetail(String id) => '/activity/$id';
   static const promo = '/promo';
@@ -30,36 +32,78 @@ abstract final class AppRoutes {
 
 /// Arguments passed to the booking page.
 class BookingArguments {
-  const BookingArguments({required this.serviceId});
+  const BookingArguments({required this.serviceId, this.destination});
 
   final String serviceId;
+
+  /// Terisi saat pengguna memilih dari "Lokasi Tersimpan" di beranda.
+  final ApiLocation? destination;
 }
 
-/// Arguments required to build a rider search page.
-class RiderSearchArguments {
-  const RiderSearchArguments({required this.orderId});
+/// Menyambungkan perubahan state auth ke go_router supaya redirect langsung jalan.
+class _AuthListenable extends ChangeNotifier {
+  _AuthListenable(AuthState initial) : _state = initial;
 
-  final String orderId;
+  AuthState _state;
+
+  AuthState get state => _state;
+
+  set state(AuthState value) {
+    if (identical(value, _state)) return;
+    _state = value;
+    notifyListeners();
+  }
 }
 
 /// Returns the active route graph for the app.
-final appRouterProvider = Provider<GoRouter>((ref) => _buildRouter());
+///
+/// Router **tidak** dibangun ulang setiap state auth berubah (itu akan membuang
+/// riwayat navigasi); sebagai gantinya `redirect` + `refreshListenable` dipakai.
+final appRouterProvider = Provider<GoRouter>((ref) {
+  final auth = _AuthListenable(ref.read(authControllerProvider));
+  ref.listen<AuthState>(authControllerProvider, (_, next) => auth.state = next);
+  ref.onDispose(auth.dispose);
 
-GoRouter _buildRouter() {
+  return _buildRouter(auth);
+});
+
+GoRouter _buildRouter(_AuthListenable auth) {
   return GoRouter(
-    initialLocation: AppRoutes.home,
+    initialLocation: AppRoutes.splash,
+    refreshListenable: auth,
+    redirect: (context, state) {
+      final location = state.matchedLocation;
+      final status = auth.state;
+
+      if (status is AuthRestoring) {
+        return location == AppRoutes.splash ? null : AppRoutes.splash;
+      }
+
+      final signedIn = status is AuthSignedIn;
+      if (!signedIn) {
+        return location == AppRoutes.login ? null : AppRoutes.login;
+      }
+
+      if (location == AppRoutes.login || location == AppRoutes.splash) {
+        return AppRoutes.home;
+      }
+
+      return null;
+    },
     routes: [
       GoRoute(
+        path: AppRoutes.splash,
+        builder: (context, state) => const _SplashScreen(),
+      ),
+      GoRoute(
         path: AppRoutes.login,
-        builder: (context, state) => const _PlaceholderScreen(title: 'Login'),
+        builder: (context, state) => const LoginScreen(),
       ),
 
       // Shell route for bottom navigation
       StatefulShellRoute.indexedStack(
         builder: (context, state, navigationShell) {
-          return MainNavigationShell(
-            navigationShell: navigationShell,
-          );
+          return MainNavigationShell(navigationShell: navigationShell);
         },
         branches: [
           // Branch 0: Home
@@ -101,74 +145,80 @@ GoRouter _buildRouter() {
         ],
       ),
 
-      // Booking routes (full-screen, no bottom nav)
+      // Booking (full-screen, no bottom nav)
       GoRoute(
         path: AppRoutes.booking,
         builder: (context, state) {
           final args = state.extra as BookingArguments?;
           return BookingScreen(
-            serviceId: args?.serviceId ?? 'ojek',
+            serviceType: args?.serviceId ?? 'ojek',
+            initialDestination: args?.destination,
           );
         },
-      ),
-      GoRoute(
-        path: AppRoutes.bookingLocation,
-        builder: (context, state) =>
-            const _PlaceholderScreen(title: 'Pilih Lokasi'),
-      ),
-      GoRoute(
-        path: AppRoutes.bookingVoucher,
-        builder: (context, state) =>
-            const _PlaceholderScreen(title: 'Pilih Voucher'),
       ),
 
       // Order routes
       GoRoute(
         path: '/order/:orderId',
-        builder: (context, state) =>
-            const _PlaceholderScreen(title: 'Order Detail'),
+        builder: (context, state) => OrderDetailScreen(
+          orderId: state.pathParameters['orderId'] ?? '',
+        ),
       ),
       GoRoute(
         path: '/order/:orderId/searching',
-        builder: (context, state) {
-          final orderId = state.pathParameters['orderId'] ?? '';
-          return SearchingDriverScreen(orderId: orderId);
-        },
+        builder: (context, state) => SearchingDriverScreen(
+          orderId: state.pathParameters['orderId'] ?? '',
+        ),
       ),
       GoRoute(
         path: '/order/:orderId/driver',
-        builder: (context, state) {
-          final orderId = state.pathParameters['orderId'] ?? '';
-          return DriverTrackingScreen(orderId: orderId);
-        },
-      ),
-      GoRoute(
-        path: '/order/:orderId/cancel',
-        builder: (context, state) =>
-            const _PlaceholderScreen(title: 'Batalkan Order'),
+        builder: (context, state) => DriverTrackingScreen(
+          orderId: state.pathParameters['orderId'] ?? '',
+        ),
       ),
 
       // Activity detail
       GoRoute(
         path: '/activity/:id',
-        builder: (context, state) =>
-            const _PlaceholderScreen(title: 'Detail Aktivitas'),
+        builder: (context, state) => OrderDetailScreen(
+          orderId: state.pathParameters['id'] ?? '',
+        ),
       ),
     ],
   );
 }
 
-/// Temporary scaffold until real screens are wired in subsequent phases.
-class _PlaceholderScreen extends StatelessWidget {
-  const _PlaceholderScreen({required this.title});
-
-  final String title;
+/// Ditampilkan selama sesi dipulihkan dari secure storage — mencegah layar login
+/// berkedip untuk pengguna yang sebenarnya sudah masuk.
+class _SplashScreen extends StatelessWidget {
+  const _SplashScreen();
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: Text(title)),
-      body: Center(child: Text('$title — belum diimplementasikan')),
+    return const Scaffold(
+      backgroundColor: Colors.white,
+      body: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              'CONNECT',
+              style: TextStyle(
+                fontSize: 24,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 3,
+                color: Color(0xFF005A0E),
+              ),
+            ),
+            SizedBox(height: 20),
+            SizedBox(
+              width: 24,
+              height: 24,
+              child: CircularProgressIndicator(strokeWidth: 2.5, color: Color(0xFF00AA13)),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

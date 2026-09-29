@@ -1,119 +1,34 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
+import '../../../app/router/app_router.dart';
+import '../../../core/models/api_models.dart';
 import '../../../core/models/models.dart';
+import '../../../core/network/api_client.dart';
+import '../../../core/network/api_exception.dart';
+import '../../../core/repositories/booking_repository.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/widgets.dart';
 
 enum ActivityFilter { all, ongoing, completed, cancelled }
 
-class ActivityScreen extends StatefulWidget {
+/// Riwayat pesanan penumpang (`GET /api/v1/orders`, terbaru lebih dulu).
+final orderHistoryProvider = FutureProvider.autoDispose<ApiPage<ApiOrder>>((ref) {
+  return ref.watch(bookingRepositoryProvider).getOrderHistory(limit: 50);
+});
+
+class ActivityScreen extends ConsumerStatefulWidget {
   const ActivityScreen({super.key});
 
   @override
-  State<ActivityScreen> createState() => _ActivityScreenState();
+  ConsumerState<ActivityScreen> createState() => _ActivityScreenState();
 }
 
-class _ActivityScreenState extends State<ActivityScreen>
+class _ActivityScreenState extends ConsumerState<ActivityScreen>
     with SingleTickerProviderStateMixin {
-  late TabController _tabController;
-
-  final _tabs = const [
-    Tab(text: 'Semua'),
-    Tab(text: 'Berlangsung'),
-    Tab(text: 'Selesai'),
-    Tab(text: 'Dibatalkan'),
-  ];
-
-  // Mock order data
-  final _orders = [
-    Order(
-      id: 'ORD-20260830-0009',
-      status: OrderStatus.completed,
-      pickup: const LocationPoint(
-        latitude: -6.2088,
-        longitude: 106.8456,
-        address: 'RS Agung',
-      ),
-      destination: const LocationPoint(
-        latitude: -6.2146,
-        longitude: 106.8110,
-        address: 'Kantor',
-      ),
-      fare: const FareEstimate(
-        serviceId: 'ojek',
-        distanceMeters: 2400,
-        durationSeconds: 480,
-        baseFare: 12500,
-        discount: 0,
-        totalFare: 12500,
-      ),
-      paymentMethod: const PaymentMethod(
-        id: 'cash',
-        name: 'Tunai',
-        available: true,
-      ),
-    ),
-    Order(
-      id: 'ORD-20260829-0008',
-      status: OrderStatus.cancelled,
-      pickup: const LocationPoint(
-        latitude: -6.1754,
-        longitude: 106.8272,
-        address: 'Rumah',
-      ),
-      destination: const LocationPoint(
-        latitude: -6.2088,
-        longitude: 106.8456,
-        address: 'RS Agung',
-      ),
-      fare: const FareEstimate(
-        serviceId: 'ojek',
-        distanceMeters: 3500,
-        durationSeconds: 700,
-        baseFare: 17500,
-        discount: 0,
-        totalFare: 17500,
-      ),
-      paymentMethod: const PaymentMethod(
-        id: 'cash',
-        name: 'Tunai',
-        available: true,
-      ),
-    ),
-    Order(
-      id: 'ORD-20260828-0007',
-      status: OrderStatus.completed,
-      pickup: const LocationPoint(
-        latitude: -6.2088,
-        longitude: 106.8456,
-        address: 'RS Agung',
-      ),
-      destination: const LocationPoint(
-        latitude: -6.1754,
-        longitude: 106.8272,
-        address: 'Rumah',
-      ),
-      fare: const FareEstimate(
-        serviceId: 'ojek',
-        distanceMeters: 4200,
-        durationSeconds: 840,
-        baseFare: 21000,
-        discount: 3000,
-        totalFare: 18000,
-      ),
-      paymentMethod: const PaymentMethod(
-        id: 'connectpay',
-        name: 'Saldo',
-        available: true,
-      ),
-    ),
-  ];
-
-  @override
-  void initState() {
-    super.initState();
-    _tabController = TabController(length: _tabs.length, vsync: this);
-  }
+  late final TabController _tabController = TabController(length: 4, vsync: this);
 
   @override
   void dispose() {
@@ -121,75 +36,99 @@ class _ActivityScreenState extends State<ActivityScreen>
     super.dispose();
   }
 
-  List<Order> _filteredOrders(ActivityFilter filter) {
-    switch (filter) {
-      case ActivityFilter.all:
-        return _orders;
-      case ActivityFilter.ongoing:
-        return _orders
-            .where((o) =>
-                o.status != OrderStatus.completed &&
-                o.status != OrderStatus.cancelled)
-            .toList();
-      case ActivityFilter.completed:
-        return _orders.where((o) => o.status == OrderStatus.completed).toList();
-      case ActivityFilter.cancelled:
-        return _orders.where((o) => o.status == OrderStatus.cancelled).toList();
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
+    final history = ref.watch(orderHistoryProvider);
+
     return Scaffold(
       backgroundColor: AppColors.background,
       appBar: AppBar(
         title: const Text('Aktivitas'),
         bottom: TabBar(
           controller: _tabController,
-          tabs: _tabs,
+          tabs: const [
+            Tab(text: 'Semua'),
+            Tab(text: 'Berlangsung'),
+            Tab(text: 'Selesai'),
+            Tab(text: 'Dibatalkan'),
+          ],
           labelColor: AppColors.primary,
           unselectedLabelColor: AppColors.textSecondary,
           indicatorColor: AppColors.primary,
         ),
       ),
-      body: TabBarView(
-        controller: _tabController,
-        children: [
-          _OrderList(orders: _filteredOrders(ActivityFilter.all)),
-          _OrderList(orders: _filteredOrders(ActivityFilter.ongoing)),
-          _OrderList(orders: _filteredOrders(ActivityFilter.completed)),
-          _OrderList(orders: _filteredOrders(ActivityFilter.cancelled)),
-        ],
+      body: history.when(
+        loading: () => const Center(child: CircularProgressIndicator()),
+        error: (error, _) => ErrorState(
+          message: error is ApiException ? error.message : 'Gagal memuat riwayat',
+          onRetry: () => ref.invalidate(orderHistoryProvider),
+        ),
+        data: (page) => TabBarView(
+          controller: _tabController,
+          children: [
+            _OrderList(orders: page.items, onRefresh: _refresh),
+            _OrderList(orders: _filter(page.items, ActivityFilter.ongoing), onRefresh: _refresh),
+            _OrderList(orders: _filter(page.items, ActivityFilter.completed), onRefresh: _refresh),
+            _OrderList(orders: _filter(page.items, ActivityFilter.cancelled), onRefresh: _refresh),
+          ],
+        ),
       ),
     );
+  }
+
+  Future<void> _refresh() => ref.refresh(orderHistoryProvider.future);
+
+  List<ApiOrder> _filter(List<ApiOrder> orders, ActivityFilter filter) {
+    switch (filter) {
+      case ActivityFilter.all:
+        return orders;
+      case ActivityFilter.ongoing:
+        return orders
+            .where((order) => order.status != OrderStatus.completed && order.status != OrderStatus.cancelled)
+            .toList(growable: false);
+      case ActivityFilter.completed:
+        return orders.where((order) => order.status == OrderStatus.completed).toList(growable: false);
+      case ActivityFilter.cancelled:
+        return orders.where((order) => order.status == OrderStatus.cancelled).toList(growable: false);
+    }
   }
 }
 
 class _OrderList extends StatelessWidget {
-  const _OrderList({required this.orders});
+  const _OrderList({required this.orders, required this.onRefresh});
 
-  final List<Order> orders;
+  final List<ApiOrder> orders;
+  final Future<void> Function() onRefresh;
 
   @override
   Widget build(BuildContext context) {
     if (orders.isEmpty) {
-      return const EmptyState(
-        icon: Icons.receipt_long,
-        title: 'Belum ada aktivitas',
-        message: 'Riwayat pesananmu akan muncul di sini',
+      return RefreshIndicator(
+        onRefresh: onRefresh,
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          children: const [
+            SizedBox(height: 120),
+            EmptyState(
+              icon: Icons.receipt_long,
+              title: 'Belum ada aktivitas',
+              message: 'Riwayat pesananmu akan muncul di sini',
+            ),
+          ],
+        ),
       );
     }
 
-    return ListView.builder(
-      padding: const EdgeInsets.all(AppSpacing.lg),
-      itemCount: orders.length,
-      itemBuilder: (context, index) {
-        final order = orders[index];
-        return Padding(
+    return RefreshIndicator(
+      onRefresh: onRefresh,
+      child: ListView.builder(
+        padding: const EdgeInsets.all(AppSpacing.lg),
+        itemCount: orders.length,
+        itemBuilder: (context, index) => Padding(
           padding: const EdgeInsets.only(bottom: AppSpacing.md),
-          child: _OrderCard(order: order),
-        );
-      },
+          child: _OrderCard(order: orders[index]),
+        ),
+      ),
     );
   }
 }
@@ -197,127 +136,117 @@ class _OrderList extends StatelessWidget {
 class _OrderCard extends StatelessWidget {
   const _OrderCard({required this.order});
 
-  final Order order;
+  final ApiOrder order;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      decoration: BoxDecoration(
-        color: AppColors.surface,
-        borderRadius: BorderRadius.circular(AppRadius.lg),
-        boxShadow: AppShadows.subtle,
-      ),
-      padding: const EdgeInsets.all(AppSpacing.lg),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // Service name + status
-          Row(
-            children: [
-              const Text(
-                'Connect Motor',
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w600,
-                  color: AppColors.textPrimary,
+    return InkWell(
+      borderRadius: BorderRadius.circular(AppRadius.lg),
+      onTap: () => context.push(AppRoutes.activityDetail(order.id)),
+      child: Container(
+        width: double.infinity,
+        decoration: BoxDecoration(
+          color: AppColors.surface,
+          borderRadius: BorderRadius.circular(AppRadius.lg),
+          boxShadow: AppShadows.subtle,
+        ),
+        padding: const EdgeInsets.all(AppSpacing.lg),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Text(
+                  order.serviceType == 'motor' ? 'Connect Motor' : 'Connect Ojek',
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.textPrimary,
+                  ),
                 ),
-              ),
-              const Spacer(),
-              OrderStatusBadge(status: order.status),
-            ],
-          ),
+                const Spacer(),
+                OrderStatusBadge(status: order.status),
+              ],
+            ),
 
-          const SizedBox(height: AppSpacing.md),
+            const SizedBox(height: AppSpacing.xs),
 
-          // Route
-          Row(
-            children: [
-              Column(
-                children: [
-                  Container(
-                    width: 8,
-                    height: 8,
-                    decoration: const BoxDecoration(
-                      color: AppColors.textSecondary,
-                      shape: BoxShape.circle,
-                    ),
-                  ),
-                  Container(
-                    width: 1,
-                    height: 20,
-                    color: AppColors.border,
-                  ),
-                  Container(
-                    width: 8,
-                    height: 8,
-                    decoration: const BoxDecoration(
-                      color: AppColors.primary,
-                      shape: BoxShape.circle,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(width: AppSpacing.md),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+            Text(
+              '${order.code} · ${formatDateTime(order.createdAt)}',
+              style: const TextStyle(fontSize: 11, color: AppColors.textSecondary),
+            ),
+
+            const SizedBox(height: AppSpacing.md),
+
+            Row(
+              children: [
+                Column(
                   children: [
-                    Text(
-                      order.pickup.address,
-                      style: const TextStyle(
-                        fontSize: 13,
-                        color: AppColors.textPrimary,
+                    Container(
+                      width: 8,
+                      height: 8,
+                      decoration: const BoxDecoration(
+                        color: AppColors.textSecondary,
+                        shape: BoxShape.circle,
                       ),
-                      overflow: TextOverflow.ellipsis,
                     ),
-                    const SizedBox(height: AppSpacing.lg),
-                    Text(
-                      order.destination.address,
-                      style: const TextStyle(
-                        fontSize: 13,
-                        color: AppColors.textPrimary,
+                    Container(width: 1, height: 20, color: AppColors.border),
+                    Container(
+                      width: 8,
+                      height: 8,
+                      decoration: const BoxDecoration(
+                        color: AppColors.primary,
+                        shape: BoxShape.circle,
                       ),
-                      overflow: TextOverflow.ellipsis,
                     ),
                   ],
                 ),
-              ),
-            ],
-          ),
-
-          const SizedBox(height: AppSpacing.md),
-
-          // Price
-          Row(
-            children: [
-              Text(
-                order.paymentMethod.name,
-                style: const TextStyle(
-                  fontSize: 13,
-                  color: AppColors.textSecondary,
+                const SizedBox(width: AppSpacing.md),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        order.pickup.address,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 13, color: AppColors.textPrimary),
+                      ),
+                      const SizedBox(height: AppSpacing.lg),
+                      Text(
+                        order.drop.address,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 13, color: AppColors.textPrimary),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-              const Spacer(),
-              Text(
-                'Rp ${_formatPrice(order.fare.totalFare)}',
-                style: const TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w700,
-                  color: AppColors.textPrimary,
+              ],
+            ),
+
+            const SizedBox(height: AppSpacing.md),
+
+            Row(
+              children: [
+                Text(
+                  order.paymentMethod == 'cash' ? 'Tunai' : 'ConnectPay',
+                  style: const TextStyle(fontSize: 13, color: AppColors.textSecondary),
                 ),
-              ),
-            ],
-          ),
-        ],
+                const Spacer(),
+                Text(
+                  formatRupiah(order.total),
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.textPrimary,
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }
-}
-
-String _formatPrice(int price) {
-  return price.toString().replaceAllMapped(
-        RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'),
-        (Match m) => '${m[1]}.',
-      );
 }

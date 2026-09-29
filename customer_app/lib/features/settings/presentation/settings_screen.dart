@@ -1,12 +1,17 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/theme/app_theme.dart';
+import '../../../core/utils/formatters.dart';
+import '../../auth/data/auth_controller.dart';
 
-class SettingsScreen extends StatelessWidget {
+class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key});
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final user = ref.watch(currentUserProvider);
+
     return Scaffold(
       backgroundColor: AppColors.background,
       appBar: AppBar(
@@ -44,26 +49,36 @@ class SettingsScreen extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(width: AppSpacing.lg),
-                  const Expanded(
+                  Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'Penumpang',
-                          style: TextStyle(
+                          user?.name ?? 'Belum masuk',
+                          style: const TextStyle(
                             fontSize: 16,
                             fontWeight: FontWeight.w600,
                             color: AppColors.textPrimary,
                           ),
                         ),
-                        SizedBox(height: AppSpacing.xs),
+                        const SizedBox(height: AppSpacing.xs),
                         Text(
-                          '+62 812 3456 7890',
-                          style: TextStyle(
+                          user?.phone ?? '-',
+                          style: const TextStyle(
                             fontSize: 13,
                             color: AppColors.textSecondary,
                           ),
                         ),
+                        if (user != null) ...[
+                          const SizedBox(height: AppSpacing.xs),
+                          Text(
+                            'Saldo ConnectPay ${formatRupiah(user.balance)}',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: AppColors.primaryDark,
+                            ),
+                          ),
+                        ],
                       ],
                     ),
                   ),
@@ -138,9 +153,7 @@ class SettingsScreen extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
               child: GestureDetector(
-                onTap: () {
-                  // TODO: Implement logout
-                },
+                onTap: () => _confirmLogout(context, ref),
                 child: Container(
                   width: double.infinity,
                   padding: const EdgeInsets.symmetric(vertical: AppSpacing.lg),
@@ -177,6 +190,31 @@ class SettingsScreen extends StatelessWidget {
         ),
       ),
     );
+  }
+
+  /// Keluar = mencabut refresh token di server, lalu menghapus token lokal.
+  /// Router otomatis membawa pengguna kembali ke layar login.  
+  Future<void> _confirmLogout(BuildContext context, WidgetRef ref) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Keluar dari Connect?'),
+        content: const Text('Kamu perlu masuk lagi untuk memesan.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Batal'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Keluar', style: TextStyle(color: AppColors.error)),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true) return;
+    await ref.read(authControllerProvider.notifier).signOut();
   }
 }
 

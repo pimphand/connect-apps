@@ -1,80 +1,145 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:latlong2/latlong.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../app/router/app_router.dart';
-import '../../../core/maps/map_types.dart';
-import '../../../core/models/models.dart';
+import '../../../core/maps/map_service.dart';
+import '../../../core/maps/ride_map.dart';
+import '../../../core/models/api_models.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/widgets.dart';
 import '../data/booking_data.dart';
+import 'location_picker_sheet.dart';
 
+/// Titik mana yang sedang diisi saat pengguna berinteraksi dengan peta.
+enum _Target { pickup, drop }
+
+/// Layar pemesanan: peta Leaflet + titik jemput/tujuan + estimasi tarif server.
 class BookingScreen extends ConsumerStatefulWidget {
-  const BookingScreen({super.key, required this.serviceId});
+  const BookingScreen({super.key, required this.serviceType, this.initialDestination});
 
-  final String serviceId;
+  final String serviceType;
+
+  /// Terisi saat pengguna memilih lokasi tersimpan dari beranda.
+  final ApiLocation? initialDestination;
 
   @override
   ConsumerState<BookingScreen> createState() => _BookingScreenState();
 }
 
 class _BookingScreenState extends ConsumerState<BookingScreen> {
+  _Target _target = _Target.pickup;
+  bool _resolvingTap = false;
+
   @override
   void initState() {
     super.initState();
-    // Set mock pickup & destination for demo
+
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      final notifier = ref.read(bookingProvider.notifier);
-      notifier.setPickup(const LocationResult(
-        latitude: -6.2088,
-        longitude: 106.8456,
-        address: 'RS Agung',
-      ));
-      notifier.setDestination(const LocationResult(
-        latitude: -6.2146,
-        longitude: 106.8110,
-        address: 'Kantor',
-      ));
+      ref
+          .read(bookingProvider.notifier)
+          .start(widget.serviceType, destination: widget.initialDestination);
+
+      if (widget.initialDestination != null) {
+        setState(() => _target = _Target.pickup);
+      }
     });
+  }
+
+  /// Ketukan peta = memilih koordinat untuk titik yang sedang aktif,
+  /// lalu alamatnya diambil dari reverse geocode (Nominatim).
+  Future<void> _onMapTap(LatLng point) async {
+    if (_resolvingTap) return;
+    setState(() => _resolvingTap = true);
+
+    try {
+      final resolved = await ref.read(mapServiceProvider).reverseGeocode(
+        latitude: point.latitude,
+        longitude: point.longitude,
+      );
+
+      final location = ApiLocation(
+        address: resolved.address,
+        lat: resolved.latitude,
+        lng: resolved.longitude,
+      );
+
+      if (!mounted) return;
+      final notifier = ref.read(bookingProvider.notifier);
+      if (_target == _Target.pickup) {
+        notifier.setPickup(location);
+        setState(() => _target = _Target.drop);
+      } else {
+        notifier.setDrop(location);
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Tidak bisa membaca alamat titik itu')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _resolvingTap = false);
+    }
+  }
+
+  Future<void> _pickLocation(_Target target) async {
+    setState(() => _target = target);
+
+    final result = await LocationPickerSheet.show(
+      context,
+      title: target == _Target.pickup ? 'Titik jemput' : 'Tujuan',
+    );
+    if (result == null || !mounted) return;
+
+    final location = ApiLocation(
+      address: result.address,
+      lat: result.latitude,
+      lng: result.longitude,
+    );
+
+    final notifier = ref.read(bookingProvider.notifier);
+    if (target == _Target.pickup) {
+      notifier.setPickup(location);
+      setState(() => _target = _Target.drop);
+    } else {
+      notifier.setDrop(location);
+    }
+  }
+
+  Future<void> _submitOrder() async {
+    final order = await ref.read(bookingProvider.notifier).createOrder();
+    if (!mounted) return;
+
+    if (order == null) {
+      final message = ref.read(bookingProvider).errorMessage;
+      if (message != null) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+      }
+      return;
+    }
+
+    // Setelah order dibuat, pengguna masuk ke layar pencarian driver.
+    context.pushReplacement(AppRoutes.orderSearching(order.id));
   }
 
   @override
   Widget build(BuildContext context) {
-    final bookingState = ref.watch(bookingProvider);
+    final state = ref.watch(bookingProvider);
 
     return Scaffold(
       backgroundColor: AppColors.background,
       body: Stack(
         children: [
-          // Map placeholder
           Positioned.fill(
-            child: Container(
-              color: const Color(0xFFE8F5E9),
-              child: const Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      Icons.map,
-                      size: 64,
-                      color: AppColors.primary,
-                    ),
-                    SizedBox(height: AppSpacing.md),
-                    Text(
-                      'Google Maps',
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w600,
-                        color: AppColors.textPrimary,
-                      ),
-                    ),
-                    Text(
-                      'Integrasi Google Maps SDK',
-                      style: AppTypography.supporting,
-                    ),
-                  ],
-                ),
-              ),
+            child: RideMap(
+              pickup: state.pickup,
+              destination: state.drop,
+              route: state.previewRoute,
+              onTap: _onMapTap,
+              fitPadding: const EdgeInsets.fromLTRB(60, 180, 60, 320),
             ),
           ),
 
@@ -88,51 +153,70 @@ class _BookingScreenState extends ConsumerState<BookingScreen> {
             ),
           ),
 
-          // Pickup & Destination floating card
+          // Kartu titik jemput & tujuan
           Positioned(
             top: MediaQuery.of(context).padding.top + AppSpacing.md,
             right: AppSpacing.lg,
             left: 70,
             child: _LocationCard(
-              pickup: bookingState.pickup,
-              destination: bookingState.destination,
-              onPickupTap: () {
-                // TODO: Open location picker
-              },
-              onDestinationTap: () {
-                // TODO: Open location picker
-              },
+              pickup: state.pickup,
+              destination: state.drop,
+              target: _target,
+              busy: _resolvingTap,
+              onPickupTap: () => _pickLocation(_Target.pickup),
+              onDestinationTap: () => _pickLocation(_Target.drop),
+              onTargetChanged: (target) => setState(() => _target = target),
             ),
           ),
 
-          // Bottom sheet content
           Positioned(
             left: 0,
             right: 0,
             bottom: 0,
             child: _BookingBottomSheet(
-              bookingState: bookingState,
+              state: state,
+              onSubmit: _submitOrder,
+              onRetry: () => ref.read(bookingProvider.notifier).retry(),
+              onSelectVoucher: () => _selectVoucher(state),
             ),
           ),
         ],
       ),
     );
   }
+
+  Future<void> _selectVoucher(BookingState state) async {
+    final selected = await showModalBottomSheet<String?>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (context) => _VoucherSheet(vouchers: state.vouchers, selected: state.voucherCode),
+    );
+
+    if (!mounted || selected == null) return;
+    await ref
+        .read(bookingProvider.notifier)
+        .selectVoucher(selected.isEmpty ? null : selected);
+  }
 }
 
-// Floating location card
 class _LocationCard extends StatelessWidget {
   const _LocationCard({
     required this.pickup,
     required this.destination,
+    required this.target,
+    required this.busy,
     required this.onPickupTap,
     required this.onDestinationTap,
+    required this.onTargetChanged,
   });
 
-  final LocationResult? pickup;
-  final LocationResult? destination;
+  final ApiLocation? pickup;
+  final ApiLocation? destination;
+  final _Target target;
+  final bool busy;
   final VoidCallback onPickupTap;
   final VoidCallback onDestinationTap;
+  final ValueChanged<_Target> onTargetChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -142,278 +226,42 @@ class _LocationCard extends StatelessWidget {
         borderRadius: BorderRadius.circular(AppRadius.lg),
         boxShadow: AppShadows.card,
       ),
-      padding: const EdgeInsets.all(AppSpacing.lg),
-      child: Column(
-        children: [
-          // Pickup
-          _LocationField(
-            label: 'TITIK JEMPUT',
-            address: pickup?.address ?? 'Memuat lokasi...',
-            dotColor: AppColors.textSecondary,
-            onTap: onPickupTap,
-          ),
-
-          const Padding(
-            padding: EdgeInsets.symmetric(vertical: AppSpacing.sm),
-            child: Divider(height: 1, color: AppColors.border),
-          ),
-
-          // Destination
-          _LocationField(
-            label: 'TUJUAN',
-            address: destination?.address ?? 'Pilih tujuan',
-            dotColor: AppColors.primary,
-            onTap: onDestinationTap,
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _LocationField extends StatelessWidget {
-  const _LocationField({
-    required this.label,
-    required this.address,
-    required this.dotColor,
-    required this.onTap,
-  });
-
-  final String label;
-  final String address;
-  final Color dotColor;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Row(
-        children: [
-          // Dot indicator
-          Container(
-            width: 10,
-            height: 10,
-            decoration: BoxDecoration(
-              color: dotColor,
-              shape: BoxShape.circle,
-            ),
-          ),
-          const SizedBox(width: AppSpacing.md),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  label,
-                  style: const TextStyle(
-                    fontSize: 10,
-                    fontWeight: FontWeight.w600,
-                    color: AppColors.textSecondary,
-                    letterSpacing: 0.5,
-                  ),
-                ),
-                const SizedBox(height: AppSpacing.xs),
-                Text(
-                  address,
-                  style: const TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w500,
-                    color: AppColors.textPrimary,
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ],
-            ),
-          ),
-          const Icon(
-            Icons.edit,
-            color: AppColors.textSecondary,
-            size: 18,
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-// Bottom sheet with vehicle selection, payment, voucher, and CTA
-class _BookingBottomSheet extends ConsumerWidget {
-  const _BookingBottomSheet({required this.bookingState});
-
-  final BookingState bookingState;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    return Container(
-      decoration: const BoxDecoration(
-        color: AppColors.surface,
-        borderRadius: BorderRadius.vertical(
-          top: Radius.circular(AppRadius.xxl),
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black12,
-            blurRadius: 20,
-            offset: Offset(0, -4),
-          ),
-        ],
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.md,
+        vertical: AppSpacing.sm,
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          // Handle
-          Container(
-            width: 40,
-            height: 4,
-            margin: const EdgeInsets.only(top: AppSpacing.md),
-            decoration: BoxDecoration(
-              color: AppColors.border,
-              borderRadius: BorderRadius.circular(2),
+          if (busy)
+            const Padding(
+              padding: EdgeInsets.only(bottom: AppSpacing.xs),
+              child: LinearProgressIndicator(minHeight: 2),
             ),
+          _LocationRow(
+            label: 'Jemput',
+            icon: Icons.my_location,
+            color: AppColors.primary,
+            address: pickup?.address,
+            hint: 'Tentukan titik jemput',
+            active: target == _Target.pickup,
+            onTap: () {
+              onTargetChanged(_Target.pickup);
+              onPickupTap();
+            },
           ),
-
-          const SizedBox(height: AppSpacing.lg),
-
-          // Vehicle selection
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
-            child: _VehicleSelection(
-              selectedServiceId: bookingState.selectedServiceId,
-              fareEstimate: bookingState.fareEstimate,
-            ),
-          ),
-
-          const SizedBox(height: AppSpacing.lg),
-
-          // Voucher row
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
-            child: GestureDetector(
-              onTap: () {
-                // TODO: Open voucher selection
-              },
-              child: Container(
-                padding: const EdgeInsets.all(AppSpacing.md),
-                decoration: BoxDecoration(
-                  border: Border.all(color: AppColors.border),
-                  borderRadius: BorderRadius.circular(AppRadius.md),
-                ),
-                child: const Row(
-                  children: [
-                    Text('🎟', style: TextStyle(fontSize: 18)),
-                    SizedBox(width: AppSpacing.md),
-                    Expanded(
-                      child: Text(
-                        'Pakai voucher',
-                        style: TextStyle(
-                          fontSize: 14,
-                          color: AppColors.textSecondary,
-                        ),
-                      ),
-                    ),
-                    Icon(
-                      Icons.chevron_right,
-                      color: AppColors.textSecondary,
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-
-          const SizedBox(height: AppSpacing.lg),
-
-          // Payment method
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
-            child: _PaymentMethodSelector(
-              selectedMethodId: bookingState.selectedPaymentMethodId,
-              onMethodSelected: (methodId) {
-                ref
-                    .read(bookingProvider.notifier)
-                    .selectPaymentMethod(methodId);
-              },
-            ),
-          ),
-
-          const SizedBox(height: AppSpacing.lg),
-
-          // Order CTA
-          Padding(
-            padding: EdgeInsets.fromLTRB(
-              AppSpacing.lg,
-              0,
-              AppSpacing.lg,
-              MediaQuery.of(context).padding.bottom + AppSpacing.lg,
-            ),
-            child: Column(
-              children: [
-                // Price summary
-                if (bookingState.fareEstimate != null)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: AppSpacing.md),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        const Text(
-                          'Total tarif',
-                          style: TextStyle(
-                            fontSize: 14,
-                            color: AppColors.textSecondary,
-                          ),
-                        ),
-                        Text(
-                          'Rp ${_formatPrice(bookingState.totalFare)}',
-                          style: const TextStyle(
-                            fontSize: 18,
-                            fontWeight: FontWeight.w800,
-                            color: AppColors.textPrimary,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-
-                // CTA button
-                SizedBox(
-                  width: double.infinity,
-                  height: 54,
-                  child: AppButton(
-                    label: bookingState.status == BookingStatus.creatingOrder
-                        ? 'Memproses pesanan...'
-                        : 'Pesan Sekarang',
-                    onPressed: bookingState.canOrder
-                        ? () async {
-                            final order = await ref
-                                .read(bookingProvider.notifier)
-                                .createOrder();
-                            if (order != null && context.mounted) {
-                              context.push(AppRoutes.orderSearching(order.id));
-                            }
-                          }
-                        : null,
-                    loading:
-                        bookingState.status == BookingStatus.creatingOrder,
-                  ),
-                ),
-
-                const SizedBox(height: AppSpacing.xs),
-
-                // Cancel button
-                TextButton(
-                  onPressed: () => context.pop(),
-                  style: TextButton.styleFrom(
-                    foregroundColor: AppColors.textSecondary,
-                    minimumSize: const Size(48, 44),
-                  ),
-                  child: const Text(
-                    'Batal',
-                    style: TextStyle(fontSize: 14, color: AppColors.error),
-                  ),
-                ),
-              ],
-            ),
+          const Divider(height: 1),
+          _LocationRow(
+            label: 'Tujuan',
+            icon: Icons.place,
+            color: AppColors.error,
+            address: destination?.address,
+            hint: 'Mau ke mana?',
+            active: target == _Target.drop,
+            onTap: () {
+              onTargetChanged(_Target.drop);
+              onDestinationTap();
+            },
           ),
         ],
       ),
@@ -421,156 +269,78 @@ class _BookingBottomSheet extends ConsumerWidget {
   }
 }
 
-// Vehicle selection widget
-class _VehicleSelection extends StatelessWidget {
-  const _VehicleSelection({
-    required this.selectedServiceId,
-    this.fareEstimate,
-  });
-
-  final String selectedServiceId;
-  final FareEstimate? fareEstimate;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(AppSpacing.lg),
-      decoration: BoxDecoration(
-        color: AppColors.primaryLight,
-        borderRadius: BorderRadius.circular(AppRadius.lg),
-        border: Border.all(color: AppColors.primary, width: 1.5),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              const Icon(
-                Icons.two_wheeler,
-                color: AppColors.primary,
-                size: 24,
-              ),
-              const SizedBox(width: AppSpacing.md),
-              const Expanded(
-                child: Text(
-                  'Connect Motor',
-                  style: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w600,
-                    color: AppColors.primary,
-                  ),
-                ),
-              ),
-              if (fareEstimate != null)
-                Text(
-                  'Rp ${_formatPrice(fareEstimate!.totalFare)}',
-                  style: const TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.primary,
-                  ),
-                ),
-            ],
-          ),
-          if (fareEstimate != null) ...[
-            const SizedBox(height: AppSpacing.sm),
-            Text(
-              'Untuk 1 penumpang · ${_formatDistance(fareEstimate!.distanceMeters)} · ${_formatDuration(fareEstimate!.durationSeconds)}',
-              style: const TextStyle(
-                fontSize: 12,
-                color: AppColors.textSecondary,
-              ),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-}
-
-// Payment method selector
-class _PaymentMethodSelector extends StatelessWidget {
-  const _PaymentMethodSelector({
-    required this.selectedMethodId,
-    required this.onMethodSelected,
-  });
-
-  final String selectedMethodId;
-  final ValueChanged<String> onMethodSelected;
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      children: [
-        Expanded(
-          child: _PaymentChip(
-            label: 'Tunai',
-            icon: Icons.money,
-            isSelected: selectedMethodId == 'cash',
-            onTap: () => onMethodSelected('cash'),
-          ),
-        ),
-        const SizedBox(width: AppSpacing.md),
-        Expanded(
-          child: _PaymentChip(
-            label: 'Saldo',
-            icon: Icons.account_balance_wallet,
-            isSelected: selectedMethodId == 'connectpay',
-            onTap: () => onMethodSelected('connectpay'),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _PaymentChip extends StatelessWidget {
-  const _PaymentChip({
+class _LocationRow extends StatelessWidget {
+  const _LocationRow({
     required this.label,
     required this.icon,
-    required this.isSelected,
+    required this.color,
+    required this.address,
+    required this.hint,
+    required this.active,
     required this.onTap,
   });
 
   final String label;
   final IconData icon;
-  final bool isSelected;
+  final Color color;
+  final String? address;
+  final String hint;
+  final bool active;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    return InkWell(
       onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(
-          horizontal: AppSpacing.lg,
-          vertical: AppSpacing.md,
-        ),
-        decoration: BoxDecoration(
-          color: isSelected ? AppColors.primaryLight : AppColors.surface,
-          borderRadius: BorderRadius.circular(AppRadius.md),
-          border: Border.all(
-            color: isSelected ? AppColors.primary : AppColors.border,
-            width: isSelected ? 1.5 : 1,
-          ),
-        ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: AppSpacing.sm),
         child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(
-              icon,
-              size: 18,
-              color: isSelected ? AppColors.primary : AppColors.textSecondary,
-            ),
-            const SizedBox(width: AppSpacing.sm),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 14,
-                fontWeight: FontWeight.w600,
-                color: isSelected ? AppColors.primary : AppColors.textSecondary,
+            Icon(icon, size: 18, color: color),
+            const SizedBox(width: AppSpacing.md),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    label.toUpperCase(),
+                    style: const TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 0.8,
+                      color: AppColors.textSecondary,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    address ?? hint,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: address == null ? FontWeight.w400 : FontWeight.w500,
+                      color: address == null ? AppColors.textSecondary : AppColors.textPrimary,
+                    ),
+                  ),
+                ],
               ),
             ),
+            if (active)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: AppColors.primaryLight,
+                  borderRadius: BorderRadius.circular(AppRadius.sm),
+                ),
+                child: const Text(
+                  'AKTIF',
+                  style: TextStyle(
+                    fontSize: 9,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.primaryDark,
+                  ),
+                ),
+              ),
           ],
         ),
       ),
@@ -578,23 +348,335 @@ class _PaymentChip extends StatelessWidget {
   }
 }
 
-String _formatPrice(int price) {
-  return price.toString().replaceAllMapped(
-        RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'),
-        (Match m) => '${m[1]}.',
-      );
+class _BookingBottomSheet extends ConsumerWidget {
+  const _BookingBottomSheet({
+    required this.state,
+    required this.onSubmit,
+    required this.onRetry,
+    required this.onSelectVoucher,
+  });
+
+  final BookingState state;
+  final Future<void> Function() onSubmit;
+  final VoidCallback onRetry;
+  final VoidCallback onSelectVoucher;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final estimate = state.estimate;
+    final busy = state.status == BookingStatus.creatingOrder;
+
+    return Container(
+      decoration: const BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.xxl)),
+        boxShadow: [
+          BoxShadow(color: Colors.black12, blurRadius: 20, offset: Offset(0, -4)),
+        ],
+      ),
+      padding: EdgeInsets.fromLTRB(
+        AppSpacing.lg,
+        AppSpacing.lg,
+        AppSpacing.lg,
+        MediaQuery.of(context).padding.bottom + AppSpacing.lg,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Center(
+            child: Container(
+              width: 40,
+              height: 4,
+              margin: const EdgeInsets.only(bottom: AppSpacing.lg),
+              decoration: BoxDecoration(
+                color: AppColors.border,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+          ),
+
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: AppColors.primaryLight,
+                  borderRadius: BorderRadius.circular(AppRadius.sm),
+                ),
+                child: Text(
+                  state.serviceType == 'motor' ? 'MOTOR' : 'OJEK',
+                  style: const TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.primaryDark,
+                  ),
+                ),
+              ),
+              const Spacer(),
+              if (estimate != null)
+                Text(
+                  formatRupiah(estimate.total),
+                  style: AppTypography.price,
+                ),
+            ],
+          ),
+
+          const SizedBox(height: AppSpacing.md),
+
+          if (!state.hasRoutePoints)
+            const Text(
+              'Tentukan titik jemput dan tujuan lewat pencarian, atau ketuk peta.',
+              style: TextStyle(fontSize: 13, color: AppColors.textSecondary, height: 1.4),
+            )
+          else if (state.status == BookingStatus.calculatingFare)
+            const Row(
+              children: [
+                SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+                SizedBox(width: AppSpacing.md),
+                Text(
+                  'Menghitung tarif…',
+                  style: TextStyle(fontSize: 13, color: AppColors.textSecondary),
+                ),
+              ],
+            )
+          else if (estimate == null)
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                ErrorState(
+                  message: state.errorMessage ?? 'Tarif belum bisa dihitung',
+                  onRetry: onRetry,
+                ),
+              ],
+            )
+          else ...[
+            // Ringkasan tarif dari server
+            Container(
+              padding: const EdgeInsets.all(AppSpacing.md),
+              decoration: BoxDecoration(
+                color: AppColors.background,
+                borderRadius: BorderRadius.circular(AppRadius.md),
+              ),
+              child: Column(
+                children: [
+                  _FareRow(label: 'Tarif dasar', value: estimate.baseFare),
+                  _FareRow(label: 'Jarak', value: estimate.distanceFare),
+                  _FareRow(label: 'Biaya platform', value: estimate.platformFee),
+                  if (estimate.discount > 0)
+                    _FareRow(label: 'Diskon', value: -estimate.discount),
+                  const Divider(height: AppSpacing.lg),
+                  Row(
+                    children: [
+                      Text(
+                        formatDistance(estimate.distanceMeters),
+                        style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                      ),
+                      const Spacer(),
+                      Text(
+                        'Total ${formatRupiah(estimate.total)}',
+                        style: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.textPrimary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+
+            const SizedBox(height: AppSpacing.md),
+
+            Row(
+              children: [
+                const Text('Voucher', style: AppTypography.sectionTitle),
+                const Spacer(),
+                TextButton(
+                  onPressed: onSelectVoucher,
+                  child: Text(
+                    state.voucherCode ?? 'Pilih voucher',
+                    style: const TextStyle(fontSize: 13),
+                  ),
+                ),
+              ],
+            ),
+
+            const SizedBox(height: AppSpacing.sm),
+
+            // Metode pembayaran dari GET /payment-methods
+            if (state.paymentMethods.isNotEmpty)
+              Column(
+                children: state.paymentMethods
+                    .map(
+                      (method) => _PaymentMethodTile(
+                        method: method,
+                        selected: method.id == state.selectedPaymentMethodId,
+                        onTap: () => ref
+                            .read(bookingProvider.notifier)
+                            .selectPaymentMethod(method.id),
+                      ),
+                    )
+                    .toList(growable: false),
+              ),
+
+            if (state.errorMessage != null) ...[
+              const SizedBox(height: AppSpacing.sm),
+              Text(
+                state.errorMessage!,
+                style: const TextStyle(fontSize: 13, color: AppColors.error),
+              ),
+            ],
+
+            const SizedBox(height: AppSpacing.md),
+
+            AppButton(
+              label: busy ? 'Membuat pesanan…' : 'Pesan sekarang',
+              loading: busy,
+              onPressed: state.canOrder && !busy ? onSubmit : null,
+            ),
+          ],
+        ],
+      ),
+    );
+  }
 }
 
-String _formatDistance(int meters) {
-  if (meters < 1000) return '$meters m';
-  final km = meters / 1000;
-  return '${km.toStringAsFixed(1)} km';
+class _PaymentMethodTile extends StatelessWidget {
+  const _PaymentMethodTile({
+    required this.method,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final ApiPaymentMethod method;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: method.available ? onTap : null,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: AppSpacing.sm),
+        child: Row(
+          children: [
+            Icon(
+              method.id == 'cash' ? Icons.payments_outlined : Icons.account_balance_wallet_outlined,
+              size: 20,
+              color: method.available ? AppColors.textPrimary : AppColors.textSecondary,
+            ),
+            const SizedBox(width: AppSpacing.md),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    method.name,
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: method.available ? AppColors.textPrimary : AppColors.textSecondary,
+                    ),
+                  ),
+                  Text(
+                    method.available
+                        ? method.description
+                        : '${method.description} (saldo belum cukup)',
+                    style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                  ),
+                ],
+              ),
+            ),
+            if (selected)
+              const Icon(Icons.radio_button_checked, color: AppColors.primary, size: 20)
+            else
+              const Icon(Icons.radio_button_off, color: AppColors.border, size: 20),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
-String _formatDuration(int seconds) {
-  final minutes = (seconds / 60).round();
-  if (minutes < 60) return '$minutes menit';
-  final hours = minutes ~/ 60;
-  final remainingMinutes = minutes % 60;
-  return '$hours jam $remainingMinutes menit';
+class _FareRow extends StatelessWidget {
+  const _FareRow({required this.label, required this.value});
+
+  final String label;
+  final int value;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: Row(
+        children: [
+          Text(label, style: const TextStyle(fontSize: 12, color: AppColors.textSecondary)),
+          const Spacer(),
+          Text(
+            value < 0 ? '-${formatRupiah(-value)}' : formatRupiah(value),
+            style: const TextStyle(fontSize: 12, color: AppColors.textPrimary),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _VoucherSheet extends StatelessWidget {
+  const _VoucherSheet({required this.vouchers, required this.selected});
+
+  final List<ApiVoucher> vouchers;
+  final String? selected;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: const BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.xxl)),
+      ),
+      padding: EdgeInsets.fromLTRB(
+        AppSpacing.lg,
+        AppSpacing.lg,
+        AppSpacing.lg,
+        MediaQuery.of(context).padding.bottom + AppSpacing.lg,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('Pilih voucher', style: AppTypography.sectionTitle),
+          const SizedBox(height: AppSpacing.md),
+          if (vouchers.isEmpty)
+            const Text(
+              'Belum ada voucher yang bisa dipakai untuk tarif ini.',
+              style: TextStyle(fontSize: 13, color: AppColors.textSecondary),
+            )
+          else
+            ...vouchers.map(
+              (voucher) => ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.local_offer_outlined, color: AppColors.primary),
+                title: Text(
+                  '${voucher.code} · ${formatRupiah(voucher.discount)}',
+                  style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                ),
+                subtitle: Text(voucher.description, style: const TextStyle(fontSize: 12)),
+                trailing: voucher.code == selected
+                    ? const Icon(Icons.check_circle, color: AppColors.primary)
+                    : null,
+                onTap: () => Navigator.of(context).pop(voucher.code),
+              ),
+            ),
+          if (vouchers.isNotEmpty)
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(''),
+              child: const Text('Tanpa voucher'),
+            ),
+        ],
+      ),
+    );
+  }
 }

@@ -32,7 +32,9 @@ Gunakan:
 - Networking: **Dio**.
 - Model serialization: `json_serializable` / `freezed` bila diperlukan.
 - Local storage: `shared_preferences` atau Hive.
-- Maps: Google Maps Flutter atau abstraction layer yang memungkinkan penggantian provider.
+- Maps: **`flutter_map` (port Dart dari Leaflet) + tile OpenStreetMap** — dipilih di implementasi
+  karena tidak butuh API key dan sejalan dengan sumber rute backend (OSM). Geocoding `Nominatim`, rute pratinjau `OSRM`.
+  Provider tetap di belakang abstraction `MapService` supaya bisa diganti.
 - Location: `geolocator`.
 - Permission: `permission_handler`.
 - Realtime order/driver tracking: WebSocket atau Socket.IO abstraction.
@@ -765,45 +767,64 @@ class Driver {
 
 ## 25. API Layer
 
-Buat repository abstraction:
+Buat repository abstraction. Interface di bawah adalah **kontrak yang sudah
+terpasang** di `customer_app` (lihat `core/repositories/`):
 
 ```dart
+abstract class AuthRepository {
+  Future<ApiAuthSession> login({required String email, required String password});
+  Future<ApiAuthSession> register({required String name, required String email,
+      required String phone, required String password});
+  Future<ApiCustomerProfile> me();
+  Future<void> logout();
+}
+
 abstract class BookingRepository {
-  Future<FareEstimate> calculateFare({
-    required LocationPoint pickup,
-    required LocationPoint destination,
-    required String serviceId,
-    required String paymentMethodId,
+  /// Tarif resmi selalu dari server (`POST /fare/estimate`).
+  Future<ApiFareEstimate> calculateFare({
+    required ApiLocation pickup,
+    required ApiLocation drop,
+    required String serviceType,
+    String? voucherCode,
   });
 
-  Future<Order> createOrder({
-    required LocationPoint pickup,
-    required LocationPoint destination,
-    required String serviceId,
-    required String paymentMethodId,
-    String? voucherId,
+  /// `idempotencyKey` wajib: satu key per tekanan tombol, dipakai ulang saat retry.
+  Future<ApiOrder> createOrder({
+    required ApiLocation pickup,
+    required ApiLocation drop,
+    required String serviceType,
+    required String paymentMethod,
+    required String idempotencyKey,
+    String? voucherCode,
   });
 
-  Future<Order> getOrder(String orderId);
+  Future<ApiOrder> getOrder(String orderId);
+  Future<ApiPage<ApiOrder>> getOrderHistory({String? status, String? cursor, int limit});
 
-  /// Polling pelacakan: status, posisi driver, geometri rute, dan progres ikon motor.
-  Future<OrderTracking> trackOrder(String orderId, {bool includeRoute = true});
+  /// Snapshot pelacakan: status, driver, posisi, geometri rute, progres ikon motor.
+  /// Ambil `includeRoute: true` sekali; polling lanjutan memakai `false`.
+  Future<ApiOrderTracking> trackOrder(String orderId, {bool includeRoute = true});
 
   /// Rute satu leg (opsional; `track` sudah membawa geometri).
-  Future<OrderRoute> getOrderRoute(String orderId, {String? leg});
+  Future<ApiRoute> getOrderRoute(String orderId, {RouteLeg? leg, bool includeRoute = true});
 
   /// Tiket kanal realtime (60 dtk) untuk menyambung WebSocket order ini.
-  Future<ChannelTicket> getChannelTicket(String orderId);
+  Future<ApiChannelTicket> getChannelTicket(String orderId);
 
-  Future<void> cancelOrder({
-    required String orderId,
-    required String reason,
-    String? note,
-  });
+  Future<ApiOrder> cancelOrder({required String orderId, required String reason,
+      required String idempotencyKey});
+
+  Future<List<ApiPaymentMethod>> getPaymentMethods();
+  Future<List<ApiVoucher>> getAvailableVouchers({int? fare});
 }
 ```
 
-API URL dan credential jangan hard-code di Widget. Gunakan environment configuration.
+Rincian implementasi (envelope `{data, meta}`, refresh token otomatis sekali saat
+401, mode mock) ada di `customer_app/PROGRESS.md`; kanal realtime di
+`docs/realtime_channel.md`.
+
+API URL dan credential jangan hard-code di Widget: pakai `AppConfig`
+(`--dart-define=API_BASE_URL=…`, `--dart-define=USE_MOCK_REPOSITORY=true`).
 
 ---
 
@@ -1231,5 +1252,27 @@ Sebelum coding:
 8. Tambahkan test untuk logic penting.
 9. Jangan membuat placeholder UI jika fitur tersebut sudah didefinisikan pada specification.
 10. Jika backend belum tersedia, buat repository interface + mock datasource yang mudah diganti dengan API production.
+
+---
+
+## 39. Status implementasi klien
+
+Aplikasi `customer_app` **sudah tersambung ke API sungguhan** (worker
+`connect-admin`): auth + simpan/refresh token, estimasi tarif, pembuatan order
+idempoten, peta Leaflet dengan rute server + ikon motor berotasi, kanal WebSocket
+order dengan fallback polling, riwayat & detail, serta pembatalan.
+
+Catatan status lengkap, keputusan teknis, hasil verifikasi (termasuk uji live ke
+worker), dan celah yang tersisa ada di `customer_app/PROGRESS.md`.
+
+Perintah cepat:
+
+```bash
+cd customer_app
+flutter run                                        # pakai worker produksi
+flutter run --dart-define=USE_MOCK_REPOSITORY=true # tanpa backend
+flutter analyze && flutter test
+CONNECT_LIVE_API=1 flutter test test/live_api_smoke_test.dart  # uji tulis-baca ke worker
+```
 
 Target utama: **pixel-accurate, production-ready, scalable Flutter Customer App** dengan flow booking ojek dan realtime driver tracking.

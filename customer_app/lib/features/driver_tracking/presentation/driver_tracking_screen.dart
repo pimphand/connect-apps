@@ -1,333 +1,380 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../app/router/app_router.dart';
+import '../../../core/maps/ride_map.dart';
 import '../../../core/models/models.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/widgets.dart';
+import '../../cancellation/presentation/cancellation_sheet.dart';
+import '../../order/data/order_tracking_data.dart';
 
-class DriverTrackingScreen extends ConsumerStatefulWidget {
+/// Layar pelacakan: peta Leaflet + garis rute dari server + ikon motor yang
+/// bergerak di posisi `progress.snapped`.
+///
+/// Sebelum `trip_started`, garis yang tampil adalah rute driver menuju titik jemput;
+/// setelah pengantaran dimulai, server mengganti leg menjadi `trip` dan layar ini
+/// menggambar rute bersama menuju tujuan (aturan di `docs/route_tracking_flow.md`).
+class DriverTrackingScreen extends ConsumerWidget {
   const DriverTrackingScreen({super.key, required this.orderId});
 
   final String orderId;
 
   @override
-  ConsumerState<DriverTrackingScreen> createState() =>
-      _DriverTrackingScreenState();
-}
+  Widget build(BuildContext context, WidgetRef ref) {
+    final state = ref.watch(orderTrackingProvider(orderId));
+    final order = state.order;
+    final leg = state.leg ?? routeLegForStatus(state.status);
 
-class _DriverTrackingScreenState extends ConsumerState<DriverTrackingScreen> {
-  Timer? _locationTimer;
-  OrderStatus _status = OrderStatus.driverArriving;
-
-  // Mock driver data
-  final _driver = const Driver(
-    id: 'DRV-001',
-    name: 'Budi Santoso',
-    rating: 4.9,
-    vehicleName: 'Honda Vario 125',
-    plateNumber: 'B 1234 XYZ',
-    currentLocation: LocationPoint(
-      latitude: -6.2088,
-      longitude: 106.8456,
-      address: 'RS Agung',
-    ),
-  );
-
-  @override
-  void initState() {
-    super.initState();
-    _startLocationUpdates();
-  }
-
-  void _startLocationUpdates() {
-    // Simulate driver moving
-    _locationTimer = Timer.periodic(const Duration(seconds: 3), (timer) {
-      if (mounted) {
-        setState(() {
-          // Simulate driver arrival after 3 updates
-          if (timer.tick >= 3) {
-            _status = OrderStatus.driverArrived;
-          }
-        });
-      }
-    });
-  }
-
-  @override
-  void dispose() {
-    _locationTimer?.cancel();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppColors.background,
       body: Stack(
         children: [
-          // Map placeholder
           Positioned.fill(
+            child: RideMap(
+              pickup: order?.pickup,
+              destination: order?.drop,
+              route: state.polyline,
+              vehicle: state.vehicle,
+              vehicleBearing: state.bearing,
+              showVehiclePulse: true,
+              // Beri ruang untuk kartu bawah supaya motor tidak tertutup.
+              fitPadding: const EdgeInsets.fromLTRB(64, 150, 64, 340),
+            ),
+          ),
+
+          // Bar leg rute + status koneksi
+          Positioned(
+            top: MediaQuery.of(context).padding.top,
+            left: 0,
+            right: 0,
             child: Container(
-              color: const Color(0xFFE8F5E9),
-              child: const Center(
-                child: Icon(
-                  Icons.map,
-                  size: 64,
-                  color: AppColors.primary,
-                ),
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppSpacing.lg,
+                vertical: AppSpacing.md,
+              ),
+              color: AppColors.primaryDark,
+              child: Row(
+                children: [
+                  Icon(
+                    leg == RouteLeg.pickup ? Icons.my_location : Icons.place,
+                    color: Colors.white,
+                    size: 18,
+                  ),
+                  const SizedBox(width: AppSpacing.md),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          routeLegLabel(leg),
+                          style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: Colors.white,
+                          ),
+                        ),
+                        Text(
+                          order?.code ?? orderId,
+                          style: const TextStyle(fontSize: 11, color: Colors.white70),
+                        ),
+                      ],
+                    ),
+                  ),
+                  RealtimeBadge(connection: state.connection),
+                ],
               ),
             ),
           ),
 
-          // Back button
           Positioned(
             top: MediaQuery.of(context).padding.top + AppSpacing.md,
             left: AppSpacing.lg,
             child: MapFloatingButton(
               icon: Icons.arrow_back,
-              onPressed: () => context.pop(),
+              onPressed: () => context.go(AppRoutes.home),
             ),
           ),
 
-          // Bottom card
           Positioned(
             left: 0,
             right: 0,
             bottom: 0,
-            child: Container(
-              decoration: const BoxDecoration(
-                color: AppColors.surface,
-                borderRadius: BorderRadius.vertical(
-                  top: Radius.circular(AppRadius.xxl),
+            child: _TrackingBottomCard(state: state, orderId: orderId),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _TrackingBottomCard extends ConsumerWidget {
+  const _TrackingBottomCard({required this.state, required this.orderId});
+
+  final OrderTrackingState state;
+  final String orderId;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final driver = state.driver;
+    final progress = state.progress;
+    final order = state.order;
+    final finished = state.isFinished;
+
+    return Container(
+      decoration: const BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.xxl)),
+        boxShadow: [BoxShadow(color: Colors.black12, blurRadius: 20, offset: Offset(0, -4))],
+      ),
+      padding: EdgeInsets.fromLTRB(
+        AppSpacing.lg,
+        AppSpacing.lg,
+        AppSpacing.lg,
+        MediaQuery.of(context).padding.bottom + AppSpacing.lg,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 40,
+            height: 4,
+            margin: const EdgeInsets.only(bottom: AppSpacing.lg),
+            decoration: BoxDecoration(
+              color: AppColors.border,
+              borderRadius: BorderRadius.circular(2),
+            ),
+          ),
+
+          // Progres perjalanan
+          Container(
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.md,
+              vertical: AppSpacing.sm,
+            ),
+            decoration: BoxDecoration(
+              color: finished ? AppColors.primaryLight : AppColors.primary,
+              borderRadius: BorderRadius.circular(AppRadius.sm),
+            ),
+            child: Text(
+              _progressLabel(state),
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: finished ? AppColors.primaryDark : Colors.white,
+              ),
+            ),
+          ),
+
+          const SizedBox(height: AppSpacing.lg),
+
+          if (driver != null)
+            Row(
+              children: [
+                Container(
+                  width: 56,
+                  height: 56,
+                  decoration: const BoxDecoration(
+                    color: AppColors.primaryLight,
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(Icons.two_wheeler, color: AppColors.primary, size: 28),
                 ),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black12,
-                    blurRadius: 20,
-                    offset: Offset(0, -4),
-                  ),
-                ],
-              ),
-              padding: EdgeInsets.fromLTRB(
-                AppSpacing.lg,
-                AppSpacing.lg,
-                AppSpacing.lg,
-                MediaQuery.of(context).padding.bottom + AppSpacing.lg,
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  // Handle
-                  Container(
-                    width: 40,
-                    height: 4,
-                    margin: const EdgeInsets.only(bottom: AppSpacing.lg),
-                    decoration: BoxDecoration(
-                      color: AppColors.border,
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                  ),
-
-                  // Status
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: AppSpacing.md,
-                      vertical: AppSpacing.sm,
-                    ),
-                    decoration: BoxDecoration(
-                      color: _status == OrderStatus.driverArrived
-                          ? AppColors.primary.withValues(alpha: 0.1)
-                          : AppColors.primary,
-                      borderRadius: BorderRadius.circular(AppRadius.sm),
-                    ),
-                    child: Text(
-                      _status == OrderStatus.driverArrived
-                          ? 'Driver sudah tiba'
-                          : 'Estimasi tiba: 4 menit',
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                        color: _status == OrderStatus.driverArrived
-                            ? AppColors.primary
-                            : Colors.white,
-                      ),
-                    ),
-                  ),
-
-                  const SizedBox(height: AppSpacing.lg),
-
-                  // Driver info
-                  Row(
+                const SizedBox(width: AppSpacing.md),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      // Avatar
-                      Container(
-                        width: 56,
-                        height: 56,
-                        decoration: BoxDecoration(
-                          color: AppColors.primaryLight,
-                          shape: BoxShape.circle,
-                        ),
-                        child: const Icon(
-                          Icons.person,
-                          color: AppColors.primary,
-                          size: 28,
+                      Text(
+                        driver.name,
+                        style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.textPrimary,
                         ),
                       ),
-
-                      const SizedBox(width: AppSpacing.md),
-
-                      // Driver details
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              _driver.name,
-                              style: const TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.w600,
-                                color: AppColors.textPrimary,
-                              ),
-                            ),
-                            const SizedBox(height: AppSpacing.xs),
-                            Row(
-                              children: [
-                                const Icon(
-                                  Icons.star,
-                                  color: AppColors.warning,
-                                  size: 14,
-                                ),
-                                const SizedBox(width: AppSpacing.xs),
-                                Text(
-                                  _driver.rating.toString(),
-                                  style: const TextStyle(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w500,
-                                    color: AppColors.textPrimary,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ],
+                      const SizedBox(height: 2),
+                      Text(
+                        driver.phone.isEmpty ? 'Driver Connect' : driver.phone,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: AppColors.textSecondary,
                         ),
-                      ),
-
-                      // Vehicle info
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: [
-                          Text(
-                            _driver.vehicleName,
-                            style: const TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w500,
-                              color: AppColors.textPrimary,
-                            ),
-                          ),
-                          const SizedBox(height: AppSpacing.xs),
-                          Text(
-                            _driver.plateNumber,
-                            style: const TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                              color: AppColors.textSecondary,
-                              letterSpacing: 0.5,
-                            ),
-                          ),
-                        ],
                       ),
                     ],
                   ),
-
-                  const SizedBox(height: AppSpacing.lg),
-
-                  // Route summary
-                  Container(
-                    padding: const EdgeInsets.all(AppSpacing.md),
-                    decoration: BoxDecoration(
-                      color: AppColors.background,
-                      borderRadius: BorderRadius.circular(AppRadius.md),
+                ),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Text(
+                      driver.vehicleType.isEmpty
+                          ? 'Motor'
+                          : driver.vehicleType[0].toUpperCase() +
+                                driver.vehicleType.substring(1),
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w500,
+                        color: AppColors.textPrimary,
+                      ),
                     ),
-                    child: Row(
+                    const SizedBox(height: AppSpacing.xs),
+                    Text(
+                      driver.plateNumber,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.textSecondary,
+                        letterSpacing: 0.5,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+
+          if (order != null) ...[
+            const SizedBox(height: AppSpacing.md),
+            Container(
+              padding: const EdgeInsets.all(AppSpacing.md),
+              decoration: BoxDecoration(
+                color: AppColors.background,
+                borderRadius: BorderRadius.circular(AppRadius.md),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'RS Agung',
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  color: AppColors.textPrimary,
-                                ),
-                              ),
-                              SizedBox(height: AppSpacing.xs),
-                              Text(
-                                'Kantor',
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  color: AppColors.textPrimary,
-                                ),
-                              ),
-                            ],
-                          ),
+                        Text(
+                          order.pickup.address,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 13, color: AppColors.textPrimary),
                         ),
-                        const Text(
-                          'Tunai',
-                          style: TextStyle(
-                            fontSize: 13,
-                            color: AppColors.textSecondary,
-                          ),
-                        ),
-                        const SizedBox(width: AppSpacing.lg),
-                        const Text(
-                          'Rp 12.500',
-                          style: TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w700,
-                            color: AppColors.textPrimary,
-                          ),
+                        const SizedBox(height: AppSpacing.xs),
+                        Text(
+                          order.drop.address,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 13, color: AppColors.textPrimary),
                         ),
                       ],
                     ),
                   ),
-
-                  const SizedBox(height: AppSpacing.lg),
-
-                  // Action buttons
-                  Row(
-                    children: [
-                      Expanded(
-                        child: AppButton(
-                          label: 'Hubungi Driver',
-                          variant: AppButtonVariant.outlined,
-                          icon: Icons.phone,
-                          onPressed: () {
-                            // TODO: Call driver
-                          },
-                        ),
-                      ),
-                      const SizedBox(width: AppSpacing.md),
-                      Expanded(
-                        child: AppButton(
-                          label: 'Chat',
-                          icon: Icons.chat,
-                          onPressed: () {
-                            // TODO: Open chat
-                          },
-                        ),
-                      ),
-                    ],
+                  const SizedBox(width: AppSpacing.md),
+                  Text(
+                    formatRupiah(order.total),
+                    style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.textPrimary,
+                    ),
                   ),
                 ],
               ),
             ),
-          ),
+          ],
+
+          if (progress != null && !finished) ...[
+            const SizedBox(height: AppSpacing.md),
+            Row(
+              children: [
+                const Icon(Icons.route, size: 16, color: AppColors.textSecondary),
+                const SizedBox(width: AppSpacing.xs),
+                Text(
+                  'Sisa ${formatDistance(progress.remainingMeters)}',
+                  style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                ),
+                const SizedBox(width: AppSpacing.md),
+                const Icon(Icons.timer_outlined, size: 16, color: AppColors.textSecondary),
+                const SizedBox(width: AppSpacing.xs),
+                Text(
+                  'Sampai tujuan ${formatEta(progress.etaSeconds)}',
+                  style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                ),
+              ],
+            ),
+          ],
+
+          if (state.errorMessage != null) ...[
+            const SizedBox(height: AppSpacing.sm),
+            Text(
+              state.errorMessage!,
+              style: const TextStyle(fontSize: 12, color: AppColors.error),
+            ),
+          ],
+
+          const SizedBox(height: AppSpacing.lg),
+
+          if (finished)
+            AppButton(
+              label: 'Selesai',
+              onPressed: () => context.go(AppRoutes.home),
+            )
+          else
+            Row(
+              children: [
+                Expanded(
+                  child: AppButton(
+                    label: 'Hubungi',
+                    variant: AppButtonVariant.outlined,
+                    icon: Icons.phone,
+                    onPressed: () => _notImplemented(context),
+                  ),
+                ),
+                const SizedBox(width: AppSpacing.md),
+                Expanded(
+                  child: AppButton(
+                    label: 'Chat',
+                    icon: Icons.chat,
+                    onPressed: () => _notImplemented(context),
+                  ),
+                ),
+              ],
+            ),
+
+          if (!finished && (order?.canCancel ?? false)) ...[
+            const SizedBox(height: AppSpacing.sm),
+            TextButton(
+              onPressed: () => showModalBottomSheet<void>(
+                context: context,
+                isScrollControlled: true,
+                backgroundColor: Colors.transparent,
+                builder: (context) => CancellationSheet(orderId: orderId),
+              ),
+              child: const Text(
+                'Batalkan pesanan',
+                style: TextStyle(color: AppColors.error),
+              ),
+            ),
+          ],
         ],
       ),
+    );
+  }
+
+  String _progressLabel(OrderTrackingState state) {
+    if (state.status == OrderStatus.completed) return 'Perjalanan selesai';
+    if (state.status == OrderStatus.cancelled) return 'Pesanan dibatalkan';
+
+    switch (state.leg ?? routeLegForStatus(state.status)) {
+      case RouteLeg.pickup:
+        final eta = state.etaSeconds;
+        return eta > 0 ? 'Driver tiba dalam ${formatEta(eta)}' : 'Driver sedang menuju lokasimu';
+      case RouteLeg.trip:
+        final eta = state.etaSeconds;
+        return eta > 0 ? 'Sampai tujuan dalam ${formatEta(eta)}' : 'Perjalanan menuju tujuan';
+    }
+  }
+
+  /// Panggilan & chat belum punya endpoint di API (dicatat di `PROGRESS.md`).
+  void _notImplemented(BuildContext context) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Fitur ini belum tersedia di API')),
     );
   }
 }
