@@ -1,3 +1,4 @@
+import type { ChatMessageDTO, ChatSenderRole } from './chat';
 import type { OrderStatus } from './orders';
 import type { RouteLeg, RoutePoint, RouteProgress, RouteProvider } from './routes';
 import type { SimulationRequestDTO, SimulationRequestRemovalReason } from './simulation';
@@ -65,6 +66,37 @@ export interface ChannelDriverLocationEvent {
   driver_location: { lat: number; lng: number; updated_at: string };
   route: ChannelRouteSummary | null;
   progress: RouteProgress | null;
+  at: string;
+}
+
+/**
+ * Pesan chat baru di kanal order (penumpang ↔ driver).
+ *
+ * Payloadnya memuat pesan lengkapnya — termasuk `sender_name` — supaya penerima tidak
+ * perlu memanggil ulang daftar pesan untuk menampilkannya (aturan yang sama dengan event
+ * feed). Yang menulis pesan tetap lewat `POST /orders/{id}/messages`; kanal ini hanya
+ * membawa hasilnya (lihat docs/chat_api.md).
+ */
+export interface ChannelChatMessageEvent {
+  type: 'chat.message';
+  order_id: string;
+  message: ChatMessageDTO;
+  at: string;
+}
+
+/**
+ * Pihak lawan sudah membaca pesan — dipakai pengirim untuk mengganti centang.
+ *
+ * Hanya satu event per pengambilan daftar (bukan satu per pesan): `last_read_message_id`
+ * adalah pesan terbaru yang dibaca, jadi klien menandai semua pesannya sampai id itu.
+ */
+export interface ChannelChatReadEvent {
+  type: 'chat.read';
+  order_id: string;
+  /** Peran yang membaca (bukan yang menerima). */
+  reader: ChatSenderRole;
+  last_read_message_id: string;
+  read_at: string;
   at: string;
 }
 
@@ -165,6 +197,8 @@ export type ChannelEvent =
   | ChannelReadyEvent
   | ChannelOrderStatusEvent
   | ChannelDriverLocationEvent
+  | ChannelChatMessageEvent
+  | ChannelChatReadEvent
   | ChannelFeedEvent
   | ChannelPongEvent
   | ChannelErrorEvent;
@@ -177,7 +211,11 @@ export type ChannelEvent =
  * Sengaja berupa daftar tipe, bukan `'order_id' in event`: event feed juga membawa
  * `order_id`, jadi pengecekan properti akan salah menebak.
  */
-export type OrderChannelEvent = ChannelOrderStatusEvent | ChannelDriverLocationEvent;
+export type OrderChannelEvent =
+  | ChannelOrderStatusEvent
+  | ChannelDriverLocationEvent
+  | ChannelChatMessageEvent
+  | ChannelChatReadEvent;
 
 export type ChannelEventType = ChannelEvent['type'];
 

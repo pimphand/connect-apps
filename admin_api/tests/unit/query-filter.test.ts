@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { auditLogQuerySchema } from '@/schemas/admin';
+import { chatListQuerySchema } from '@/schemas/chat';
 import { customerListQuerySchema } from '@/schemas/customers';
 import {
   driverAvailableOrdersQuerySchema,
@@ -25,6 +26,7 @@ const QUERY_SCHEMAS: [string, { safeParse: (input: unknown) => { success: boolea
   ['order', orderListQuerySchema],
   ['rute order', orderRouteQuerySchema],
   ['tracking order', orderTrackQuerySchema],
+  ['pesan chat', chatListQuerySchema],
   ['voucher tersedia', availableVouchersQuerySchema],
   ['voucher (dashboard)', voucherListQuerySchema],
   ['penumpang', customerListQuerySchema],
@@ -77,6 +79,7 @@ describe('filter daftar dari query string', () => {
     ['pembayaran', paymentListQuerySchema, { status: '', method: '', cursor: '', limit: '' }],
     ['audit log', auditLogQuerySchema, { action: '', entity_type: '', cursor: '', limit: '' }],
     ['voucher tersedia', availableVouchersQuerySchema, { fare: '' }],
+    ['pesan chat', chatListQuerySchema, { cursor: '', limit: '', after: '' }],
   ])('daftar %s lolos walau semua filter dikirim kosong', (_label, schema, query) => {
     const parsed = schema.safeParse(query);
 

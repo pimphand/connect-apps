@@ -449,7 +449,21 @@ export async function orderChannelAccess(orderId: string, viewer: ChannelViewer)
     .where(eq(orders.id, orderId))
     .limit(1);
 
-  if (!order) return false;
+  return order ? orderAllowsChannelViewer(order, viewer) : false;
+}
+
+/**
+ * Aturan kepemilikan satu order, terpisah dari query-nya.
+ *
+ * Dipisah supaya pemanggil yang **sudah** memegang baris order (mis. chat, yang butuh
+ * `status` dan `driver_id` sekaligus) tidak perlu menjalankan aturan akses versi kedua —
+ * dulu salinannya ada di beberapa tempat, dan salinan yang tertinggal adalah cara paling
+ * mudah membocorkan order orang lain.
+ */
+export function orderAllowsChannelViewer(
+  order: { customerId: string; driverId: string | null },
+  viewer: ChannelViewer,
+): boolean {
   if (viewer.role === 'staff') return true;
 
   if (viewer.role === 'customer') return order.customerId === viewer.subjectId;

@@ -5,6 +5,7 @@ import type {
   driverDocuments,
   drivers,
   orderEvents,
+  orderMessages,
   orderNotes,
   orders,
   payments,
@@ -13,6 +14,7 @@ import type {
   vouchers,
   walletLedger,
 } from '@/db/schema';
+import type { ChatMessageDTO } from '@/types/chat';
 import type { OrderStatus } from '@/types/orders';
 import { CANCELLABLE_STATUSES, STAFF_CANCELLABLE_STATUSES, nextStatuses } from '@/types/orders';
 import { routeLegLabel, type RouteLeg, type RoutePoint, type RouteProgress, type RouteProvider, type StoredOrderRoute } from '@/types/routes';
@@ -20,6 +22,7 @@ import { routeLegLabel, type RouteLeg, type RoutePoint, type RouteProgress, type
 export type OrderRow = InferSelectModel<typeof orders>;
 export type OrderEventRow = InferSelectModel<typeof orderEvents>;
 export type OrderNoteRow = InferSelectModel<typeof orderNotes>;
+export type OrderMessageRow = InferSelectModel<typeof orderMessages>;
 export type DriverRow = InferSelectModel<typeof drivers>;
 export type DriverDocumentRow = InferSelectModel<typeof driverDocuments>;
 export type CustomerRow = InferSelectModel<typeof users>;
@@ -95,6 +98,23 @@ export interface OrderNoteDTO {
 export interface OrderDetailDTO extends OrderDTO {
   timeline: OrderEventDTO[];
   notes: OrderNoteDTO[];
+}
+
+/**
+ * Satu pesan chat untuk dikirim ke klien. `senderName` disuplai pemanggil karena nama
+ * pemilik percakapan sudah dibaca sekali bersama order-nya (lihat chat.service.ts).
+ */
+export function toChatMessageDTO(message: OrderMessageRow, senderName: string): ChatMessageDTO {
+  return {
+    id: message.id,
+    order_id: message.orderId,
+    sender_role: message.senderRole,
+    sender_id: message.senderId,
+    sender_name: senderName,
+    body: message.body,
+    read_at: message.readAt ? message.readAt.toISOString() : null,
+    created_at: message.createdAt.toISOString(),
+  };
 }
 
 /**

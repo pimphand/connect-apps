@@ -39,6 +39,7 @@ const TABLES_IN_DELETE_ORDER = [
   'idempotency_keys',
   'rate_limit_hits',
   'login_attempts',
+  'order_messages',
   'order_notes',
   'order_events',
   'voucher_redemptions',
