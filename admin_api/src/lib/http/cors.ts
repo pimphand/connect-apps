@@ -54,6 +54,32 @@ export function isLocalDevelopmentOrigin(origin: string): boolean {
 }
 
 /**
+ * Apakah `origin` berasal dari host yang sama dengan request?
+ *
+ * Dipakai kanal realtime: halaman dashboard (`/simulasi`) **selalu** boleh menyambung ke
+ * kanal di domainnya sendiri, sedangkan `CORS_ALLOWED_ORIGINS` di produksi kosong (daftar
+ * itu untuk aplikasi web lain yang di-deploy terpisah). Sebelum aturan ini ada, guard
+ * origin menolak halaman kita sendiri dengan `403 ORIGIN_NOT_ALLOWED` — di browser gejalanya
+ * `NS_ERROR_WEBSOCKET_CONNECTION_REFUSED`, terlihat seperti masalah jaringan padahal
+ * kebijakan. Klien native tidak mengirim `Origin` sehingga tidak pernah terkena, dan itulah
+ * sebabnya bug ini hanya muncul di browser.
+ *
+ * Yang dibandingkan `host` (host + port), **bukan** origin penuh: di dev halaman dilayani
+ * `http://localhost:4321` sementara socket-nya `ws://localhost:4321/…`, dan perbedaan skema
+ * itu memang bagian dari protokol WebSocket — bukan tanda host yang berbeda.
+ */
+export function isSameHostOrigin(requestUrl: string, origin: string): boolean {
+  try {
+    const originHost = new URL(origin.trim()).host;
+
+    return originHost.length > 0 && originHost === new URL(requestUrl).host;
+  } catch {
+    // Origin yang tidak bisa diurai bukan origin yang sah → tolak (fail closed).
+    return false;
+  }
+}
+
+/**
  * Mengembalikan origin apa adanya bila diizinkan, `null` bila tidak.
  *
  * Echo nilai asli (bukan versi lowercase) karena browser membandingkan string

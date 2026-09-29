@@ -1,5 +1,5 @@
 import { runWithDatabase, type DatabaseRuntimeEnv } from '@/db/client';
-import { allowedCorsOrigin } from '@/lib/http/cors';
+import { allowedCorsOrigin, isSameHostOrigin } from '@/lib/http/cors';
 import { orderChannelAccess } from '@/server/order.service';
 
 import { matchChannelPath, resolveChannelRequest } from './channels';
@@ -39,8 +39,17 @@ export async function handleChannelRequest(
   // kebijakan origin diperiksa di sini juga — browser tidak menerapkan CORS pada
   // WebSocket, dan tanpa pemeriksaan ini halaman mana pun bisa mencoba menyambung.
   // Klien native tidak mengirim `Origin` dan tetap lolos seperti sebelumnya.
+  //
+  // Halaman di host worker ini sendiri selalu diizinkan: dashboard memang menyimak kanal
+  // dari domain yang sama, sedangkan `CORS_ALLOWED_ORIGINS` hanya untuk aplikasi web yang
+  // di-deploy terpisah. Tanpa pengecualian itu, halaman kita ditolak 403 dan Firefox
+  // melaporkannya sebagai `NS_ERROR_WEBSOCKET_CONNECTION_REFUSED`.
   const origin = request.headers.get('origin');
-  if (origin !== null && allowedCorsOrigin(origin) === null) {
+  if (
+    origin !== null &&
+    allowedCorsOrigin(origin) === null &&
+    !isSameHostOrigin(request.url, origin)
+  ) {
     return problem(403, 'ORIGIN_NOT_ALLOWED', 'Origin ini tidak diizinkan membuka kanal realtime.');
   }
 

@@ -7,6 +7,7 @@ import {
   corsPreflightResponse,
   isCorsPreflight,
   isLocalDevelopmentOrigin,
+  isSameHostOrigin,
 } from '@/lib/http/cors';
 
 /**
@@ -43,6 +44,42 @@ describe('allowedCorsOrigin', () => {
   it('menolak origin yang tidak terdaftar', () => {
     expect(allowedCorsOrigin('https://jahat.example.com')).toBeNull();
     expect(allowedCorsOrigin('https://app.connect.id.evil.com')).toBeNull();
+  });
+});
+
+describe('isSameHostOrigin', () => {
+  const dashboard = 'https://connect-admin.faisaldwiki69.workers.dev';
+
+  it('mengizinkan halaman di host yang sama walau origin-nya tidak terdaftar', () => {
+    // Regresi: `/simulasi` meminta tiket (200) lalu gagal menyambung kanal karena guard
+    // origin menolak domainnya sendiri — di browser tampak sebagai
+    // NS_ERROR_WEBSOCKET_CONNECTION_REFUSED.
+    expect(allowedCorsOrigin(dashboard)).toBeNull();
+    expect(isSameHostOrigin(`${dashboard}/api/v1/admin/simulation/requests/channel`, dashboard)).toBe(true);
+  });
+
+  it('menganggap http dan ws pada host yang sama sebagai host yang sama', () => {
+    // Dev: halaman dilayani http://localhost:4321, socket-nya ws://localhost:4321/…
+    expect(
+      isSameHostOrigin('http://localhost:4321/api/v1/orders/x/channel', 'http://localhost:4321'),
+    ).toBe(true);
+    expect(
+      isSameHostOrigin('ws://localhost:4321/api/v1/orders/x/channel', 'http://localhost:4321'),
+    ).toBe(true);
+    expect(
+      isSameHostOrigin('wss://connect-admin.faisaldwiki69.workers.dev/api/v1/orders/x/channel', dashboard),
+    ).toBe(true);
+  });
+
+  it('menolak host lain, port lain, dan origin yang tidak bisa diurai', () => {
+    expect(isSameHostOrigin(`${dashboard}/api/v1/orders/x/channel`, 'https://jahat.example.com')).toBe(false);
+    // Domain yang menempel di belakang host kita bukan host yang sama.
+    expect(
+      isSameHostOrigin(`${dashboard}/api/v1/orders/x/channel`, 'https://connect-admin.faisaldwiki69.workers.dev.jahat.example'),
+    ).toBe(false);
+    expect(isSameHostOrigin('http://localhost:4321/api/v1/orders/x/channel', 'http://localhost:9999')).toBe(false);
+    expect(isSameHostOrigin(`${dashboard}/api/v1/orders/x/channel`, 'bukan-url')).toBe(false);
+    expect(isSameHostOrigin(`${dashboard}/api/v1/orders/x/channel`, '   ')).toBe(false);
   });
 });
 
