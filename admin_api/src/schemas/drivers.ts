@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { ORDER_STATUSES } from '@/types/orders';
+
 import { cursorQuerySchema } from './orders';
 
 export const driverListQuerySchema = cursorQuerySchema.extend({
@@ -32,5 +34,24 @@ export const driverLocationSchema = z.object({
   lat: z.number().min(-90).max(90),
   lng: z.number().min(-180).max(180),
 });
+
+/**
+ * Daftar order masuk untuk driver: radius pencarian dari posisi driver dan
+ * pembatasan jumlah. Aplikasi v1 hanya melayani kendaraan motor, jadi server
+ * juga memfilter service_type (lihat listAvailableOrdersForDriver).
+ */
+export const driverAvailableOrdersQuerySchema = z.object({
+  lat: z.coerce.number().min(-90).max(90).optional(),
+  lng: z.coerce.number().min(-180).max(180).optional(),
+  radius_meters: z.coerce.number().int().min(100).max(20_000).default(5_000),
+  limit: z.coerce.number().int().min(1).max(50).default(20),
+});
+
+/** Riwayat + order aktif milik satu driver. */
+export const driverOrderListQuerySchema = cursorQuerySchema.extend({
+  status: z.enum(ORDER_STATUSES).optional(),
+});
+
+export type DriverAvailableOrdersQuery = z.infer<typeof driverAvailableOrdersQuerySchema>;
 
 export type DriverListQuery = z.infer<typeof driverListQuerySchema>;

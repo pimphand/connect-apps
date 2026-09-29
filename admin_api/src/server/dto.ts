@@ -15,6 +15,7 @@ import type {
 } from '@/db/schema';
 import type { OrderStatus } from '@/types/orders';
 import { CANCELLABLE_STATUSES, nextStatuses } from '@/types/orders';
+import { routeLegLabel, type RouteLeg, type RoutePoint, type RouteProgress, type RouteProvider, type StoredOrderRoute } from '@/types/routes';
 
 export type OrderRow = InferSelectModel<typeof orders>;
 export type OrderEventRow = InferSelectModel<typeof orderEvents>;
@@ -93,6 +94,78 @@ export interface OrderDetailDTO extends OrderDTO {
   notes: OrderNoteDTO[];
 }
 
+/**
+ * Tawaran order untuk aplikasi driver (`GET /api/v1/driver/orders/available`).
+ * Sama dengan OrderDTO, kecuali customer hanya berisi `id` + `name` — nomor
+ * telepon baru terbaca setelah order ditugaskan (privasi §5.4 dokumen driver) —
+ * ditambah jarak titik jemput ke posisi pemanggil.
+ */
+export interface DriverOfferDTO extends Omit<OrderDTO, 'customer'> {
+  customer: { id: string; name: string } | null;
+  distance_to_pickup_meters: number | null;
+}
+
+export type RoutePointDTO = RoutePoint;
+export type RouteProgressDTO = RouteProgress;
+
+export interface RouteGeometryDTO {
+  type: 'LineString';
+  /** GeoJSON: `[lng, lat]` per titik. */
+  coordinates: [number, number][];
+}
+
+/**
+ * Rute order untuk peta kedua aplikasi (lihat docs/route_tracking_flow.md).
+ * `points`/`geometry` bernilai null kalau pemanggil memakai `include_route=false`
+ * (polling lanjutan memakai geometri dari panggilan pertama).
+ */
+export interface OrderRouteDTO {
+  order_id: string;
+  status: OrderStatus;
+  leg: RouteLeg;
+  label: string;
+  provider: RouteProvider;
+  origin: RoutePointDTO;
+  destination: RoutePointDTO;
+  distance_meters: number;
+  duration_seconds: number;
+  computed_at: string;
+  /** true = geometri lama yang tersimpan di order, false = baru dihitung. */
+  cached: boolean;
+  points: RoutePointDTO[] | null;
+  geometry: RouteGeometryDTO | null;
+}
+
+/** Cara klien menyambung ke kanal WebSocket realtime untuk order ini. */
+export interface OrderChannelInfoDTO {
+  path: string;
+  ticket_path: string;
+  ticket_query_param: string;
+  ticket_header: string;
+  protocol_version: number;
+  heartbeat_seconds: number;
+}
+
+/** Respons `POST /api/v1/orders/{id}/channel-ticket` (lihat docs/realtime_channel.md). */
+export interface OrderChannelTicketDTO extends Omit<OrderChannelInfoDTO, 'path' | 'ticket_path'> {
+  url: string;
+  ticket: string;
+  expires_in_seconds: number;
+}
+
+/** Posisi motor yang menempel di garis rute + sisa jarak/ETA. */
+export interface OrderTrackDTO {
+  order_id: string;
+  status: OrderStatus;
+  driver: OrderDriverDTO | null;
+  driver_location: { lat: number; lng: number; updated_at: string } | null;
+  route: OrderRouteDTO | null;
+  progress: RouteProgressDTO | null;
+  /** Kanal realtime (WebSocket); `track` tetap dipakai sebagai fallback. */
+  channel: OrderChannelInfoDTO;
+  next_poll_seconds: number;
+}
+
 export interface OrderRefs {
   customer: OrderPartyDTO | null;
   driver: OrderDriverDTO | null;
@@ -127,6 +200,35 @@ export function toOrderDTO(order: OrderRow, refs: OrderRefs): OrderDTO {
     can_cancel: CANCELLABLE_STATUSES.includes(order.status),
     created_at: order.createdAt.toISOString(),
     updated_at: order.updatedAt.toISOString(),
+  };
+}
+
+export function toOrderRouteDTO(input: {
+  orderId: string;
+  status: OrderStatus;
+  leg: RouteLeg;
+  route: StoredOrderRoute;
+  cached: boolean;
+  includePoints: boolean;
+}): OrderRouteDTO {
+  const { route, includePoints } = input;
+
+  return {
+    order_id: input.orderId,
+    status: input.status,
+    leg: input.leg,
+    label: routeLegLabel(input.leg),
+    provider: route.provider,
+    origin: route.origin,
+    destination: route.destination,
+    distance_meters: route.distance_meters,
+    duration_seconds: route.duration_seconds,
+    computed_at: route.computed_at,
+    cached: input.cached,
+    points: includePoints ? route.points : null,
+    geometry: includePoints
+      ? { type: 'LineString', coordinates: route.points.map((point) => [point.lng, point.lat]) }
+      : null,
   };
 }
 

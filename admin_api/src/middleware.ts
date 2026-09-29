@@ -18,6 +18,15 @@ import { logger } from '@/lib/logging';
 const STAFF_ONLY_PREFIXES = ['/dashboard', '/api/dashboard', '/api/v1/admin'];
 
 export const onRequest = defineMiddleware(async (context, next) => {
+  // CSRF: browser selalu mengirim Origin pada POST, jadi request lintas origin ditolak.
+  // Klien native (aplikasi Flutter) tidak mengirim Origin dan tidak memicu CSRF.
+  if (isCrossSiteForbidden(context.request, context.url)) {
+    return new Response(`Cross-site ${context.request.method} requests are forbidden`, {
+      status: 403,
+      headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' },
+    });
+  }
+
   const requestId = context.request.headers.get('x-request-id') ?? createRequestId();
   const startedAt = Date.now();
   const { pathname } = context.url;
@@ -129,6 +138,25 @@ function logRequest(context: APIContext, status: number, startedAt: number): voi
     actor_type: context.locals.staff ? 'staff' : undefined,
     actor_id: context.locals.staff?.id,
   });
+}
+
+const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+
+/**
+ * Pengganti `security.checkOrigin` Astro (lihat astro.config.mjs).
+ *
+ * Aturan: method tidak aman dengan header `Origin` harus same-origin; request
+ * tanpa `Origin` diizinkan karena hanya klien native (Flutter/curl) yang tidak
+ * mengirimnya — sedangkan browser selalu mengirim `Origin` pada POST sehingga
+ * cross-site request forgery tetap terblokir untuk form dashboard.
+ */
+function isCrossSiteForbidden(request: Request, url: URL): boolean {
+  if (SAFE_METHODS.has(request.method)) return false;
+
+  const origin = request.headers.get('origin');
+  if (origin === null) return false;
+
+  return origin !== url.origin;
 }
 
 function errorPage(status: number): string {

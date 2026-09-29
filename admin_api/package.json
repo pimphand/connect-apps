@@ -23,8 +23,7 @@
     "db:migrate": "drizzle-kit migrate",
     "db:seed": "tsx src/db/seed.ts",
     "db:check-wallet": "tsx scripts/check-wallet-integrity.ts",
-    "staff:create": "tsx scripts/create-staff.ts",
-    "driver:token": "tsx scripts/issue-driver-token.ts"
+    "staff:create": "tsx scripts/create-staff.ts"
   },
   "dependencies": {
     "@astrojs/cloudflare": "^14.3.3",

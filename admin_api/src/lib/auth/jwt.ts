@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 
 import { and, eq, gt, isNull } from 'drizzle-orm';
-import { SignJWT, jwtVerify } from 'jose';
+import { SignJWT, decodeJwt, jwtVerify } from 'jose';
 
 import { db } from '@/db/client';
 import { refreshTokens, users } from '@/db/schema';
@@ -167,6 +167,35 @@ export async function requireDriverRequest(
   if (!claims || claims.role !== 'driver') return unauthorizedResponse();
 
   return { driverId: claims.sub, userId: null };
+}
+
+/**
+ * Principal gabungan untuk endpoint yang dipakai kedua aplikasi (mis. rute order).
+ * Realm dibaca dari klaim `role` hanya untuk memilih audience mana yang diverifikasi —
+ * token tetap wajib lolos verifikasi tanda tangan & issuer.
+ */
+export type Principal =
+  | { kind: 'customer'; customer: CustomerPrincipal }
+  | { kind: 'driver'; driverId: string };
+
+export async function requirePrincipal(request: Request): Promise<Principal | Response> {
+  const token = bearerToken(request);
+  if (!token) return unauthorizedResponse();
+
+  let role: unknown;
+  try {
+    role = decodeJwt(token).role;
+  } catch {
+    return unauthorizedResponse();
+  }
+
+  if (role === 'driver') {
+    const driver = await requireDriverRequest(request);
+    return driver instanceof Response ? driver : { kind: 'driver', driverId: driver.driverId };
+  }
+
+  const customer = await requireCustomer(request);
+  return customer instanceof Response ? customer : { kind: 'customer', customer };
 }
 
 function unauthorizedResponse(): Response {

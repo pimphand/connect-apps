@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
 
 import { TZDate } from '@date-fns/tz';
-import { and, desc, eq, gte, inArray, lt, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, inArray, isNull, lt, or, sql, type SQL } from 'drizzle-orm';
 
 import { db } from '@/db/client';
+import type { Principal } from '@/lib/auth/jwt';
 import {
   drivers,
   orderEvents,
@@ -33,6 +34,7 @@ import {
   toOrderDTO,
   toOrderEventDTO,
   toOrderNoteDTO,
+  type DriverOfferDTO,
   type OrderDetailDTO,
   type OrderDTO,
   type OrderRefs,
@@ -42,6 +44,8 @@ import { estimateFare } from './fare.service';
 import { hashRequest, withIdempotency } from './idempotency.service';
 import { assertSufficientBalance, createPaymentForOrder, failOrderPayment, settleOrderPayment } from './payment.service';
 import { cursorCondition } from './paging';
+import { publishOrderEvent } from '@/realtime/publish';
+import { warmOrderRoute } from './route.service';
 import { releaseVoucherUsage, reserveVoucherUsage, validateVoucherForUser } from './voucher.service';
 
 export const ACTIVE_ORDER_STATUSES: readonly OrderStatus[] = [
@@ -70,20 +74,45 @@ export function actorTypeForRole(role: 'admin' | 'ops' | 'finance' | 'support'):
   return role === 'admin' ? 'admin' : 'ops';
 }
 
-/** Penomoran atomic per tahun: ORD-2026-0001. */
+/**
+ * Penomoran atomic per tahun: ORD-2026-0001.
+ *
+ * Nomor baru selalu melompati kode yang sudah ada di tabel `orders` (mis. hasil
+ * `db:seed` atau impor yang menulis kode langsung tanpa menyentuh sequence).
+ * Tanpa lompatan itu, sequence yang tertinggal dari data membuat order baru
+ * bertabrakan dengan indeks unik `orders_code_idx` dan gagal dengan 500.
+ * Query `MAX(...)` ini memindai baris tahun berjalan — skala order v1 kecil,
+ * jadi jauh lebih murah daripada risiko kode ganda.
+ */
 export async function nextOrderCode(now: Date = new Date()): Promise<string> {
   const year = new TZDate(now, APP_TIME_ZONE).getFullYear();
+  const prefix = `ORD-${year}-`;
+  const numberOffset = prefix.length + 1;
+
+  const [existing] = await db
+    .select({
+      maxNumber: sql<number | null>`MAX(CAST(SUBSTRING(${orders.code}, ${numberOffset}) AS INTEGER))`,
+    })
+    .from(orders)
+    .where(
+      sql`${orders.code} LIKE ${`${prefix}%`} AND SUBSTRING(${orders.code}, ${numberOffset}) ~ '^[0-9]+$'`,
+    );
+
+  const baseline = Math.max((existing?.maxNumber ?? 0) + 1, 1);
 
   const [row] = await db
     .insert(orderSequences)
-    .values({ year, lastNumber: 1 })
+    .values({ year, lastNumber: baseline })
     .onConflictDoUpdate({
       target: orderSequences.year,
-      set: { lastNumber: sql`${orderSequences.lastNumber} + 1`, updatedAt: now },
+      set: {
+        lastNumber: sql`GREATEST(${orderSequences.lastNumber} + 1, ${baseline})`,
+        updatedAt: now,
+      },
     })
     .returning({ lastNumber: orderSequences.lastNumber });
 
-  return `ORD-${year}-${String(row?.lastNumber ?? 1).padStart(4, '0')}`;
+  return `${prefix}${String(row?.lastNumber ?? baseline).padStart(4, '0')}`;
 }
 
 export async function getActiveOrderForCustomer(userId: string): Promise<OrderRow | null> {
@@ -346,6 +375,78 @@ export async function getCustomerOrderDetail(userId: string, orderId: string): P
   return { ...toOrderDTO(joined.order, toRefs(joined)), timeline: events, notes };
 }
 
+/**
+ * Data ringkas untuk polling pelacakan penumpang (setiap 5 detik): baris order
+ * mentah (butuh kolom rute) + driver. Satu query join, tanpa timeline/notes
+ * seperti `getCustomerOrderDetail` supaya polling tetap murah.
+ */
+export async function getTrackedOrderForCustomer(
+  userId: string,
+  orderId: string,
+): Promise<{ order: OrderRow; driver: OrderDetailDTO['driver'] }> {
+  const joined = await loadOrderJoin(orderId);
+
+  if (!joined || joined.order.customerId !== userId) {
+    throw notFound('Order tidak ditemukan.');
+  }
+
+  return { order: joined.order, driver: toRefs(joined).driver };
+}
+
+/**
+ * Order yang boleh dilihat rutenya oleh pemanggil:
+ * - penumpang: hanya order miliknya;
+ * - driver: order yang sudah ditugaskan padanya, atau order motor yang masih
+ *   terbuka (belum punya driver) supaya rute penumpang bisa dipratinjau sebelum ACC.
+ * Order di luar itu balas 404 supaya keberadaannya tidak bocor.
+ */
+export type ChannelViewer = { role: 'customer' | 'driver'; subjectId: string };
+
+/**
+ * Apakah pemanggil berhak menyimak kanal realtime order ini?
+ *
+ * Sengaja lebih ketat dari akses rute (§`orderForRouteViewer`): driver hanya boleh
+ * menyimak order yang **sudah** ditugaskan padanya, karena kanal pratinjau sebelum
+ * ACC tidak diperlukan (pratinjau rute cukup satu panggilan HTTP).
+ */
+export async function orderChannelAccess(orderId: string, viewer: ChannelViewer): Promise<boolean> {
+  const [order] = await db
+    .select({ customerId: orders.customerId, driverId: orders.driverId })
+    .from(orders)
+    .where(eq(orders.id, orderId))
+    .limit(1);
+
+  if (!order) return false;
+
+  if (viewer.role === 'customer') return order.customerId === viewer.subjectId;
+
+  return order.driverId !== null && order.driverId === viewer.subjectId;
+}
+
+export async function orderForRouteViewer(input: {
+  orderId: string;
+  viewer: Principal;
+}): Promise<OrderRow> {
+  const [order] = await db.select().from(orders).where(eq(orders.id, input.orderId)).limit(1);
+  if (!order) throw notFound('Order tidak ditemukan.');
+
+  if (input.viewer.kind === 'customer') {
+    if (order.customerId !== input.viewer.customer.id) throw notFound('Order tidak ditemukan.');
+    return order;
+  }
+
+  if (order.driverId === input.viewer.driverId) return order;
+
+  const stillOfferable =
+    order.driverId === null &&
+    (OFFERABLE_SERVICE_TYPES as readonly string[]).includes(order.serviceType) &&
+    (order.status === 'pending' || order.status === 'searching_driver');
+
+  if (!stillOfferable) throw notFound('Order tidak ditemukan.');
+
+  return order;
+}
+
 async function loadTimeline(orderId: string) {
   const events = await db
     .select()
@@ -463,6 +564,10 @@ export async function transitionOrder(
     createdAt: now,
   });
 
+  // Satu-satunya jalur perubahan status juga menjadi satu-satunya titik siaran:
+  // klien WebSocket tahu status baru tanpa menunggu polling.
+  await publishOrderEvent({ type: 'order.status', order_id: orderId, status: to, at: now.toISOString() });
+
   if (to === 'completed') await settleOrderPayment(orderId);
   if (to === 'cancelled') await failOrderPayment(orderId);
 
@@ -529,6 +634,13 @@ export async function assignDriverToOrder(input: {
     actorId: input.staff.id,
     note: `Driver ${driver.name} ditugaskan`,
     createdAt: now,
+  });
+
+  await publishOrderEvent({
+    type: 'order.status',
+    order_id: order.id,
+    status: 'driver_assigned',
+    at: now.toISOString(),
   });
 
   await recordAudit({
@@ -685,14 +797,124 @@ export async function driverAcceptOrder(input: {
     createdAt: now,
   });
 
+  // Penumpang yang sedang memantau order langsung tahu driver sudah mengambilnya
+  // (mis. lewat kanal realtime), tanpa menunggu polling berikutnya.
+  await publishOrderEvent({
+    type: 'order.status',
+    order_id: order.id,
+    status: 'driver_assigned',
+    at: now.toISOString(),
+  });
+
+  // Titik awal driver dibekukan di sini: rute driver → penumpang dipakai peta
+  // penumpang apa adanya, jadi garisnya tidak berubah-ubah saat driver bergerak.
+  await warmOrderRoute(
+    { ...order, driverId: driver.id },
+    'pickup',
+    driver.lastLat !== null && driver.lastLng !== null ? { lat: driver.lastLat, lng: driver.lastLng } : null,
+  );
+
   return getOrderDetail(order.id);
 }
 
-export async function listAvailableOrdersForDrivers(limit = 20): Promise<OrderDTO[]> {
-  const rows = await orderListQuery()
-    .where(or(eq(orders.status, 'pending'), eq(orders.status, 'searching_driver')))
-    .orderBy(orders.createdAt)
-    .limit(Math.min(limit, 50));
+/**
+ * Tombol "sudah sampai" di aplikasi driver: driver tiba di titik jemput lalu
+ * pengantaran langsung dimulai (`trip_started`). Transisi tetap dijalankan satu
+ * per satu lewat `transitionOrder` supaya state machine dan order_events utuh
+ * (driver_assigned → driver_arriving → driver_arrived → trip_started).
+ *
+ * Idempoten: kalau order sudah `trip_started`, panggilan ulang tidak mengubah apa pun.
+ */
+export async function completePickupAndStartTrip(input: {
+  driverId: string;
+  orderId: string;
+}): Promise<OrderDetailDTO> {
+  const actor: OrderActor = { type: 'driver', id: input.driverId };
+  let order = await driverCanActOnOrder(input.orderId, input.driverId);
 
-  return rows.map((row) => toOrderDTO(row.order, toRefs(row)));
+  if (order.status === 'driver_assigned') {
+    order = await transitionOrder(order.id, 'driver_arriving', actor, { note: 'Driver menuju titik jemput' });
+  }
+
+  if (order.status === 'driver_arriving') {
+    order = await transitionOrder(order.id, 'driver_arrived', actor, { note: 'Driver sudah sampai di titik jemput' });
+  }
+
+  if (order.status === 'driver_arrived') {
+    order = await transitionOrder(order.id, 'trip_started', actor, { note: 'Pengantaran dimulai' });
+  }
+
+  if (order.status !== 'trip_started') {
+    throw conflict(
+      'ORDER_INVALID_STATUS',
+      `Order berstatus ${order.status} tidak bisa memulai pengantaran.`,
+      { status: order.status },
+    );
+  }
+
+  // Rute jemput → tujuan disiapkan begitu pengantaran mulai supaya peta driver
+  // dan penumpang menggambar garis yang sama.
+  await warmOrderRoute(order, 'trip');
+
+  return getOrderDetail(order.id);
+}
+
+/**
+ * Layanan yang dilayani aplikasi driver versi ini hanya motor (lihat §5 dokumen
+ * driver): order `car` tidak pernah ditawarkan ke driver motor.
+ */
+export const OFFERABLE_SERVICE_TYPES = ['ojek', 'motor'] as const;
+/** Kandidat diambil lebih dulu lalu disaring radius di memori (skala kota, aman). */
+const OFFER_CANDIDATE_LIMIT = 50;
+
+export async function listAvailableOrdersForDriver(input: {
+  lat?: number | undefined;
+  lng?: number | undefined;
+  radiusMeters: number;
+  limit: number;
+}): Promise<{ items: DriverOfferDTO[]; hasMore: boolean }> {
+  const rows = await orderListQuery()
+    .where(
+      and(
+        or(eq(orders.status, 'pending'), eq(orders.status, 'searching_driver')),
+        isNull(orders.driverId),
+        inArray(orders.serviceType, [...OFFERABLE_SERVICE_TYPES]),
+      ),
+    )
+    .orderBy(asc(orders.createdAt), asc(orders.id))
+    .limit(OFFER_CANDIDATE_LIMIT);
+
+  const hasPosition = typeof input.lat === 'number' && typeof input.lng === 'number';
+
+  const scored = rows.map((row) => ({
+    row,
+    distance: hasPosition
+      ? distanceMeters(
+          { lat: input.lat as number, lng: input.lng as number },
+          { lat: row.order.pickupLat, lng: row.order.pickupLng },
+        )
+      : null,
+  }));
+
+  const inRadius = scored.filter((entry) => entry.distance === null || entry.distance <= input.radiusMeters);
+
+  inRadius.sort((a, b) =>
+    a.distance !== null && b.distance !== null
+      ? a.distance - b.distance
+      : a.row.order.createdAt.getTime() - b.row.order.createdAt.getTime(),
+  );
+
+  const page = inRadius.slice(0, input.limit);
+
+  return {
+    items: page.map((entry) => {
+      const refs = toRefs(entry.row);
+      return {
+        ...toOrderDTO(entry.row.order, refs),
+        customer: refs.customer ? { id: refs.customer.id, name: refs.customer.name } : null,
+        distance_to_pickup_meters: entry.distance,
+      };
+    }),
+    hasMore: inRadius.length > input.limit,
+  };
 }

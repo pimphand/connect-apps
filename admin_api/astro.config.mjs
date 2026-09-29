@@ -19,7 +19,11 @@ export default defineConfig({
   // element; kembalikan perilaku lama supaya tampilan dashboard tidak berubah.
   compressHTML: true,
   security: {
-    checkOrigin: true, // proteksi CSRF untuk request on-demand
+    // Proteksi CSRF dipindah ke src/middleware.ts: checkOrigin bawaan Astro menolak
+    // SEMUA POST tanpa header content-type, padahal aksi driver (accept/arrive/…)
+    // dikirim aplikasi native tanpa body. Aturan setara (Origin harus same-origin
+    // bila dikirim) ada di middleware, tetap aman untuk form dashboard di browser.
+    checkOrigin: false,
     // CSP hanya origin sendiri; di Astro 7 fitur ini sudah stabil (pindah dari experimental.csp).
     csp: {
       directives: [

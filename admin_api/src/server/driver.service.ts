@@ -1,9 +1,10 @@
-import { and, desc, eq, sql, type SQL } from 'drizzle-orm';
+import { and, desc, eq, inArray, sql, type SQL } from 'drizzle-orm';
 
 import { db } from '@/db/client';
 import { driverDocuments, drivers, orderEvents, orders } from '@/db/schema';
 import { businessError, conflict, notFound } from '@/lib/http/errors';
 import { buildPage, clampLimit, decodeCursor } from '@/lib/pagination';
+import type { OrderStatus } from '@/types/orders';
 
 import { recordAudit } from './audit.service';
 import { toDriverDTO, toDriverDocumentDTO, type DriverDetailDTO, type DriverDTO, type DriverRow } from './dto';
@@ -225,15 +226,38 @@ export async function setDriverAvailability(input: {
   return toDriverDTO(updated);
 }
 
+/** Tahap order yang posisi drivernya relevan untuk disiarkan ke klien. */
+const DRIVER_ACTIVE_STATUSES: readonly OrderStatus[] = [
+  'driver_assigned',
+  'driver_arriving',
+  'driver_arrived',
+  'trip_started',
+];
+
+/**
+ * Menyimpan posisi terakhir driver dan mengembalikan id order yang sedang ia jalani.
+ * Endpoint lokasi memakai daftar itu untuk menyiarkan event realtime — jadi bagian
+ * "ke order mana event ini dikirim" ditentukan query yang sama dengan penyimpanan.
+ */
 export async function updateDriverLocation(input: {
   driverId: string;
   lat: number;
   lng: number;
-}): Promise<void> {
+}): Promise<string[]> {
+  const now = new Date();
+
   await db
     .update(drivers)
-    .set({ lastLat: input.lat, lastLng: input.lng, lastSeenAt: new Date(), updatedAt: new Date() })
+    .set({ lastLat: input.lat, lastLng: input.lng, lastSeenAt: now, updatedAt: now })
     .where(eq(drivers.id, input.driverId));
+
+  const rows = await db
+    .select({ id: orders.id })
+    .from(orders)
+    .where(and(eq(orders.driverId, input.driverId), inArray(orders.status, [...DRIVER_ACTIVE_STATUSES])))
+    .limit(5);
+
+  return rows.map((row) => row.id);
 }
 
 /** Posisi driver untuk order aktif; null kalau driver belum pernah mengirim lokasi. */

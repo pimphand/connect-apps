@@ -1,8 +1,9 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "connect-admin",
-  // Entry worker untuk Astro 7 + @astrojs/cloudflare@14 (build via @cloudflare/vite-plugin).
-  "main": "@astrojs/cloudflare/entrypoints/server",
+  // Entry worker kustom (src/worker.ts): menangani kanal WebSocket order lalu
+  // meneruskan sisanya ke handler Astro (@astrojs/cloudflare/handler).
+  "main": "./src/worker.ts",
   // nodejs_compat diperlukan pg (net.Socket), node:crypto, dan process.env berisi secrets.
   "compatibility_date": "2026-09-28",
   "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
@@ -24,5 +25,12 @@
   "hyperdrive": [{
     "binding": "HYPERDRIVE",
     "id": "80c98b6fda2e461c825c6100f231b0ac"
-  }]
+  }],
+  // Satu Durable Object per order untuk menyiarkan event realtime (WebSocket).
+  "durable_objects": {
+    "bindings": [{ "name": "ORDER_CHANNEL", "class_name": "OrderChannel" }]
+  },
+  // Durable Object ber-storage SQLite (tersedia di plan Free) — kanal hanya
+  // memegang koneksi hidup, jadi tidak ada state yang perlu disimpan.
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["OrderChannel"] }]
 }

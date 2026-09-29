@@ -3,6 +3,7 @@ import {
   doublePrecision,
   index,
   integer,
+  jsonb,
   pgEnum,
   pgTable,
   text,
@@ -12,6 +13,7 @@ import {
 } from 'drizzle-orm/pg-core';
 
 import { ACTOR_TYPES, ORDER_STATUSES, PAYMENT_METHODS } from '@/types/orders';
+import type { StoredOrderRoute } from '@/types/routes';
 
 import { drivers } from './drivers';
 import { staffUsers, users } from './users';
@@ -47,6 +49,14 @@ export const orders = pgTable(
     total: bigint('total', { mode: 'number' }).notNull(),
     voucherId: uuid('voucher_id').references(() => vouchers.id, { onDelete: 'set null' }),
     paymentMethod: paymentMethod('payment_method').notNull(),
+    /**
+     * Geometri rute yang dibekukan per leg (lihat docs/route_tracking_flow.md):
+     * `pickup_route` = titik awal driver → titik jemput (dihitung saat order di-ACC),
+     * `drop_route` = titik jemput → titik tujuan. Disimpan supaya peta driver dan
+     * penumpang memakai garis yang sama dan penyedia rute tidak dipanggil berulang.
+     */
+    pickupRoute: jsonb('pickup_route').$type<StoredOrderRoute | null>(),
+    dropRoute: jsonb('drop_route').$type<StoredOrderRoute | null>(),
     cancelReason: text('cancel_reason'),
     cancelledBy: text('cancelled_by'),
     cancelledAt: timestamp('cancelled_at', { withTimezone: true }),

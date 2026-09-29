@@ -20,6 +20,15 @@ export const customerLoginSchema = z.object({
   password: z.string().min(1, 'Kata sandi wajib diisi.'),
 });
 
+/** Login aplikasi driver: telepon + password (pendaftaran dilakukan admin). */
+export const driverLoginSchema = z.object({
+  phone: z
+    .string()
+    .trim()
+    .regex(/^(\+62|62|0)8[1-9][0-9]{6,11}$/, 'Nomor telepon Indonesia tidak valid.'),
+  password: z.string().min(1, 'Kata sandi wajib diisi.'),
+});
+
 export const refreshTokenSchema = z.object({
   refresh_token: z.string().trim().min(20, 'Refresh token tidak valid.'),
 });

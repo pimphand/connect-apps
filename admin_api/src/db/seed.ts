@@ -7,6 +7,7 @@ import {
   driverDocuments,
   drivers,
   orderEvents,
+  orderSequences,
   orders,
   users,
   voucherRedemptions,
@@ -289,6 +290,8 @@ async function main(): Promise<void> {
         phone: driver.phone,
         vehicleType: driver.vehicle,
         plateNumber: driver.plate,
+        // Login aplikasi driver (telepon + password) — hash PBKDF2 yang sama.
+        passwordHash: await hashPassword(DEV_PASSWORD),
         status: driver.status,
         isOnline: driver.online,
         lastLat: driver.online ? BANDUNG.dago.lat : null,
@@ -450,6 +453,16 @@ async function main(): Promise<void> {
     .set({ driverId: eko.id })
     .where(sql`${orders.id} = ${orderMenungguDriver}`);
 
+  // Samakan penomoran dengan kode yang ditulis langsung di atas: tanpa ini,
+  // order baru dari aplikasi bisa memakai nomor yang sudah dipakai seed.
+  await db
+    .insert(orderSequences)
+    .values({ year, lastNumber: 5 })
+    .onConflictDoUpdate({
+      target: orderSequences.year,
+      set: { lastNumber: sql`GREATEST(${orderSequences.lastNumber}, 5)`, updatedAt: now },
+    });
+
   console.log('\nSeed selesai. Akun dashboard (password sama untuk semua):');
   for (const staff of staffSeeds) {
     console.log(`  ${staff.role.padEnd(8)} ${staff.email}  ${DEV_PASSWORD}`);
@@ -459,6 +472,10 @@ async function main(): Promise<void> {
     console.log(`  ${customer.email}  ${DEV_PASSWORD}`);
   }
   console.log('\nVoucher contoh: HEMAT20 (aktif), AKHIRPEKAN (aktif), NATAL2025 (kedaluwarsa)');
+  console.log('\nAkun aplikasi driver (password sama untuk semua):');
+  for (const driver of driverSeeds) {
+    console.log(`  ${driver.plate.padEnd(10)} ${driver.phone}  (${driver.status})`);
+  }
 }
 
 main()

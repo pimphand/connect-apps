@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { ORDER_STATUSES, PAYMENT_METHODS, SERVICE_TYPES } from '@/types/orders';
+import { ROUTE_LEGS } from '@/types/routes';
 
 const plainDateOrIso = z
   .string()
@@ -63,6 +64,22 @@ export const orderNoteSchema = z.object({
     .trim()
     .min(3, 'Catatan minimal 3 karakter.')
     .max(1000, 'Catatan maksimal 1000 karakter.'),
+});
+
+/** Geometri rute hanya dikirim sekali; polling lanjutan memakai `include_route=false`. */
+const includeRouteQuery = z
+  .enum(['true', 'false'])
+  .optional()
+  .transform((value) => value !== 'false');
+
+export const orderRouteQuerySchema = z.object({
+  // Tanpa `leg`, leg ditentukan dari status order (lihat routeLegForStatus).
+  leg: z.enum(ROUTE_LEGS).optional(),
+  include_route: includeRouteQuery,
+});
+
+export const orderTrackQuerySchema = z.object({
+  include_route: includeRouteQuery,
 });
 
 export const orderIdParamSchema = z.object({

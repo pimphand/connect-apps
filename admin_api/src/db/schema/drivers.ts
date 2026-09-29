@@ -22,6 +22,11 @@ export const drivers = pgTable(
     userId: uuid('user_id').references(() => users.id, { onDelete: 'set null' }),
     name: text('name').notNull(),
     phone: text('phone').notNull(),
+    /**
+     * Hash PBKDF2 (format `pbkdf2-sha256$...`, lihat src/lib/auth/password.ts) untuk
+     * login aplikasi driver. Nullable karena baris lama dibuat sebelum ada auth driver.
+     */
+    passwordHash: text('password_hash'),
     vehicleType: text('vehicle_type').notNull(),
     plateNumber: text('plate_number').notNull(),
     status: driverStatus('status').notNull().default('pending'),

@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
 
-import { and, count, eq, gte, sql } from 'drizzle-orm';
+import { and, count, eq, gte, inArray, sql } from 'drizzle-orm';
 
 import { db } from '@/db/client';
-import { loginAttempts, refreshTokens, staffUsers, users } from '@/db/schema';
+import { drivers, loginAttempts, refreshTokens, staffUsers, users } from '@/db/schema';
 import { AppError, businessError, conflict, unauthorized } from '@/lib/http/errors';
 import { enforceRateLimit } from '@/lib/http/rate-limit';
 import { hashPassword, verifyPassword } from '@/lib/auth/password';
@@ -22,7 +22,14 @@ import {
 
 import { recordAudit } from './audit.service';
 import { getWalletBalance } from './payment.service';
-import { toCustomerDTO, toStaffDTO, type CustomerRow, type StaffDTO } from './dto';
+import {
+  toCustomerDTO,
+  toDriverDTO,
+  toStaffDTO,
+  type CustomerRow,
+  type DriverDTO,
+  type StaffDTO,
+} from './dto';
 
 export const ACCESS_TOKEN_TTL_SECONDS = 15 * 60;
 
@@ -36,6 +43,17 @@ export interface AuthSession {
   expires_in: number;
 }
 
+export interface DriverSession {
+  driver: DriverDTO;
+  access_token: string;
+  refresh_token: string;
+  expires_in: number;
+}
+
+/**
+ * `login_attempts.email` dipakai sebagai identifier umum: email untuk penumpang,
+ * nomor telepon untuk driver.
+ */
 async function recordLoginAttempt(email: string, ip: string, success: boolean): Promise<void> {
   await db
     .insert(loginAttempts)
@@ -160,26 +178,105 @@ export async function loginCustomer(input: {
   return buildSession(user);
 }
 
-export async function refreshCustomerSession(refreshToken: string): Promise<{
+/**
+ * Nomor telepon diseragamkan ke format lokal `08xx` sehingga `+62`/`62`/`0`
+ * dianggap akun yang sama (penyimpanan database memakai format lokal).
+ */
+export function normalizeIndonesianPhone(value: string): string {
+  const raw = value.trim().replace(/[\s-]/g, '');
+  if (raw.startsWith('+62')) return `0${raw.slice(3)}`;
+  if (raw.startsWith('62')) return `0${raw.slice(2)}`;
+  return raw;
+}
+
+/** Kandidat penyimpanan telepon agar lookup tetap cocok meski format data berbeda. */
+function phoneCandidates(value: string): string[] {
+  const raw = value.trim().replace(/[\s-]/g, '');
+  const local = normalizeIndonesianPhone(raw);
+  const e164 = local.startsWith('0') ? `+62${local.slice(1)}` : raw;
+  return [...new Set([raw, local, e164])];
+}
+
+/**
+ * Login aplikasi driver (telepon + password, realm `connect-driver`).
+ * `status: 'pending'` tetap boleh masuk supaya aplikasi bisa menampilkan layar
+ * "menunggu verifikasi"; hanya `suspended` yang ditolak.
+ */
+export async function loginDriver(input: {
+  phone: string;
+  password: string;
+  ip: string;
+}): Promise<DriverSession> {
+  await enforceRateLimit({ bucket: `auth:driver-login:ip:${input.ip}`, limit: 10, windowSeconds: 60 });
+
+  const candidates = phoneCandidates(input.phone);
+  await assertAccountNotLocked(normalizeIndonesianPhone(input.phone));
+
+  const [driver] = await db
+    .select()
+    .from(drivers)
+    .where(inArray(drivers.phone, candidates))
+    .limit(1);
+
+  // Tanpa password_hash (baris lama / dibuat admin tanpa kata sandi) dianggap salah.
+  const passwordMatches =
+    driver?.passwordHash && !driver.deletedAt
+      ? await verifyPassword(driver.passwordHash, input.password)
+      : false;
+
+  if (!driver || !passwordMatches || driver.deletedAt) {
+    await recordLoginAttempt(normalizeIndonesianPhone(input.phone), input.ip, false);
+    throw new AppError('LOGIN_FAILED', 401, 'Nomor telepon atau kata sandi tidak sesuai.');
+  }
+
+  if (driver.status === 'suspended') {
+    await recordLoginAttempt(normalizeIndonesianPhone(input.phone), input.ip, false);
+    throw new AppError('DRIVER_SUSPENDED', 403, 'Akun driver ditangguhkan. Hubungi admin Connect.');
+  }
+
+  await recordLoginAttempt(normalizeIndonesianPhone(input.phone), input.ip, true);
+
+  const [accessToken, refreshToken] = await Promise.all([
+    signAccessToken({ subjectId: driver.id, role: 'driver' }),
+    issueRefreshToken('driver', driver.id),
+  ]);
+
+  return {
+    driver: toDriverDTO(driver),
+    access_token: accessToken,
+    refresh_token: refreshToken,
+    expires_in: ACCESS_TOKEN_TTL_SECONDS,
+  };
+}
+
+/**
+ * Rotasi refresh token lintas realm: `customer` (connect-mobile) maupun
+ * `driver` (connect-driver). Token lama dicabut supaya tidak bisa dipakai dua kali.
+ */
+export async function refreshSession(refreshToken: string): Promise<{
   access_token: string;
   refresh_token: string;
   expires_in: number;
 }> {
   const resolved = await resolveRefreshToken(refreshToken);
-  if (!resolved || resolved.subjectType !== 'customer') {
-    throw unauthorized('Sesi sudah berakhir. Silakan masuk kembali.');
+  if (!resolved) throw unauthorized('Sesi sudah berakhir. Silakan masuk kembali.');
+
+  if (resolved.subjectType === 'customer') {
+    const [user] = await db.select().from(users).where(eq(users.id, resolved.subjectId)).limit(1);
+    if (!user || user.deletedAt || user.status === 'blocked') {
+      throw unauthorized('Sesi sudah berakhir. Silakan masuk kembali.');
+    }
+  } else {
+    const [driver] = await db.select().from(drivers).where(eq(drivers.id, resolved.subjectId)).limit(1);
+    if (!driver || driver.deletedAt || driver.status === 'suspended') {
+      throw unauthorized('Sesi sudah berakhir. Silakan masuk kembali.');
+    }
   }
 
-  const [user] = await db.select().from(users).where(eq(users.id, resolved.subjectId)).limit(1);
-  if (!user || user.deletedAt || user.status === 'blocked') {
-    throw unauthorized('Sesi sudah berakhir. Silakan masuk kembali.');
-  }
-
-  // Rotasi: token lama dicabut supaya refresh token tidak bisa dipakai dua kali.
   await revokeRefreshToken(refreshToken);
   const [accessToken, newRefreshToken] = await Promise.all([
-    signAccessToken({ subjectId: user.id, role: 'customer' }),
-    issueRefreshToken('customer', user.id),
+    signAccessToken({ subjectId: resolved.subjectId, role: resolved.subjectType }),
+    issueRefreshToken(resolved.subjectType, resolved.subjectId),
   ]);
 
   return {
@@ -189,8 +286,22 @@ export async function refreshCustomerSession(refreshToken: string): Promise<{
   };
 }
 
-export async function logoutCustomer(refreshToken: string | null): Promise<void> {
-  if (refreshToken) await revokeRefreshToken(refreshToken);
+/**
+ * Cabut refresh token. `expectedSubjectId` (bila diisi) memastikan token memang
+ * milik pemanggil — dipakai endpoint logout driver.
+ */
+export async function logoutSession(
+  refreshToken: string | null,
+  expectedSubjectId?: string,
+): Promise<void> {
+  if (!refreshToken) return;
+
+  if (expectedSubjectId) {
+    const resolved = await resolveRefreshToken(refreshToken);
+    if (!resolved || resolved.subjectId !== expectedSubjectId) return;
+  }
+
+  await revokeRefreshToken(refreshToken);
 }
 
 export async function getCustomerProfile(userId: string) {

@@ -448,16 +448,23 @@ enum OrderStatus {
 }
 ```
 
-Realtime events dapat berupa:
+Realtime **sudah tersedia di server**: kanal WebSocket per order (Durable Object).
+Kontrak lengkap + aturan reconnect: `docs/realtime_channel.md`. Ringkasnya:
 
 ```text
-order.created
-order.searching_driver
-driver.assigned
-driver.location_updated
-order.cancelled
-order.completed
+POST /api/v1/orders/{id}/channel-ticket   → { url (wss://…), ticket (60 dtk), heartbeat_seconds }
+GET  {url}?ticket=…                       → WebSocket
+
+event: ready            { protocol_version, role, heartbeat_seconds }
+event: order.status     { status }                 // searching_driver, driver_assigned, …, completed
+event: driver.location  { driver_location, route, progress }  // sama bentuknya dengan track
+event: pong             {}                         // jawaban {"type":"ping"} tiap 30 dtk
 ```
+
+Aturan: **snapshot dulu** (`GET /orders/{id}/track` sekali setiap kali tersambung,
+karena kanal tidak menyimpan riwayat), lalu terapkan event. Kalau socket gagal/putus,
+**fallback ke polling `track` 5 detik** (jangan biarkan layar kosong) dan sambung ulang
+dengan backoff sambil meminta tiket baru (tiket hanya hidup 60 dtk).
 
 Jika koneksi realtime terputus:
 
@@ -485,6 +492,52 @@ Estimasi tiba: 4 menit
 Map menampilkan posisi driver secara realtime.
 
 Driver marker harus bergerak smooth.
+
+### 16.1 Rute & ikon motor (kontrak server)
+
+Garis rute **tidak** dihitung di aplikasi: server sudah menyimpannya supaya peta
+penumpang dan peta driver identik (dokumen lengkap: `docs/route_tracking_flow.md`).
+Sumber snapshot: `GET /api/v1/orders/{id}/track` (polling 5 dtk sebagai fallback, ikuti
+`next_poll_seconds`). Jalur utamanya kanal WebSocket — event `driver.location` membawa
+`route` (tanpa `points`/`geometry`) + `progress` dengan bentuk identik, jadi satu model
+data cukup untuk kedua jalur (lihat `docs/realtime_channel.md`).
+
+```jsonc
+{
+  "status": "driver_arriving",
+  "driver": { "name": "…", "phone": "…", "vehicle_type": "motor", "plate_number": "…" },
+  "driver_location": { "lat": -8.5989, "lng": 116.1498, "updated_at": "…" },
+  "route": {
+    "leg": "pickup",              // "pickup" (driver ke titik jemput) | "trip" (menuju tujuan)
+    "provider": "osm",            // "osm" | "fallback" (garis lurus bila penyedia rute gagal)
+    "origin": { "lat": …, "lng": … }, "destination": { "lat": …, "lng": … },
+    "distance_meters": 1712, "duration_seconds": 233,
+    "computed_at": "…",            // berubah = geometri berganti, gambar ulang polyline
+    "points": [ { "lat": …, "lng": … } ],                       // null bila include_route=false
+    "geometry": { "type": "LineString", "coordinates": [[lng, lat], …] }  // urutan [lng, lat]!
+  },
+  "progress": {
+    "snapped": { "lat": …, "lng": … },   // posisi ikon motor, sudah menempel di jalan
+    "bearing_degrees": 93,                // rotasi ikon (0° = utara)
+    "traveled_meters": 916, "remaining_meters": 796,
+    "ratio": 0.535, "eta_seconds": 108
+  }
+}
+```
+
+Aturan pemakaian:
+
+- Ambil geometri **sekali** (`track` pertama), panggilan berikutnya boleh memakai
+  `?include_route=false` supaya respons ringan; pertahankan polyline yang sudah ada dan
+  gambar ulang hanya bila `route.leg` atau `route.computed_at` berubah.
+- Taruh ikon motor di `progress.snapped` (bukan `driver_location` mentah) dan putar sesuai
+  `progress.bearing_degrees`, lalu **interpolasikan** gerakannya selama ±`next_poll_seconds`
+  agar halus. Teks sisa jarak/waktu memakai `remaining_meters`/`eta_seconds`.
+- Saat status menjadi `trip_started`, `route.leg` berubah ke `trip` (titik jemput → tujuan):
+  ganti polyline dan reset animasi. Sebelum itu, garis yang tampil adalah rute driver
+  menuju titik jemput.
+- `route` bisa bernilai `null` (mis. driver belum pernah mengirim lokasi) → tampilkan peta
+  tanpa garis, jangan crash.
 
 ---
 
@@ -732,6 +785,15 @@ abstract class BookingRepository {
   });
 
   Future<Order> getOrder(String orderId);
+
+  /// Polling pelacakan: status, posisi driver, geometri rute, dan progres ikon motor.
+  Future<OrderTracking> trackOrder(String orderId, {bool includeRoute = true});
+
+  /// Rute satu leg (opsional; `track` sudah membawa geometri).
+  Future<OrderRoute> getOrderRoute(String orderId, {String? leg});
+
+  /// Tiket kanal realtime (60 dtk) untuk menyambung WebSocket order ini.
+  Future<ChannelTicket> getChannelTicket(String orderId);
 
   Future<void> cancelOrder({
     required String orderId,
