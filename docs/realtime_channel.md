@@ -177,10 +177,20 @@ Semua pesan adalah JSON dengan field `type`:
                 "bearing_degrees": 93, "eta_seconds": 189 },
   "at": "2026-09-29T10:00:10.000Z" }
 
-// 4) jawaban ping
+// 4) pesan chat baru di percakapan order (penumpang ↔ driver)
+{ "type": "chat.message", "order_id": "…",
+  "message": { "id": "…", "sender_role": "driver", "sender_name": "Budi Santoso",
+               "body": "Siap, saya berhenti di depan halte", "read_at": null, "created_at": "…" },
+  "at": "…" }
+
+// 5) lawan bicara membuka layar chatnya (satu event per pengambilan daftar, bukan per pesan)
+{ "type": "chat.read", "order_id": "…", "reader": "driver",
+  "last_read_message_id": "…", "read_at": "…", "at": "…" }
+
+// 6) jawaban ping
 { "type": "pong", "at": "…" }
 
-// 5) pesan klien tidak dikenal
+// 7) pesan klien tidak dikenal
 { "type": "error", "code": "CHANNEL_UNKNOWN_MESSAGE", "at": "…" }
 ```
 
@@ -190,7 +200,9 @@ nilai itu berubah, dan mengambil geometrinya dari `GET /orders/{id}/track`
 (lihat `docs/route_tracking_flow.md`).
 
 Pesan dari klien hanya `{"type":"ping"}` (dijawab `pong`). Perintah tulis lewat socket
-tidak ada di protokol v1.
+tidak ada di protokol v1 — termasuk chat: **menulis pesan tetap lewat HTTP**
+(`POST /api/v1/orders/{id}/messages`), kanal hanya membawa `chat.message` hasilnya.
+Kontrak chat lengkap ada di [`docs/chat_api.md`](./chat_api.md).
 
 ### 2.4 Kapan event dipancarkan
 
@@ -204,6 +216,8 @@ tidak ada di protokol v1.
 | `placeOrderForCustomer()` (penumpang memesan) | `request.available` ke feed staf **dan** `order.available` ke feed tiap driver online dalam radius (`DRIVER_OFFER_RADIUS_METERS`, default 5 km) |
 | `assignDriverToOrder()` / `driverAcceptOrder()` | `request.removed` (reason `assigned`) + `order.removed` |
 | `transitionOrder()` meninggalkan `pending`/`searching_driver` tanpa driver (mis. dibatalkan) | `request.removed` (reason `cancelled`) + `order.removed` |
+| `sendOrderMessage()` — `POST /api/v1/orders/{id}/messages` | `chat.message` ke kanal order (termasuk kembali ke pengirim, yang membuangnya sebagai duplikat lewat `message.id`) |
+| `listOrderMessages()` — `GET /api/v1/orders/{id}/messages` | `chat.read` untuk pesan lawan bicara yang baru saja ditandai terbaca |
 
 Catatan penting: lokasi driver **tidak** disiarkan sebelum order di-ACC (driver belum
 terikat ke order mana pun) — penumpang baru melihat pergerakan setelah `driver_assigned`.
@@ -217,7 +231,10 @@ pembuatan atau pembatalan order. Klien menutup selisihnya dengan snapshot saat m
 1. **Snapshot dulu, event kemudian.** Setelah tersambung (dan setiap kali tersambung
    ulang), panggil `GET /orders/{id}/track` sekali untuk mengambil snapshot lengkap
    (geometri rute, progres, status, data driver). Kanal **tidak menyimpan riwayat
-   event**, jadi apa pun yang terlewat saat putus tidak dikirim ulang.
+   event**, jadi apa pun yang terlewat saat putus tidak dikirim ulang. Layar chat memakai
+   aturan yang sama dengan `GET /orders/{id}/messages` — dan karena pesan punya id stabil,
+   celah pesan ditambal dengan `?after=<id terakhir>` alih-alih mengambil seluruh riwayat
+   (lihat [`docs/chat_api.md`](./chat_api.md)).
 2. **Heartbeat.** Kirim `{"type":"ping"}` setiap `heartbeat_seconds` (30 dtk). Kalau
    tidak ada `pong` dalam 10 dtk, anggap koneksi mati lalu sambung ulang.
 3. **Tiket selalu baru saat menyambung ulang.** Tiket hidup 60 dtk, jadi jangan
@@ -291,7 +308,7 @@ Hal yang perlu diingat saat mengubah:
 | `src/pages/api/v1/admin/orders/[id]/channel-stats.ts` | pemantauan socket (staff) |
 | `tests/unit/channel-ticket.test.ts` | unit test tiket (tanda tangan, TTL, order lain, kunci feed) |
 | `tests/unit/channel-routing.test.ts` | unit test jalur/kunci/peran kanal + `resolveChannelRequest()` |
-| `scripts/check-realtime-channel.ts` | verifikasi end-to-end kanal order **dan** kanal feed |
+| `scripts/check-realtime-channel.ts` | verifikasi end-to-end kanal order, kanal feed, dan chat |
 
 ## 6. Cara mengecek
 
@@ -311,7 +328,11 @@ sementara tiket tanpa sesi ditolak `401`, socket ditutup bersih, dan — bagian 
 tiket feed tanpa sesi/token ditolak `401`, order baru yang dipesan penumpang muncul di feed staf
 (`request.available`) **dan** di feed driver yang sedang online di dekat titik jemput
 (`order.available` dengan jarak yang masuk radius), lalu pembatalannya menghapus keduanya
-(`request.removed` / `order.removed`). Exit code `0` = semua lolos.
+(`request.removed` / `order.removed`) — dan bagian **chat** — pesan penumpang sampai ke driver
+lewat kanal order (dan balasannya sebaliknya), penolakan pesan kosong/kepanjangan dan order
+milik orang lain, tanda "sudah dibaca" (`chat.read`) sampai ke pengirim, mode `?after=` hanya
+memuat pesan yang lebih baru, serta penutupan tulis setelah perjalanan selesai. Exit code
+`0` = semua lolos.
 
 ### 6.2 Cek manual (WebSocket)
 
@@ -371,6 +392,10 @@ sed 's/\\"/"/g' /tmp/tail.log | grep -o 'realtime_[a-z_]*.\{0,200\}' | head
 - `order.removed` dihitung **ulang** dari daftar driver online di sekitar titik jemput, bukan
   dari daftar penerima yang disimpan — driver yang berpindah jauh antar dua event tetap sinkron
   lewat snapshot saat menyambung, bukan lewat siaran.
-- Belum ada presence/typing, chat, atau push notification; kanal hanya status + posisi.
-- Kalau nanti perlu chat dalam aplikasi atau banyak DO per pengguna, pola yang sama bisa
-  dipakai dengan binding DO tambahan + migration `v2`.
+- **Chat sudah memakai kanal ini** (`chat.message`, `chat.read`) — penulisannya lewat HTTP,
+  dan kanal tidak menyimpan riwayat pesan sehingga penambalannya juga lewat snapshot
+  (`?after=<id>`). Lihat [`docs/chat_api.md`](./chat_api.md).
+- Belum ada presence/typing, lampiran pesan, atau push notification; kanal hanya status,
+  posisi, dan pesan teks.
+- Kalau nanti perlu kanal per pengguna (banyak order sekaligus di satu socket), pola yang
+  sama bisa dipakai dengan binding DO tambahan + migration `v2`.

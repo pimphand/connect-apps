@@ -591,3 +591,148 @@ utuh, hanya tidak dicicil per detik. Log di UI menyebut hal ini supaya tidak dik
   staf; data seed (`ORD-2026-0002`, `ORD-2026-0005`) tidak disentuh.
 - Script verifikasi menyetel driver uji **online** (feed tawaran hanya menyasar driver online) —
   disebut di header skrip supaya tidak mengejutkan.
+
+## Chat penumpang ↔ driver (29 Sep 2026)
+
+### Kenapa
+
+Aplikasi penumpang sudah menampilkan tombol **Chat** di layar pelacakan sejak awal, tetapi
+selalu berakhir snackbar "Fitur ini belum tersedia di API" — dan itu benar: tidak ada tabel
+pesan, rute, maupun event realtime untuk chat. Aplikasi driver (belum dibangun) juga
+mendaftarkan chat ↔ customer sebagai fitur yang tertunda.
+
+### Keputusan yang diambil
+
+- **Satu ruang per order**, bukan percakapan per pasangan pengguna. Isinya selalu tentang satu
+  perjalanan, jadi riwayatnya ikut terhapus bersama order (`ON DELETE CASCADE`) dan tidak ada
+  daftar percakapan lintas order di v1.
+- **Menulis lewat HTTP, kanal hanya membawa hasilnya.** Protokol kanal v1 tetap satu arah dari
+  server (klien hanya `ping`), jadi tidak ada perintah tulis lewat socket — sama seperti
+  perubahan status dan posisi.
+- **Menulis hanya selama perjalanan berjalan, membaca selalu boleh.** `CHAT_WRITABLE_STATUSES`
+  tidak memuat `completed`/`cancelled`; riwayat tetap terbuka setelah selesai karena kasus
+  "barang tertinggal" biasanya diselesaikan di percakapan yang sama. Sebelum ada driver juga
+  belum bisa menulis (`ORDER_DRIVER_NOT_ASSIGNED`) — belum ada lawan bicara.
+- **Membaca = menandai terbaca.** `GET` menandai pesan lawan bicara yang ikut terambil sebagai
+  dibaca lalu menyiarkan `chat.read`; tidak ada endpoint "tandai dibaca" terpisah yang bisa
+  terlupa dipanggil klien, dan tidak ada penulisan berulang karena hanya baris `read_at IS NULL`
+  yang di-`update`.
+- **Satu jalur untuk kedua aplikasi** (`/api/v1/orders/{id}/messages`), persis seperti aksi order
+  lain (`accept`, `arrive`, `pickup-complete`). Tidak ada `/driver/...` terpisah karena ini satu
+  ruangan, bukan dua; yang membedakan hanya `sender_role` pada tiap pesan.
+- **Batas kirim 500 karakter dan 30 pesan/menit** per pihak per order (`RATE_LIMITED` + `Retry-After`).
+- **Celah setelah kanal putus ditambal dengan id, bukan seluruh riwayat:** `?after=<id pesan
+  terakhir>` mengembalikan hanya pesan yang lebih baru. Kanal tetap tidak menyimpan riwayat, jadi
+  aturan snapshot saat menyambung tetap berlaku.
+
+### Skema & endpoint
+
+- Tabel baru `order_messages` (`src/db/schema/chat.ts`): `order_id` (cascade), `sender_role`
+  (`customer`/`driver`), `sender_id` polimorfik **tanpa FK** — presedennya `order_events.actor_id`,
+  arahnya dijaga `sender_role` — `body`, `read_at`, `created_at`. Dua index: urutan baca
+  `(order_id, created_at, id)` dan pencarian yang belum dibaca `(order_id, read_at)`.
+  Migrasi: `drizzle/0004_moaning_fabian_cortez.sql` (dihasilkan `bun run db:generate`).
+- `GET`/`POST /api/v1/orders/{id}/messages` (`src/pages/api/v1/orders/[id]/messages.ts`) untuk
+  penumpang **dan** driver; realm dibaca dari klaim `role` token.
+- `src/server/chat.service.ts`: hak akses, aturan kapan boleh menulis, jendela pesan (bawaan 50),
+  mode `cursor`/`after`, penandaan terbaca, dan siaran event.
+- Event baru di kanal order: `chat.message` (payload pesan lengkap, termasuk `sender_name`) dan
+  `chat.read` (satu per pengambilan daftar, `last_read_message_id`).
+- `orderAllowsChannelViewer()` diekstrak dari `orderChannelAccess()` di `src/server/order.service.ts`
+  supaya aturan kepemilikan order **satu sumber** — chat sudah memegang barisnya sendiri, jadi
+  tidak perlu (dan tidak boleh) menyusun versi kedua dari aturan yang sama.
+- `order_messages` ikut masuk daftar `TABLES_IN_DELETE_ORDER` di `src/db/seed.ts` supaya seed tetap
+  bersih.
+
+### Verifikasi
+
+- Unit test baru `tests/unit/chat.test.ts` (9): validasi body (trim, kosong, batas 500), query
+  kosong & id bukan uuid, status yang masih terbuka (dibandingkan langsung dengan `ORDER_STATUSES`
+  supaya status baru tidak diam-diam menutup chat), dan pemetaan DTO. `query-filter.test.ts`
+  bertambah 2 pemeriksaan → total **185/185 hijau** (20 berkas).
+- `astro check` 0 error (209 berkas), `eslint` bersih, `tsc --noEmit` bersih untuk `scripts/` dan
+  `tests/`.
+- Skrip live `scripts/check-realtime-channel.ts` bertambah bagian **8 (chat)** dan dua pemeriksaan
+  guard di bagian feed: dua arah lewat kanal WebSocket, penolakan pesan kosong/kepanjangan,
+  penumpang lain `404`, tanpa token `401`, `chat.read` sampai ke pengirim, `?after=` hanya memuat
+  pesan lebih baru, `CHAT_CLOSED` setelah selesai (sementara riwayat tetap terbaca), dan
+  `ORDER_DRIVER_NOT_ASSIGNED` untuk order yang belum punya driver.
+- Migrasi `0004_moaning_fabian_cortez.sql` **sudah diterapkan** ke database (diverifikasi langsung:
+  tabel `order_messages` ada dengan 7 kolom, 2 index + primary key, enum `chat_sender_role` =
+  `customer, driver`, 0 baris).
+- **Deploy produksi** versi `79c6246f-cb30-4525-a0bc-84ea0c837272` (bundle 2 629 KiB, startup 34 ms).
+  Live `scripts/check-realtime-channel.ts` — **semua lolos pada run pertama**, termasuk bagian 8:
+  penumpang mengirim (`201`, `sender_name` "Ayu Lestari") → driver menerima `chat.message`
+  seketika → pesan kosong & >500 karakter `400` → penumpang lain `404` → tanpa token `401` →
+  driver membalas dan penumpang menerimanya → driver membuka riwayat (2 pesan, urut lama → baru,
+  pesan penumpang langsung bertanda dibaca) → penumpang menerima `chat.read` → `?after=` hanya
+  memuat pesan lebih baru → setelah `completed`, riwayat masih terbaca (`200`, 2 pesan) sementara
+  kirim ditolak `409 CHAT_CLOSED`. Guard di bagian 7 juga lolos: `409 ORDER_DRIVER_NOT_ASSIGNED`
+  untuk order yang belum punya driver dan `409 CHAT_CLOSED` untuk order yang dibatalkan.
+- Chat tidak menambah koneksi baru: seluruh pemeriksaan itu memakai kanal order yang sama dengan
+  pelacakan (`chat.message` dari driver tiba di socket penumpang yang sudah terbuka).
+
+### Dokumen
+
+- `docs/chat_api.md` (**baru**) — kontrak lengkap untuk kedua aplikasi: endpoint, parameter,
+  bentuk respons, aturan realtime, kapan percakapan terbuka, kode error, alur klien yang benar,
+  dan bagian khusus **aplikasi driver** (langkah pemasangan, dari mana nama lawan bicara diambil,
+  apa yang belum ada).
+- `docs/realtime_channel.md` — `chat.message`/`chat.read` masuk daftar event, tabel §2.4, aturan
+  snapshot klien, ringkasan verifikasi, dan batasan v1 (yang dulu berbunyi "belum ada chat").
+- `docs/flutter_driver_app_prompt.md` — chat naik ke daftar MVP, tabel endpoint bertambah dua baris
+  (12/13), dan tabel "kapan server dipanggil" bertambah dua baris tanpa timer pembaca.
+- `docs/connect_admin_api_prompt.md` — endpoint chat di daftar endpoint inti + potongan tabel
+  `order_messages`.
+
+### Belum dikerjakan
+
+- UI chat di aplikasi driver (belum ada aplikasi `driver_app/`).
+- Lampiran/gambar, pesan suara, "sedang mengetik", push notification, serta kotak masuk staf.
+
+---
+
+## P9. Guard origin kanal WebSocket & sumber data posisi driver (`f7d44df9`)
+
+Sesi ini menutup dua keluhan yang terlihat sebagai "WebSocket rusak" padahal bukan.
+
+### a. `NS_ERROR_WEBSOCKET_CONNECTION_REFUSED` di `/simulasi` (fixed)
+
+Halaman `/simulasi` mendapat **tiket `200`** tetapi socket-nya ditolak browser. Penyebabnya
+pemeriksaan origin kanal: permintaan tiket datang dengan header `Origin` yang sah, sedangkan
+pemeriksaan lama membandingkannya dengan daftar `CORS_ALLOWED_ORIGINS` (kosong secara bawaan) —
+jadi origin **same-host** pun ikut ditolak.
+
+- `isSameHostOrigin(requestUrl, origin)` ditambahkan di `src/lib/http/cors.ts` dan dipakai
+  `src/realtime/channel-route.ts`: same-host selalu boleh, lintas host tetap harus terdaftar.
+- Tiket palsu / origin asing **tetap ditolak** (`tests/unit/cors.test.ts` bertambah 3 pemeriksaan).
+- Live: `scripts/check-realtime-channel.ts` bagian 3 diperluas dengan sambungan ber-origin sendiri.
+
+### b. Ikon motor di peta penumpang tidak bergerak (fixed)
+
+Bukan bug kanal: handshake, tiket, dan `ready` sehat. Yang hilang **sumber datanya**. Satu-satunya
+pengirim `POST /api/v1/driver/location` adalah halaman `/simulasi`, dan laporan posisinya pernah
+dihapus sehingga server tidak punya posisi baru untuk disiarkan sebagai `driver.location`.
+
+- `src/lib/simulation.ts`: `SIMULATION_REPORT_MS = 5_000` + fungsi murni
+  `simulationReportDue({nowMs, lastReportMs, arrived})` — tiba **selalu** dilaporkan (momen itu
+  yang mengubah status), sisanya tiap 5 detik.
+- `src/components/simulation/SimulationRunner.vue`: menggerakkan peta di browser tiap detik
+  (`SIMULATION_TICK_MS`) tetapi **hanya mengirim** saat jatuh tempo; `refreshState()` hanya saat
+  tiba. Jaringan jadi turun dari ~1 permintaan/detik ke ~1 per 5 detik, tetap lebih segar dari
+  yang dibutuhkan peta penumpang.
+- `tests/unit/simulation-path.test.ts` bertambah 3 pemeriksaan untuk `simulationReportDue` →
+  total **191/191 hijau** (20 berkas).
+- Sisi klien diperbaiki di `customer_app` (lihat `customer_app/PROGRESS.md` bagian C12).
+
+### Verifikasi & deploy
+
+- Gate: `bun run test` **191/191**, `bunx astro check` 0 error (209 berkas), `eslint` bersih,
+  `bun run build` sukses.
+- **Deploy produksi versi `f7d44df9-bf8b-4f3a-90e9-9f322da6da8e`** (bundle 2 642 KiB, startup 41 ms).
+- Live `BASE_URL=https://connect-admin.faisaldwiki69.workers.dev bun run scripts/check-realtime-channel.ts`
+  — **semua pemeriksaan lolos** (9 bagian: tiket kanal, penolakan 401/404/426, ping/pong,
+  `driver.location` dua arah dengan `progress` pada leg `pickup` & `trip`, kanal staf, feed
+  permintaan/tawaran, chat, dan penutupan bersih).
+- Klien aplikasi sendiri diuji live lewat `customer_app/test/live_realtime_test.dart`
+  (`WebSocketRealtimeService` → `disconnected → connecting → connected` + `ChannelReadyEvent`).

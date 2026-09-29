@@ -425,6 +425,21 @@ export const orders = pgTable('orders', {
 ]);
 ```
 
+```ts
+// src/db/schema/chat.ts — chat penumpang ↔ driver, satu ruang per order (docs/chat_api.md)
+export const chatSenderRole = pgEnum('chat_sender_role', ['customer', 'driver']);
+
+export const orderMessages = pgTable('order_messages', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  orderId: uuid('order_id').notNull().references(() => orders.id, { onDelete: 'cascade' }),
+  senderRole: chatSenderRole('sender_role').notNull(),
+  senderId: uuid('sender_id').notNull(),        // polimorfik: users.id atau drivers.id (seperti order_events.actor_id)
+  body: text('body').notNull(),                 // 1..500 karakter, dijaga chat.service
+  readAt: timestamp('read_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+```
+
 Tabel lain (detail kolom mengikuti aturan yang sama):
 
 | Tabel | Isi pokok |
@@ -553,6 +568,8 @@ Catatan: 404 dipakai untuk resource milik orang lain supaya keberadaannya tidak 
 | GET | `/orders/:id` | bearer (owner/driver) | – |
 | POST | `/orders/:id/cancel` | bearer (owner) | wajib `Idempotency-Key` |
 | GET | `/orders/:id/track` | bearer | – |
+| GET | `/orders/:id/messages?limit=&cursor=&after=` | bearer (penumpang pemilik / driver yang ditugaskan) | – |
+| POST | `/orders/:id/messages` | bearer (penumpang pemilik / driver yang ditugaskan) | – |
 | GET | `/vouchers/available?fare=` | bearer | `fare` opsional |
 | GET | `/payment-methods` | bearer | – |
 | POST | `/driver/availability` | bearer driver | – |

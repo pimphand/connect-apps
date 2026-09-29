@@ -13,8 +13,12 @@
  *   7. **kanal feed** — permintaan baru sampai ke feed staf (`request.available`), tawaran
  *      order sampai ke feed driver yang sedang online di dekatnya (`order.available`), dan
  *      pembatalan menghapus keduanya (`request.removed` / `order.removed`);
- *   8. jalur gagal: tanpa tiket → gagal sambung, order orang lain → 404, non-upgrade → 426,
- *      tiket feed tanpa sesi/token → 401.
+ *   8. **chat penumpang ↔ driver** — dua arah, kedua sisi menerima `chat.message` lewat
+ *      kanal yang sama, tanda "sudah dibaca" (`chat.read`) sampai ke pengirim, dan
+ *      riwayat tetap bisa dibaca setelah perjalanan selesai;
+ *   9. jalur gagal: tanpa tiket → gagal sambung, order orang lain → 404, non-upgrade → 426,
+ *      tiket feed tanpa sesi/token → 401, chat tanpa driver/tanpa lawan bicara → 409,
+ *      dan **guard origin**: origin halaman sendiri diterima, origin asing ditolak.
  *
  * Pemakaian:
  *   BASE_URL=https://connect-admin.faisaldwiki69.workers.dev bun run scripts/check-realtime-channel.ts
@@ -25,6 +29,7 @@
  */
 
 import { formatRupiah } from '../src/lib/money';
+import { CHAT_MESSAGE_MAX_LENGTH, type ChatMessageDTO } from '../src/types/chat';
 import type { ChannelEvent } from '../src/types/realtime';
 
 const BASE_URL = process.env.BASE_URL ?? 'https://connect-admin.faisaldwiki69.workers.dev';
@@ -130,6 +135,20 @@ interface OrderData {
   status: string;
 }
 
+/**
+ * Membuka socket, dengan opsi `headers` ala Bun bila diminta.
+ *
+ * Guard origin hanya bisa diuji dengan header `Origin` — hal yang selalu dikirim browser dan
+ * tidak pernah dikirim klien native, sehingga bug "halaman sendiri ditolak 403" tidak
+ * terlihat oleh skrip ini sampai opsi ini dipakai. Tipe DOM tidak mengenal argumen kedua
+ * berupa objek, jadi cast-nya dikurung di satu tempat ini.
+ */
+function openSocket(url: string, headers?: Record<string, string>): WebSocket {
+  if (!headers) return new WebSocket(url);
+
+  return new WebSocket(url, { headers } as never);
+}
+
 /** Klien kanal: mengumpulkan event dan menunggu event tertentu. */
 class ChannelClient {
   private readonly events: ChannelEvent[] = [];
@@ -137,11 +156,11 @@ class ChannelClient {
   private closed = false;
   private closeCode: number | null = null;
 
-  constructor(url: string, ticket: string | null) {
+  constructor(url: string, ticket: string | null, headers?: Record<string, string>) {
     const target = new URL(url);
     if (ticket) target.searchParams.set('ticket', ticket);
 
-    this.socket = new WebSocket(target.toString());
+    this.socket = openSocket(target.toString(), headers);
     this.socket.onmessage = (event) => {
       this.events.push(JSON.parse(String(event.data)) as ChannelEvent);
     };
@@ -284,6 +303,29 @@ async function main(): Promise<void> {
   const closedWithBadTicket = await invalidTicket.waitUntilClosed(8_000);
   check(`tiket palsu ditolak (kode ${closedWithBadTicket})`, closedWithBadTicket !== null && closedWithBadTicket !== 1000);
   invalidTicket.close();
+
+  // Guard origin: halaman di host worker ini sendiri **wajib** bisa menyambung (dashboard
+  // menyimak kanal dari domain yang sama), sedangkan origin asing ditolak. Regresi di sini
+  // pernah membuat `/simulasi` mati total di browser (`NS_ERROR_WEBSOCKET_CONNECTION_REFUSED`)
+  // padahal permintaan tiketnya `200` — karena itu diperiksa sebagai bagian kontrak.
+  const ownOrigin = new URL(channelUrl).origin.replace(/^ws/, 'http');
+
+  const ownOriginClient = new ChannelClient(channelUrl, ticket.body.data.ticket, {
+    origin: ownOrigin,
+  });
+  const ownOriginReady = await ownOriginClient.waitFor((event) => event.type === 'ready', 8_000);
+  check(`halaman host sendiri (Origin ${ownOrigin}) boleh menyambung`, ownOriginReady !== null);
+  ownOriginClient.close();
+
+  const foreignOriginClient = new ChannelClient(channelUrl, ticket.body.data.ticket, {
+    origin: 'https://jahat.example.com',
+  });
+  const closedWithForeignOrigin = await foreignOriginClient.waitUntilClosed(8_000);
+  check(
+    `origin asing ditolak (kode ${closedWithForeignOrigin})`,
+    closedWithForeignOrigin !== null && closedWithForeignOrigin !== 1000,
+  );
+  foreignOriginClient.close();
 
   say('3. Penumpang tersambung + heartbeat');
   const customerChannel = new ChannelClient(channelUrl, ticket.body.data.ticket);
@@ -520,6 +562,18 @@ async function main(): Promise<void> {
 
   const feedOrderId = feedOrder.body.data.id;
 
+  // Percakapan butuh lawan bicara: order yang belum punya driver belum punya ruang chat,
+  // jadi ini bukan "belum diimplementasikan" melainkan aturan yang memang dijaga server.
+  const chatTanpaDriver = await api<{ error: { code: string } }>(
+    'POST',
+    `/api/v1/orders/${feedOrderId}/messages`,
+    { token: feedCustomer.body.data.access_token, body: { body: 'Halo, masih ada driver?' } },
+  );
+  check(
+    `chat sebelum ada driver ditolak (HTTP ${chatTanpaDriver.status} ${chatTanpaDriver.body?.error?.code ?? ''})`,
+    chatTanpaDriver.status === 409 && chatTanpaDriver.body?.error?.code === 'ORDER_DRIVER_NOT_ASSIGNED',
+  );
+
   const availableEvent = await staffFeed.waitFor(
     (event) => event.type === 'request.available' && event.request.id === feedOrderId,
     10_000,
@@ -555,6 +609,16 @@ async function main(): Promise<void> {
   });
   check(`order uji feed dibatalkan (HTTP ${feedCancelled.status})`, feedCancelled.status === 200);
 
+  const chatSetelahBatal = await api<{ error: { code: string } }>(
+    'POST',
+    `/api/v1/orders/${feedOrderId}/messages`,
+    { token: feedCustomer.body.data.access_token, body: { body: 'Halo?' } },
+  );
+  check(
+    `chat di order yang dibatalkan ditutup (HTTP ${chatSetelahBatal.status} ${chatSetelahBatal.body?.error?.code ?? ''})`,
+    chatSetelahBatal.status === 409 && chatSetelahBatal.body?.error?.code === 'CHAT_CLOSED',
+  );
+
   const removedEvent = await staffFeed.waitFor(
     (event) => event.type === 'request.removed' && event.request_id === feedOrderId,
     10_000,
@@ -574,7 +638,114 @@ async function main(): Promise<void> {
   staffFeed.close();
   driverFeed.close();
 
-  say('8. Beres-beres');
+  say('8. Chat penumpang ↔ driver (kanal order yang sama)');
+
+  const customerMessage = await api<{ data: ChatMessageDTO }>('POST', `/api/v1/orders/${orderId}/messages`, {
+    token: customerToken,
+    body: { body: 'Saya tunggu di depan halte, pakai jaket biru' },
+  });
+  check(`penumpang mengirim pesan (HTTP ${customerMessage.status})`, customerMessage.status === 201);
+  check('pesan tercatat atas nama penumpang', customerMessage.body.data?.sender_role === 'customer');
+  check(
+    `nama pengirim ikut dikirim (${customerMessage.body.data?.sender_name || '-'})`,
+    (customerMessage.body.data?.sender_name ?? '').length > 0,
+  );
+  check('pesan baru belum bertanda dibaca', customerMessage.body.data?.read_at === null);
+
+  const driverSeesChat = await driverChannel.waitFor(
+    (event) => event.type === 'chat.message' && event.message.id === customerMessage.body.data.id,
+    8_000,
+  );
+  check(
+    `driver menerima \`chat.message\` seketika${driverSeesChat ? '' : ` (diagnosa: ${JSON.stringify(driverChannel.snapshot())})`}`,
+    driverSeesChat !== null,
+  );
+  if (driverSeesChat?.type === 'chat.message') {
+    pass(`isi: "${driverSeesChat.message.body}" dari ${driverSeesChat.message.sender_name}`);
+  }
+
+  const emptyMessage = await api<{ error: { code: string } }>('POST', `/api/v1/orders/${orderId}/messages`, {
+    token: customerToken,
+    body: { body: '   ' },
+  });
+  check(`pesan kosong ditolak 400 (dapat ${emptyMessage.status})`, emptyMessage.status === 400);
+
+  const tooLongMessage = await api<{ error: { code: string } }>(
+    'POST',
+    `/api/v1/orders/${orderId}/messages`,
+    { token: customerToken, body: { body: 'a'.repeat(CHAT_MESSAGE_MAX_LENGTH + 1) } },
+  );
+  check(
+    `pesan lebih dari ${CHAT_MESSAGE_MAX_LENGTH} karakter ditolak 400 (dapat ${tooLongMessage.status})`,
+    tooLongMessage.status === 400,
+  );
+
+  const otherChat = await api<{ error: { code: string } }>('GET', `/api/v1/orders/${orderId}/messages`, {
+    token: other.body.data.access_token,
+  });
+  check(`penumpang lain tidak bisa membaca percakapan (HTTP ${otherChat.status})`, otherChat.status === 404);
+
+  const anonymousChat = await api<{ error: { code: string } }>('GET', `/api/v1/orders/${orderId}/messages`);
+  check(`tanpa token ditolak (HTTP ${anonymousChat.status})`, anonymousChat.status === 401);
+
+  const driverMessage = await api<{ data: ChatMessageDTO }>('POST', `/api/v1/orders/${orderId}/messages`, {
+    token: driverToken,
+    body: { body: 'Siap, saya berhenti di depan halte' },
+  });
+  check(`driver membalas (HTTP ${driverMessage.status})`, driverMessage.status === 201);
+  check('balasan tercatat atas nama driver', driverMessage.body.data?.sender_role === 'driver');
+
+  const customerSeesReply = await customerChannel.waitFor(
+    (event) => event.type === 'chat.message' && event.message.id === driverMessage.body.data.id,
+    8_000,
+  );
+  check('penumpang menerima balasan lewat kanal', customerSeesReply !== null);
+
+  // Layar chat driver dibuka: riwayat turun sebagai snapshot dan sekaligus menandai pesan
+  // penumpang sebagai dibaca. Tidak ada aksi "tandai dibaca" terpisah yang bisa terlupa.
+  const driverThread = await api<{ data: ChatMessageDTO[] }>('GET', `/api/v1/orders/${orderId}/messages`, {
+    token: driverToken,
+  });
+  check(
+    `driver membaca riwayat (${driverThread.body.data?.length ?? 0} pesan)`,
+    driverThread.status === 200 && (driverThread.body.data?.length ?? 0) >= 2,
+  );
+  check(
+    'riwayat terurut lama → baru',
+    (driverThread.body.data ?? []).every(
+      (message, index, all) => index === 0 || all[index - 1]!.created_at <= message.created_at,
+    ),
+  );
+  check(
+    'pesan penumpang langsung bertanda dibaca di respons yang sama',
+    driverThread.body.data?.some((message) => message.sender_role === 'customer' && message.read_at !== null) ?? false,
+  );
+
+  const readEvent = await customerChannel.waitFor(
+    (event) => event.type === 'chat.read' && event.last_read_message_id === customerMessage.body.data.id,
+    8_000,
+  );
+  check(`penumpang menerima tanda dibaca \`chat.read\`${readEvent ? '' : ` (diagnosa: ${JSON.stringify(customerChannel.snapshot())})`}`, readEvent !== null);
+
+  // Penambal celah setelah kanal tersambung ulang: klien mengirim id pesan terakhir yang
+  // dipegangnya dan hanya menerima sisanya — bukan seluruh riwayat lagi.
+  const newer = await api<{ data: ChatMessageDTO[] }>(
+    'GET',
+    `/api/v1/orders/${orderId}/messages?after=${customerMessage.body.data.id}`,
+    { token: customerToken },
+  );
+  check(`mode \`after\` menjawab 200 (${newer.status})`, newer.status === 200);
+  check(
+    'mode `after` hanya memuat pesan yang lebih baru',
+    (newer.body.data ?? []).every((message) => message.id !== customerMessage.body.data.id) &&
+      (newer.body.data ?? []).some((message) => message.id === driverMessage.body.data.id),
+  );
+  check(
+    'pesan driver bertanda dibaca setelah penumpang membuka layarnya',
+    newer.body.data?.some((message) => message.id === driverMessage.body.data.id && message.read_at !== null) ?? false,
+  );
+
+  say('9. Beres-beres');
   const completed = await api('POST', `/api/v1/orders/${orderId}/complete`, { token: driverToken });
   check('order ditutup', completed.status === 200);
 
@@ -589,6 +760,25 @@ async function main(): Promise<void> {
     8_000,
   );
   check('staf menerima `order.status: completed`', staffSeesCompletion !== null);
+
+  // Setelah perjalanan selesai percakapan menjadi **baca saja**: riwayatnya tetap terbuka
+  // (kasus barang tertinggal), tapi klien tidak bisa lagi memulai percakapan baru.
+  const readAfterCompletion = await api<{ data: ChatMessageDTO[] }>('GET', `/api/v1/orders/${orderId}/messages`, {
+    token: customerToken,
+  });
+  check(
+    `riwayat tetap bisa dibaca setelah selesai (HTTP ${readAfterCompletion.status}, ${readAfterCompletion.body.data?.length ?? 0} pesan)`,
+    readAfterCompletion.status === 200 && (readAfterCompletion.body.data?.length ?? 0) >= 2,
+  );
+
+  const sendAfterCompletion = await api<{ error: { code: string } }>('POST', `/api/v1/orders/${orderId}/messages`, {
+    token: customerToken,
+    body: { body: 'Barang saya tertinggal' },
+  });
+  check(
+    `mengirim setelah selesai ditutup (HTTP ${sendAfterCompletion.status} ${sendAfterCompletion.body?.error?.code ?? ''})`,
+    sendAfterCompletion.status === 409 && sendAfterCompletion.body?.error?.code === 'CHAT_CLOSED',
+  );
 
   customerChannel.close();
   driverChannel.close();

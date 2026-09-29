@@ -16,12 +16,14 @@
 | C3b | Layar **daftar akun** (validasi sejajar skema Zod server) | ✅ Selesai | `features/auth/presentation/register_screen.dart` + rute `/register` + tautan dari layar masuk; `test/register_screen_test.dart` (3 test) |
 | C4 | Peta Leaflet: tile OSM, polyline rute, marker jemput/tujuan, ikon motor berotasi | ✅ Selesai | `core/maps/{ride_map,map_markers}.dart` (`flutter_map` 8.3.2) |
 | C5 | Booking: pilih titik (peta/Nominatim/lokasi sekarang), estimasi tarif API, metode bayar, voucher, buat order idempoten | ✅ Selesai | `features/booking/**`; `POST /fare/estimate` → `POST /orders` (Idempotency-Key) |
-| C6 | Pencarian driver + pelacakan realtime | ✅ Selesai | `features/order/**`, `features/driver_tracking/**`; kanal WebSocket + fallback polling `track` |
+| C6 | Pencarian driver + pelacakan realtime | ✅ Selesai | `features/order/**`, `features/driver_tracking/**`; kanal WebSocket, **tanpa polling** (snapshot sekali per sambungan) |
 | C7 | Aktivitas: riwayat + detail + linimasa + pembatalan | ✅ Selesai | `features/activity/**`, `features/cancellation/**` |
 | C8 | Promo (voucher) & pengaturan (profil, saldo, keluar) | ✅ Selesai | `features/promo/**`, `features/settings/**` |
 | C8b | Bersihkan dependency peta lama | ✅ Selesai | `google_maps_flutter` **dihapus** (tidak terpakai lagi); peta 100% Leaflet/OSM |
-| C9 | Pengujian + dokumentasi | ✅ Selesai | `flutter analyze` 0 isu; `flutter test` **21 lulus**; uji live **4 lulus** |
+| C9 | Pengujian + dokumentasi | ✅ Selesai | `flutter analyze` 0 isu; `flutter test` **60 lulus**; uji live **4 lulus** |
+| C11 | **Chat penumpang ↔ driver** (kanal order yang sama) | ✅ Selesai | `features/chat/**`, rute `/order/:id/chat`, tombol Chat di layar pelacakan; `test/chat_test.dart` (15 test); kontrak server di `docs/chat_api.md` |
 | C10 | Klien web bisa memakai API (CORS di worker) | ✅ Selesai | `docs/cors_web_clients.md`; worker versi `417d12d3`; `scripts/check-cors.ts` **19 PASS** |
+| C12 | **Ikon motor di peta penumpang ikut bergerak** saat posisi driver mengalir | ✅ Selesai | `test/tracking_location_test.dart` (4 test); guard interpolasi di `core/maps/ride_map.dart`; `core/realtime/realtime_service.dart` + `order_tracking_data.dart` |
 
 ## Alur yang sudah tersambung ke API
 
@@ -33,8 +35,9 @@
 | Metode bayar & voucher | `GET /api/v1/payment-methods`, `GET /api/v1/vouchers/available?fare=` (`fare` **opsional**; tanpa `fare` = daftar voucher layar Promo) |
 | Buat order | `POST /api/v1/orders` (`Idempotency-Key` wajib) |
 | Riwayat & detail | `GET /api/v1/orders?limit=&cursor=&status=`, `GET /api/v1/orders/{id}` |
-| Pelacakan | `GET /api/v1/orders/{id}/track?include_route=` (snapshot + polling), `GET /api/v1/orders/{id}/route` |
+| Pelacakan | `GET /api/v1/orders/{id}/track?include_route=` (**snapshot**: sekali saat layar dibuka + sekali setiap kanal tersambung), `GET /api/v1/orders/{id}/route` |
 | Kanal realtime | `POST /api/v1/orders/{id}/channel-ticket` → `GET wss…/orders/{id}/channel?ticket=` |
+| Chat dengan driver | `GET /api/v1/orders/{id}/messages?limit=&cursor=&after=` (snapshot + penambal celah), `POST /api/v1/orders/{id}/messages` |
 | Pembatalan | `POST /api/v1/orders/{id}/cancel` (`Idempotency-Key` wajib) |
 
 ## Keputusan teknis penting
@@ -53,11 +56,12 @@
 3. **Gerakan tidak melompat.** `RideMap` menginterpolasi posisi & sudut dari
    pembaruan sebelumnya ke yang baru (default 1,2 detik), jadi motor terlihat
    mengalir walaupun data datang tiap beberapa detik.
-4. **Realtime = WebSocket kanal order, polling `track` selalu jadi jaring pengaman.**
-   Klien mengambil **snapshot** dulu, baru menerapkan event; saat socket tidak
-   tersambung, `OrderTrackingController` otomatis polling tiap `next_poll_seconds`.
-   Geometri rute hanya diminta sekali (`include_route=true`) dan dipertahankan saat
-   polling lanjutan memakai `include_route=false`.
+4. **Realtime = WebSocket kanal order, tanpa polling di mana pun.** Klien mengambil
+   **snapshot** dulu — sekali saat layar dibuka dan sekali **setiap kali kanal tersambung**
+   (termasuk setelah putus) — baru menerapkan event. `next_poll_seconds` sudah dihapus dari
+   kontrak; timer pembaca tidak ada lagi, dan socket yang putus hanya menandai layar
+   "menyambung ulang". Geometri rute hanya diminta sekali (`include_route=true`) lalu
+   dipertahankan saat snapshot lanjutan memakai `include_route=false`.
 5. **Idempotensi di sisi klien.** Satu `Idempotency-Key` dibuat per tekanan tombol.
    Kalau gagal karena jaringan (tanpa respons), key yang sama dipakai ulang saat
    pengguna mencoba lagi; kalau server sudah menjawab (bisnis error), key dihanguskan
@@ -101,7 +105,32 @@
     perangkat digambar sebagai penanda "Anda di sini" (`CurrentLocationMarker`)
     selama titik jemput belum ditetapkan. Pesan kegagalan GPS dibedakan: ditolak
     sekali, ditolak permanen (harus lewat Pengaturan), atau GPS perangkat mati.
-11. **Sheet pembatalan aman dari papan ketik.** `showModalBottomSheet` mengunci
+11. **Chat memakai kanal order yang sama, dan socket-nya kini dipakai bersama.**
+    Percakapan hidup di kanal order (`chat.message`/`chat.read`), bukan kanal baru, jadi
+    membuka layar chat tidak boleh menambah koneksi kedua ke Durable Object yang sama —
+    kalau tidak, satu order punya dua socket dan `driver.location` disiarkan dua kali.
+    Karena itu kepemilikan socket pindah dari controller layar ke
+    `orderRealtimeProvider(orderId)` (`features/order/data/order_tracking_data.dart`):
+    dibuat sekali per order, disambungkan sekali, dan ditutup saat konsumen terakhirnya
+    (pelacakan atau chat) dibuang. Layar chat dibuka sebagai halaman **di atas** pelacakan
+    (`context.push`), sehingga peta dan status order tetap hidup di belakang.
+12. **Membaca berarti menandai terbaca — jadi snapshot chat tidak boleh berkala.**
+    `GET /orders/{id}/messages` menandai pesan driver sebagai sudah dibaca di server, dan
+    `ChatController` hanya memanggilnya saat layar chat dibuka atau saat tombol "Coba
+    lagi" ditekan. Penambalan setelah kanal tersambung ulang memakai `?after=<id terakhir>`
+    (hanya selisihnya) — bukan mengambil ulang seluruh riwayat. Kalau `has_more` true,
+    permintaan diulang maksimal 5 putaran supaya jawaban yang tidak menyusut tidak
+    membuat klien berputar tanpa henti.
+13. **Pesan digabung berdasarkan `id`, bukan ditambahkan.** Pengirim menerima pesannya
+    sendiri dua kali — sebagai respons `POST` dan sebagai event `chat.message` dari kanal —
+    jadi `mergeChatMessage()` mengganti baris dengan id yang sama dan mengurutkan ulang
+    (lama → baru, pemecah seri `id` karena `List.sort` Dart tidak stabil).
+14. **Kotak pesan mengikuti aturan server, bukan menebak sendiri.** Belum ada driver →
+    kotak pesan diganti keterangan "Chat tersedia setelah driver mengambil pesananmu";
+    perjalanan selesai/dibatalkan → percakapan baca-saja dengan riwayatnya tetap terbaca
+    (kasus barang tertinggal). Alasan penutupan disimpan di `ChatState.closedReason` —
+    satu tempat, bukan disimpulkan ulang di widget.
+15. **Sheet pembatalan aman dari papan ketik.** `showModalBottomSheet` mengunci
    isinya di dasar layar dan **tidak** mengangkat apa pun saat papan ketik muncul.
    Karena itu sheet menambah padding setinggi `MediaQuery.viewInsets.bottom`,
    membatasi tingginya, dan menaruh **kolom alasan + tombol konfirmasi di luar
@@ -116,11 +145,13 @@
 | `dart run build_runner build` | ✅ `api_models.freezed.dart` + `api_models.g.dart` (field snake_case) |
 | `flutter analyze` | ✅ **No issues found** |
 | `flutter build web` | ✅ sukses (`build/web`) — seluruh app + dependency peta baru terkompilasi |
-| `flutter test` | ✅ **41 lulus**, 4 dilewati (uji live, butuh opt-in) — termasuk `booking_default_pickup_test.dart` (4: GPS→jemput, izin ditolak, tarif, pilihan manual tidak ditimpa), `cancellation_sheet_keyboard_test.dart` (3), `home_current_location_test.dart` (3: label lokasi, izin ditolak, satu pembacaan GPS untuk beranda+booking), `map_current_location_test.dart` (3: peta berpusat di posisi perangkat, tidak ada kota bawaan, posisi tak diketahui), `location_permission_config_test.dart` (3: deklarasi izin Android/iOS/macOS), dan `promo_screen_test.dart` (4: voucher tanpa tarif, nominal diskon saat tarif diketahui, daftar kosong, pesan error server) |
+| `flutter test` | ✅ **60 lulus**, 4 dilewati (uji live, butuh opt-in) — termasuk `tracking_location_test.dart` (4: event menggeser `vehicle`, posisi tetap bergerak saat `progress` server `null`, ganti leg hanya mengambil geometri 1×, sambung ulang membuat 1 snapshot per sambungan), `chat_test.dart` (15: parser `chat.message`/`chat.read` + payload tak dikenal diabaikan, penggabungan tanpa duplikat, tanda dibaca, aturan kapan boleh menulis, satu socket dibagi dua penyimak, dan 5 uji widget layar chat: riwayat + centang dibaca, kirim tanpa duplikat, `?after=` saat menyambung ulang, baca-saja setelah selesai, kotak pesan hilang sebelum ada driver), `booking_default_pickup_test.dart` (4: GPS→jemput, izin ditolak, tarif, pilihan manual tidak ditimpa), `cancellation_sheet_keyboard_test.dart` (3), `home_current_location_test.dart` (3: label lokasi, izin ditolak, satu pembacaan GPS untuk beranda+booking), `map_current_location_test.dart` (3: peta berpusat di posisi perangkat, tidak ada kota bawaan, posisi tak diketahui), `location_permission_config_test.dart` (3: deklarasi izin Android/iOS/macOS), dan `promo_screen_test.dart` (4: voucher tanpa tarif, nominal diskon saat tarif diketahui, daftar kosong, pesan error server) |
 | Uji live `GET /api/v1/vouchers/available` | ✅ tanpa `fare` → `200` + `discount: null` (voucher `min_fare` 25.000 tetap tampil); `?fare=25000` → `200` + `discount: 3750`; tanpa token → `401` |
 | Uji geometry papan ketik (viewport 400×800, `tester.view.viewInsets = 300`) | ✅ kolom alasan & tombol konfirmasi berakhir di y ≤ 500 (batas papan ketik); tanpa perbaikan keduanya berada di y ≈ 800/784 |
-| `CONNECT_LIVE_API=1 flutter test test/live_api_smoke_test.dart` | ✅ **4 lulus** terhadap worker produksi — login `ayu@example.com`, `GET /me`, metode bayar, voucher, estimasi tarif, buat order (`ORD-…`, status `pending`), `track` (leg `trip`, `next_poll_seconds=5`), tiket kanal (`wss://…`, protokol 1), **daftar akun baru + penolakan email duplikat**, lalu **membatalkan order uji** dan membaca riwayat dengan paginasi |
+| `CONNECT_LIVE_API=1 flutter test test/live_api_smoke_test.dart` | ✅ **4 lulus** terhadap worker produksi — login `ayu@example.com`, `GET /me`, metode bayar, voucher, estimasi tarif, buat order (`ORD-…`, status `pending`), `track` (leg `trip`, blok `channel` protokol 1), tiket kanal (`wss://…`), **chat** (`GET /messages` → daftar kosong; `POST /messages` ditolak `409 ORDER_DRIVER_NOT_ASSIGNED` karena order uji belum punya driver), **daftar akun baru + penolakan email duplikat**, lalu **membatalkan order uji** dan membaca riwayat dengan paginasi |
 | `BASE_URL=… bun run scripts/check-cors.ts` (di `admin_api`) | ✅ **19 PASS** — preflight lengkap, origin asing tanpa header CORS, `POST` lintas origin diizinkan hanya untuk allowlist, `403` untuk origin asing, kanal WebSocket menolak origin asing & menerima `localhost` |
+| `CONNECT_LIVE_API=1 flutter test test/live_realtime_test.dart` | ✅ **1 lulus** memakai `WebSocketRealtimeService` aplikasi sendiri terhadap worker produksi: `disconnected → connecting → connected` lalu menerima `ChannelReadyEvent` (protokol 1, heartbeat 30 dtk) |
+| `BASE_URL=… bun run scripts/check-realtime-channel.ts` (di `admin_api`, worker `f7d44df9`) | ✅ seluruh 9 bagian lolos, termasuk `driver.location` dua arah dengan `progress` pada leg `pickup` & `trip` — bukti posisi driver benar-benar mengalir ke penumpang |
 
 ## Temuan penting
 
@@ -162,7 +193,7 @@
 12. **`EditableText` tidak menjamin menggulir sendiri ke area pandang.** Pada fokus
     pertama ia hanya menjadwalkan `ensureVisible` bila seleksi sudah valid, sehingga
     kolom di dalam area gulir bisa tetap tersembunyi di balik papan ketik. Karena itu
-    kolom alasan **tidak** diletakkan di area gulir (lihat keputusan teknis no. 11),
+    kolom alasan **tidak** diletakkan di area gulir (lihat keputusan teknis no. 15),
     bukan mengandalkan `autofocus`. Perilaku ini dikunci lewat test dengan
     `tester.view.viewInsets`.
 13. **Layar Promo memanggil endpoint voucher tanpa `fare`, padahal server mewajibkannya.**
@@ -189,18 +220,55 @@
     Nominatim tidak bisa dihubungi peta tetap berpusat di posisi asli pengguna,
     bukan jatuh ke titik bawaan. Sebelumnya `catch` di provider mengembalikan
     `CurrentLocation()` kosong.
-16. **Timer `flutter_map` tertinggal di test widget.** `TileLayer` menyisakan timer
+16. **`MockRealtimeService` memakai `Timer.periodic`, jadi uji widget layar chat tidak bisa
+    memakainya.** `pumpAndSettle` menunggu semua timer berhenti: ticker 2 detik di layanan
+    mock tidak pernah berhenti, sehingga uji akan berakhir dengan "pumpAndSettle timed out".
+    `test/chat_test.dart` karena itu memakai penyimak palsu tanpa timer
+    (`_FakeRealtime` yang mencatat jumlah `subscribeToOrder` dan bisa memancarkan event
+    sendiri) — sekaligus membuat aturan "satu socket per order" bisa diperiksa angkanya.
+17. **Timer `flutter_map` tertinggal di test widget.** `TileLayer` menyisakan timer
     pemuatan tile, dan binding menolak test yang masih menyisakan timer
     ("A Timer is still pending…"). Pola yang dipakai di
     `test/map_current_location_test.dart`: ambil dulu yang mau diperiksa dari widget
     tree, lalu lepas peta dengan `pumpWidget(SizedBox())` sebelum test berakhir.
+
+18. **"Ikon motor diam" ternyata dua cacat berbeda, bukan satu.** Gejalanya sama (motor tidak
+    bergerak di peta pelacakan), tetapi penyebabnya berlapis dan hanya satu yang ada di
+    aplikasi ini.
+
+    - **Sisi server (sumber data).** Penumpang **hanya** tahu posisi driver dari laporan
+      `POST /api/v1/driver/location` (halaman staf `/simulasi`), dan laporan berkala itu pernah
+      dihapus sehingga server tidak pernah punya posisi baru untuk disiarkan sebagai
+      `driver.location`. Socket-nya sehat — uji klien tidak akan menemukan ini, karena tidak ada
+      yang perlu diperbaiki di klien kalau datanya memang tidak datang. Perbaikannya di
+      `admin_api` (laporan tiap 5 detik; lihat `admin_api/PROGRESS.md` bagian P9).
+    - **Sisi klien (snapshot).** `OrderTrackingController._onEvent` menyimpan
+      `progress: progress ?? current.progress`, jadi event yang datang **tanpa** `progress`
+      (rute gagal di-ensure, mis. OSRM timeout) menahan `vehicle` di titik lama walau
+      `driver_location`-nya baru. Sekarang progres lama hanya dipakai bila event **tidak**
+      membawa lokasi sama sekali: `progress ?? (driverLocation == null ? current.progress : null)`.
+      Ini penting karena `progress: null` **bukan** "tidak ada kabar", melainkan "posisi baru,
+      tapi tanpa potongan rute" — posisi mentahnya tetap harus dipakai.
+    - **Interpolasi peta.** `RideMap` menggerakkan ikon lewat `AnimationController _vehicle`
+      dengan pasangan `_from → _to`. Saat animasi lama dibatalkan oleh animasi baru,
+      `whenComplete`-nya masih sempat menulis `_snapshot = _to; _from = null` untuk animasi
+      **baru** — ikon bisa membeku atau melompat. Kini `whenComplete` berhenti lebih awal bila
+      `_vehicle.value < 1` (animasi memang belum/tidak selesai karena digantikan).
+
+    Pelajaran yang bisa dipakai lagi: keluhan "realtime tidak jalan" harus dibedakan dulu
+    antara **kanal mati** dan **data tidak ada**. Alat pembedanya sudah ada dan murah —
+    `test/live_realtime_test.dart` membuktikan kanal hidup dengan klien aplikasi sendiri;
+    kalau uji itu hijau sedangkan ikon diam, masalahnya di sumber data, bukan di socket.
 
 ## Celah / langkah berikutnya
 
 1. ~~CORS di worker~~ ✅ selesai — detail & konfigurasi di `docs/cors_web_clients.md`.
    Untuk web yang sudah di-deploy, daftarkan originnya di `CORS_ALLOWED_ORIGINS`
    (localhost sudah otomatis diizinkan).
-2. **Hubungi & Chat** masih placeholder — belum ada endpoint telepon/chat di API.
+2. ~~Chat~~ ✅ selesai — layar `/order/:id/chat` memakai `GET`/`POST /api/v1/orders/{id}/messages`
+   dan event `chat.message`/`chat.read` di kanal order (kontrak: `docs/chat_api.md`).
+   **Hubungi (telepon) masih placeholder** — nomor driver belum dibuka lewat endpoint
+   terpisah, dan memanggil butuh `url_launcher` yang belum dipasang.
 3. **Lokasi tersimpan** (Kantor/Rumah) masih hard-coded di perangkat
    (`home_data.dart`); belum ada endpoint favorit/`saved places` di backend.
    Catatan: header beranda **sudah** memakai lokasi sungguhan dari GPS — yang

@@ -42,13 +42,15 @@ Semua komunikasi lewat `admin_api`, dan customer "melihat" driver lewat **kanal 
 - [ ] Daftar order masuk di radius sekitar (kanal feed tawaran) + aksi Terima.
 - [ ] Alur order aktif: menuju jemput → tiba → mulai → selesai.
 - [ ] Riwayat order driver + detail timeline.
+- [ ] **Chat dengan penumpang** — API-nya sudah jadi, kontraknya di `docs/chat_api.md`.
 - [ ] Profil: data diri, kendaraan, status verifikasi dokumen.
 - [ ] Menampilkan status akun `pending` (menunggu verifikasi admin) tanpa bisa Online.
 
 ### Belum termasuk (tulis di README sebagai "berikutnya")
 
 - Driver dengan kendaraan `car` / multi-kendaraan.
-- Chat driver ↔ customer, kirim bukti foto, rating & tip.
+- Lampiran chat (bukti foto antar), pesan suara, rating & tip. **Chat teks sendiri sudah
+  tersedia** — lihat `docs/chat_api.md`.
 - Topup/dompet driver (skema `wallets` saat ini hanya untuk customer).
 - WebSocket/realtime channel (lihat catatan di §5).
 - Laporan pendapatan mingguan, insentif, kode referal.
@@ -204,6 +206,8 @@ dipanggil sebagai reaksi atas aksi pengguna atau atas satu kali sambungan kanal.
 | Driver (fase penjemputan) | `GET /api/v1/orders/{id}/route` | sekali saat masuk fase, lalu **hanya** bila `route.computed_at` berubah |
 | Driver (pratinjau sebelum ACC) | `GET /api/v1/orders/{id}/route?leg=trip` | sekali saat kartu order dibuka |
 | Driver (order aktif) | `GET /api/v1/orders/{id}/channel-ticket` → WebSocket `/orders/{id}/channel` | tiket sekali per percobaan sambung (60 dtk); ping 30 dtk |
+| Driver (chat) | `GET /api/v1/orders/{id}/messages` | sekali saat layar chat dibuka, dan sekali setiap kanal tersambung ulang — saat menyambung ulang pakai `?after=<id pesan terakhir>` supaya hanya selisihnya yang diambil |
+| Driver (chat) | `POST /api/v1/orders/{id}/messages` | hanya saat pengguna menekan kirim |
 
 Aturan teknis:
 
@@ -396,7 +400,9 @@ Base URL: `--dart-define=API_BASE_URL=https://connect-admin.faisaldwiki69.worker
 | 8 | `GET /api/v1/orders/{id}/route` | driver/customer | `?leg=pickup\|trip&include_route=true\|false` | `200` `data: { route, progress }` | Rute + posisi motor (§5.5). Tanpa `leg` server memilih dari status. `422 ROUTE_UNAVAILABLE` bila posisi driver belum ada; `404` bila bukan order driver ini |
 | 9 | `POST /api/v1/orders/{id}/pickup-complete` | driver | — | `200` `data: OrderDetailDTO` | Tombol **"sudah sampai"**: `driver_assigned/driver_arriving → driver_arrived → trip_started` (idempoten) |
 | 10 | `POST /api/v1/orders/{id}/channel-ticket` | driver/penumpang | — | `200` `data: { url, ticket, expires_in_seconds, heartbeat_seconds, protocol_version }` | Tiket kanal realtime (60 dtk); `404` bila driver belum ditugaskan ke order itu |
-| 11 | `GET /api/v1/orders/{id}/channel` | driver/penumpang | `?ticket=` (atau header `x-channel-ticket`) | `101` WebSocket | Kanal realtime: event `ready`/`order.status`/`driver.location`/`pong` (`docs/realtime_channel.md`) |
+| 11 | `GET /api/v1/orders/{id}/channel` | driver/penumpang | `?ticket=` (atau header `x-channel-ticket`) | `101` WebSocket | Kanal realtime: event `ready`/`order.status`/`driver.location`/`chat.message`/`chat.read`/`pong` (`docs/realtime_channel.md`) |
+| 12 | `GET /api/v1/orders/{id}/messages` | driver/penumpang | `?limit=&cursor=&after=` | `200` `data: ChatMessageDTO[]` + `meta.next_cursor/has_more` | Riwayat chat (§**docs/chat_api.md**). Juga menandai pesan lawan bicara sebagai sudah dibaca |
+| 13 | `POST /api/v1/orders/{id}/messages` | driver/penumpang | `{ body }` (1–500 karakter) | `201` `data: ChatMessageDTO` | Kirim pesan. `409 ORDER_DRIVER_NOT_ASSIGNED` sebelum ada driver, `409 CHAT_CLOSED` setelah perjalanan selesai, `429 RATE_LIMITED` (30 pesan/menit) |
 
 Guard `accept` (urutan pemeriksaan di `driverAcceptOrder`):
 
