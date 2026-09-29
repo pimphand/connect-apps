@@ -118,6 +118,19 @@ RouteLeg routeLegFromWire(String value) =>
 String routeLegLabel(RouteLeg leg) =>
     leg == RouteLeg.pickup ? 'Menuju titik jemput' : 'Menuju titik tujuan';
 
+/// Siapa penulis sebuah pesan chat (`docs/chat_api.md`).
+///
+/// Server selalu mengirim **peran**, bukan hanya id: penumpang dan driver memakai realm
+/// token yang berbeda, jadi id keduanya tidak bisa dibandingkan silang untuk menebak
+/// "ini pesan saya atau bukan". Staf belum ikut dalam percakapan (v1).
+enum ChatSenderRole { customer, driver }
+
+String chatSenderRoleToWire(ChatSenderRole role) =>
+    role == ChatSenderRole.driver ? 'driver' : 'customer';
+
+ChatSenderRole chatSenderRoleFromWire(String value) =>
+    value == 'driver' ? ChatSenderRole.driver : ChatSenderRole.customer;
+
 /// `osm` = geometri asli OpenStreetMap; `fallback` = garis lurus saat penyedia rute gagal.
 enum RouteProvider { osm, fallback }
 

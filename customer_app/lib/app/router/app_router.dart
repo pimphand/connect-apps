@@ -9,6 +9,7 @@ import '../../features/auth/data/auth_controller.dart';
 import '../../features/auth/presentation/login_screen.dart';
 import '../../features/auth/presentation/register_screen.dart';
 import '../../features/booking/presentation/booking_screen.dart';
+import '../../features/chat/presentation/chat_screen.dart';
 import '../../features/driver_tracking/presentation/driver_tracking_screen.dart';
 import '../../features/home/presentation/home_screen.dart';
 import '../../features/order/presentation/searching_driver_screen.dart';
@@ -26,6 +27,7 @@ abstract final class AppRoutes {
   static String order(String id) => '/order/$id';
   static String orderSearching(String id) => '/order/$id/searching';
   static String orderDriver(String id) => '/order/$id/driver';
+  static String orderChat(String id) => '/order/$id/chat';
   static const activity = '/activity';
   static String activityDetail(String id) => '/activity/$id';
   static const promo = '/promo';
@@ -184,6 +186,15 @@ GoRouter _buildRouter(_AuthListenable auth) {
       GoRoute(
         path: '/order/:orderId/driver',
         builder: (context, state) => DriverTrackingScreen(
+          orderId: state.pathParameters['orderId'] ?? '',
+        ),
+      ),
+      // Chat dibuka sebagai halaman **di atas** pelacakan (bukan penggantinya) supaya peta
+      // dan status order tetap hidup di belakang — socket order-nya memang dipakai bersama
+      // (lihat `orderRealtimeProvider`), jadi tidak ada koneksi kedua.
+      GoRoute(
+        path: '/order/:orderId/chat',
+        builder: (context, state) => ChatScreen(
           orderId: state.pathParameters['orderId'] ?? '',
         ),
       ),

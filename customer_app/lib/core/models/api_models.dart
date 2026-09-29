@@ -23,6 +23,16 @@ class OrderStatusConverter implements JsonConverter<OrderStatus, String> {
   String toJson(OrderStatus object) => orderStatusToWire(object);
 }
 
+class ChatSenderRoleConverter implements JsonConverter<ChatSenderRole, String> {
+  const ChatSenderRoleConverter();
+
+  @override
+  ChatSenderRole fromJson(String json) => chatSenderRoleFromWire(json);
+
+  @override
+  String toJson(ChatSenderRole object) => chatSenderRoleToWire(object);
+}
+
 class RouteLegConverter implements JsonConverter<RouteLeg, String> {
   const RouteLegConverter();
 
@@ -273,6 +283,32 @@ abstract class ApiChannelTicket with _$ApiChannelTicket {
   }) = _ApiChannelTicket;
 
   factory ApiChannelTicket.fromJson(Map<String, dynamic> json) => _$ApiChannelTicketFromJson(json);
+}
+
+/// Satu pesan chat pada percakapan sebuah order
+/// (`GET`/`POST /api/v1/orders/{id}/messages` — kontraknya di `docs/chat_api.md`).
+///
+/// Bentuknya **sama di tiga jalur** — respons `GET`, respons `POST`, dan payload event
+/// `chat.message` di kanal — jadi satu model dipakai untuk semuanya (pola yang sama dengan
+/// `ApiOrderTracking` untuk snapshot `track` + event `driver.location`).
+///
+/// `sender_role` dipakai untuk menentukan pesan sendiri vs pesan lawan bicara; `read_at`
+/// terisi saat lawan bicara membuka layar chatnya ("dibaca").
+@freezed
+abstract class ApiChatMessage with _$ApiChatMessage {
+  const factory ApiChatMessage({
+    required String id,
+    required String orderId,
+    @ChatSenderRoleConverter() required ChatSenderRole senderRole,
+    @Default('') String senderId,
+    @Default('') String senderName,
+    required String body,
+    DateTime? readAt,
+    required DateTime createdAt,
+  }) = _ApiChatMessage;
+
+  factory ApiChatMessage.fromJson(Map<String, dynamic> json) =>
+      _$ApiChatMessageFromJson(json);
 }
 
 /// Snapshot pelacakan: `GET /api/v1/orders/{id}/track`.

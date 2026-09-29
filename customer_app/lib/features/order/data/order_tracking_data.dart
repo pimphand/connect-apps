@@ -121,6 +121,10 @@ class OrderTrackingState {
 /// Tidak ada polling di mana pun: kalau socket putus, layar menandai dirinya sedang menyambung
 /// ulang dan menunggu sambungan berikutnya — bukan meminta data berulang kali (aturan di
 /// `docs/realtime_channel.md`).
+///
+/// Socket-nya **bukan milik controller ini**, melainkan `orderRealtimeProvider(orderId)` —
+/// layar chat menyimak percakapan lewat socket yang sama, jadi membuka chat tidak menambah
+/// koneksi kedua ke Durable Object yang sama.
 class OrderTrackingController extends StateNotifier<OrderTrackingState> {
   OrderTrackingController(this._repository, this._realtime, this.orderId)
     : super(const OrderTrackingState());
@@ -137,13 +141,13 @@ class OrderTrackingController extends StateNotifier<OrderTrackingState> {
     if (_started) return;
     _started = true;
 
+    // Penyambungan kanal dikerjakan `orderRealtimeProvider` saat pertama kali diambil;
+    // di sini cukup menyimak stream-nya.
     _events = _realtime.events.listen(_onEvent);
     _connection = _realtime.connectionState.listen(_onConnectionChange);
 
     await _loadOrder();
     await refresh(includeRoute: true);
-
-    unawaited(_realtime.subscribeToOrder(orderId));
   }
 
   Future<void> _loadOrder() async {
@@ -215,7 +219,13 @@ class OrderTrackingController extends StateNotifier<OrderTrackingState> {
             status: status,
             driverLocation: driverLocation ?? current.driverLocation,
             route: route ?? current.route,
-            progress: progress ?? current.progress,
+            // Progres **tidak boleh lebih tua daripada posisinya**. `vehicle` digambar dari
+            // `progress.snapped`, jadi mempertahankan progres lama saat event sudah membawa
+            // posisi mentah yang lebih baru akan membekukan ikon motor di titik terakhir —
+            // persis gejala "peta penumpang tidak bergerak". Progres yang hilang hanya
+            // menghilangkan angka sisa jarak/ETA sesaat (layar sudah menanganinya), jauh lebih
+            // baik daripada posisi driver yang tidak pernah bergerak.
+            progress: progress ?? (driverLocation == null ? current.progress : null),
           ),
           polyline: route != null && route.polyline.isNotEmpty
               ? route.polyline
@@ -230,6 +240,10 @@ class OrderTrackingController extends StateNotifier<OrderTrackingState> {
       case ChannelErrorEvent(:final code):
         state = state.copyWith(errorMessage: 'Kanal realtime: $code');
 
+      // Chat memakai socket yang sama tetapi punya penyimaknya sendiri
+      // (`ChatController`) — layar pelacakan tidak perlu memprosesnya.
+      case ChannelChatMessageEvent():
+      case ChannelChatReadEvent():
       case ChannelReadyEvent():
       case ChannelPongEvent():
         break;
@@ -279,17 +293,35 @@ class OrderTrackingController extends StateNotifier<OrderTrackingState> {
   void dispose() {
     _events?.cancel();
     _connection?.cancel();
-    // Layanan realtime milik controller ini (dibuat per layar) → aman untuk ditutup.
-    unawaited(_realtime.dispose());
+    // Socket **tidak** ditutup di sini: ia milik `orderRealtimeProvider` yang dipakai
+    // bersama dengan layar chat. Menutupnya dari sini akan memutus percakapan yang
+    // sedang dibuka pengguna.
     super.dispose();
   }
 }
+
+/// **Satu socket per order**, dipakai bersama layar pelacakan dan layar chat.
+///
+/// Sebelumnya setiap layar membuat layanan realtime-nya sendiri. Itu tidak lagi cukup
+/// setelah chat memakai kanal yang sama: membuka layar chat dari layar pelacakan akan
+/// menambah koneksi kedua ke Durable Object yang sama — dua socket untuk satu percakapan,
+/// `ready` dua kali, dan posisi driver yang disiarkan dua kali. Karena itu kepemilikan
+/// socket pindah ke provider ini: dibuat sekali per order, disambungkan sekali, dan ditutup
+/// saat konsumen terakhirnya (pelacakan atau chat) dibuang.
+final orderRealtimeProvider = Provider.autoDispose.family<RealtimeService, String>((ref, orderId) {
+  final service = ref.watch(realtimeServiceFactoryProvider)();
+
+  unawaited(service.subscribeToOrder(orderId));
+  ref.onDispose(() => unawaited(service.dispose()));
+
+  return service;
+});
 
 final orderTrackingProvider = StateNotifierProvider.autoDispose
     .family<OrderTrackingController, OrderTrackingState, String>((ref, orderId) {
       final controller = OrderTrackingController(
         ref.watch(bookingRepositoryProvider),
-        ref.watch(realtimeServiceFactoryProvider)(),
+        ref.watch(orderRealtimeProvider(orderId)),
         orderId,
       );
 

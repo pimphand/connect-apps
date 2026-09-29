@@ -171,6 +171,23 @@ void main() {
       expect(ticket.protocolVersion, AppConfig.supportedChannelProtocolVersion);
       expect(ticket.ticket, isNotEmpty);
 
+      // Chat (docs/chat_api.md): riwayat boleh dibaca sejak order dibuat, sedangkan
+      // mengirim menunggu ada driver. Yang diuji di sini adalah bentuk responsnya dan
+      // `error.code` yang stabil — bukan sekadar "tidak error".
+      final chat = await booking.getOrderMessages(created.id);
+      expect(chat.items, isEmpty);
+
+      await expectLater(
+        booking.sendOrderMessage(created.id, 'Halo, masih ada driver?'),
+        throwsA(
+          isA<ApiException>().having(
+            (error) => error.code,
+            'code',
+            'ORDER_DRIVER_NOT_ASSIGNED',
+          ),
+        ),
+      );
+
       // Bersihkan: batalkan order uji.
       final cancelled = await booking.cancelOrder(
         orderId: created.id,

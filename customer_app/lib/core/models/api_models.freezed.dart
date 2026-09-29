@@ -4534,6 +4534,297 @@ as int,
 
 
 /// @nodoc
+mixin _$ApiChatMessage {
+
+ String get id; String get orderId;@ChatSenderRoleConverter() ChatSenderRole get senderRole; String get senderId; String get senderName; String get body; DateTime? get readAt; DateTime get createdAt;
+/// Create a copy of ApiChatMessage
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$ApiChatMessageCopyWith<ApiChatMessage> get copyWith => _$ApiChatMessageCopyWithImpl<ApiChatMessage>(this as ApiChatMessage, _$identity);
+
+  /// Serializes this ApiChatMessage to a JSON map.
+  Map<String, dynamic> toJson();
+
+
+@override
+bool operator ==(Object other) {
+  final _this = this as ApiChatMessage;
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is ApiChatMessage&&(identical(other.id, _this.id) || other.id == _this.id)&&(identical(other.orderId, _this.orderId) || other.orderId == _this.orderId)&&(identical(other.senderRole, _this.senderRole) || other.senderRole == _this.senderRole)&&(identical(other.senderId, _this.senderId) || other.senderId == _this.senderId)&&(identical(other.senderName, _this.senderName) || other.senderName == _this.senderName)&&(identical(other.body, _this.body) || other.body == _this.body)&&(identical(other.readAt, _this.readAt) || other.readAt == _this.readAt)&&(identical(other.createdAt, _this.createdAt) || other.createdAt == _this.createdAt));
+}
+
+@JsonKey(includeFromJson: false, includeToJson: false)
+@override
+int get hashCode {
+  final _this = this as ApiChatMessage;
+  return Object.hash(runtimeType,_this.id,_this.orderId,_this.senderRole,_this.senderId,_this.senderName,_this.body,_this.readAt,_this.createdAt);
+}
+
+@override
+String toString() {
+  final _this = this as ApiChatMessage;
+  return 'ApiChatMessage(id: ${_this.id}, orderId: ${_this.orderId}, senderRole: ${_this.senderRole}, senderId: ${_this.senderId}, senderName: ${_this.senderName}, body: ${_this.body}, readAt: ${_this.readAt}, createdAt: ${_this.createdAt})';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $ApiChatMessageCopyWith<$Res>  {
+  factory $ApiChatMessageCopyWith(ApiChatMessage value, $Res Function(ApiChatMessage) _then) = _$ApiChatMessageCopyWithImpl;
+@useResult
+$Res call({
+ String id, String orderId,@ChatSenderRoleConverter() ChatSenderRole senderRole, String senderId, String senderName, String body, DateTime? readAt, DateTime createdAt
+});
+
+
+
+
+}
+/// @nodoc
+class _$ApiChatMessageCopyWithImpl<$Res>
+    implements $ApiChatMessageCopyWith<$Res> {
+  _$ApiChatMessageCopyWithImpl(this._self, this._then);
+
+  final ApiChatMessage _self;
+  final $Res Function(ApiChatMessage) _then;
+
+/// Create a copy of ApiChatMessage
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') @override $Res call({Object? id = null,Object? orderId = null,Object? senderRole = null,Object? senderId = null,Object? senderName = null,Object? body = null,Object? readAt = freezed,Object? createdAt = null,}) {
+  return _then(ApiChatMessage(
+id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
+as String,orderId: null == orderId ? _self.orderId : orderId // ignore: cast_nullable_to_non_nullable
+as String,senderRole: null == senderRole ? _self.senderRole : senderRole // ignore: cast_nullable_to_non_nullable
+as ChatSenderRole,senderId: null == senderId ? _self.senderId : senderId // ignore: cast_nullable_to_non_nullable
+as String,senderName: null == senderName ? _self.senderName : senderName // ignore: cast_nullable_to_non_nullable
+as String,body: null == body ? _self.body : body // ignore: cast_nullable_to_non_nullable
+as String,readAt: freezed == readAt ? _self.readAt : readAt // ignore: cast_nullable_to_non_nullable
+as DateTime?,createdAt: null == createdAt ? _self.createdAt : createdAt // ignore: cast_nullable_to_non_nullable
+as DateTime,
+  ));
+}
+
+}
+
+
+/// Adds pattern-matching-related methods to [ApiChatMessage].
+extension ApiChatMessagePatterns on ApiChatMessage {
+/// A variant of `map` that fallback to returning `orElse`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>(TResult Function( _ApiChatMessage value)?  $default,{required TResult orElse(),}){
+final _that = this;
+switch (_that) {
+case _ApiChatMessage() when $default != null:
+return $default(_that);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// Callbacks receives the raw object, upcasted.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case final Subclass2 value:
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult map<TResult extends Object?>(TResult Function( _ApiChatMessage value)  $default,){
+final _that = this;
+switch (_that) {
+case _ApiChatMessage():
+return $default(_that);case _:
+  throw StateError('Unexpected subclass');
+
+}
+}
+/// A variant of `map` that fallback to returning `null`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>(TResult? Function( _ApiChatMessage value)?  $default,){
+final _that = this;
+switch (_that) {
+case _ApiChatMessage() when $default != null:
+return $default(_that);case _:
+  return null;
+
+}
+}
+/// A variant of `when` that fallback to an `orElse` callback.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String id,  String orderId, @ChatSenderRoleConverter()  ChatSenderRole senderRole,  String senderId,  String senderName,  String body,  DateTime? readAt,  DateTime createdAt)?  $default,{required TResult orElse(),}) {final _that = this;
+switch (_that) {
+case _ApiChatMessage() when $default != null:
+return $default(_that.id,_that.orderId,_that.senderRole,_that.senderId,_that.senderName,_that.body,_that.readAt,_that.createdAt);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// As opposed to `map`, this offers destructuring.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case Subclass2(:final field2):
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String id,  String orderId, @ChatSenderRoleConverter()  ChatSenderRole senderRole,  String senderId,  String senderName,  String body,  DateTime? readAt,  DateTime createdAt)  $default,) {final _that = this;
+switch (_that) {
+case _ApiChatMessage():
+return $default(_that.id,_that.orderId,_that.senderRole,_that.senderId,_that.senderName,_that.body,_that.readAt,_that.createdAt);case _:
+  throw StateError('Unexpected subclass');
+
+}
+}
+/// A variant of `when` that fallback to returning `null`
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String id,  String orderId, @ChatSenderRoleConverter()  ChatSenderRole senderRole,  String senderId,  String senderName,  String body,  DateTime? readAt,  DateTime createdAt)?  $default,) {final _that = this;
+switch (_that) {
+case _ApiChatMessage() when $default != null:
+return $default(_that.id,_that.orderId,_that.senderRole,_that.senderId,_that.senderName,_that.body,_that.readAt,_that.createdAt);case _:
+  return null;
+
+}
+}
+
+}
+
+/// @nodoc
+@JsonSerializable()
+
+class _ApiChatMessage implements ApiChatMessage {
+  const _ApiChatMessage({required this.id, required this.orderId, @ChatSenderRoleConverter() required this.senderRole, this.senderId = '', this.senderName = '', required this.body, this.readAt, required this.createdAt});
+  factory _ApiChatMessage.fromJson(Map<String, dynamic> json) => _$ApiChatMessageFromJson(json);
+
+@override final  String id;
+@override final  String orderId;
+@override@ChatSenderRoleConverter() final  ChatSenderRole senderRole;
+@override@JsonKey() final  String senderId;
+@override@JsonKey() final  String senderName;
+@override final  String body;
+@override final  DateTime? readAt;
+@override final  DateTime createdAt;
+
+/// Create a copy of ApiChatMessage
+/// with the given fields replaced by the non-null parameter values.
+@override @JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+_$ApiChatMessageCopyWith<_ApiChatMessage> get copyWith => __$ApiChatMessageCopyWithImpl<_ApiChatMessage>(this, _$identity);
+
+@override
+Map<String, dynamic> toJson() {
+  return _$ApiChatMessageToJson(this, );
+}
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _ApiChatMessage&&(identical(other.id, id) || other.id == id)&&(identical(other.orderId, orderId) || other.orderId == orderId)&&(identical(other.senderRole, senderRole) || other.senderRole == senderRole)&&(identical(other.senderId, senderId) || other.senderId == senderId)&&(identical(other.senderName, senderName) || other.senderName == senderName)&&(identical(other.body, body) || other.body == body)&&(identical(other.readAt, readAt) || other.readAt == readAt)&&(identical(other.createdAt, createdAt) || other.createdAt == createdAt));
+}
+
+@JsonKey(includeFromJson: false, includeToJson: false)
+@override
+int get hashCode {
+    return Object.hash(runtimeType,id,orderId,senderRole,senderId,senderName,body,readAt,createdAt);
+}
+
+@override
+String toString() {
+    return 'ApiChatMessage(id: $id, orderId: $orderId, senderRole: $senderRole, senderId: $senderId, senderName: $senderName, body: $body, readAt: $readAt, createdAt: $createdAt)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class _$ApiChatMessageCopyWith<$Res> implements $ApiChatMessageCopyWith<$Res> {
+  factory _$ApiChatMessageCopyWith(_ApiChatMessage value, $Res Function(_ApiChatMessage) _then) = __$ApiChatMessageCopyWithImpl;
+@override @useResult
+$Res call({
+ String id, String orderId,@ChatSenderRoleConverter() ChatSenderRole senderRole, String senderId, String senderName, String body, DateTime? readAt, DateTime createdAt
+});
+
+
+
+
+}
+/// @nodoc
+class __$ApiChatMessageCopyWithImpl<$Res>
+    implements _$ApiChatMessageCopyWith<$Res> {
+  __$ApiChatMessageCopyWithImpl(this._self, this._then);
+
+  final _ApiChatMessage _self;
+  final $Res Function(_ApiChatMessage) _then;
+
+/// Create a copy of ApiChatMessage
+/// with the given fields replaced by the non-null parameter values.
+@override @pragma('vm:prefer-inline') $Res call({Object? id = null,Object? orderId = null,Object? senderRole = null,Object? senderId = null,Object? senderName = null,Object? body = null,Object? readAt = freezed,Object? createdAt = null,}) {
+  return _then(_ApiChatMessage(
+id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
+as String,orderId: null == orderId ? _self.orderId : orderId // ignore: cast_nullable_to_non_nullable
+as String,senderRole: null == senderRole ? _self.senderRole : senderRole // ignore: cast_nullable_to_non_nullable
+as ChatSenderRole,senderId: null == senderId ? _self.senderId : senderId // ignore: cast_nullable_to_non_nullable
+as String,senderName: null == senderName ? _self.senderName : senderName // ignore: cast_nullable_to_non_nullable
+as String,body: null == body ? _self.body : body // ignore: cast_nullable_to_non_nullable
+as String,readAt: freezed == readAt ? _self.readAt : readAt // ignore: cast_nullable_to_non_nullable
+as DateTime?,createdAt: null == createdAt ? _self.createdAt : createdAt // ignore: cast_nullable_to_non_nullable
+as DateTime,
+  ));
+}
+
+
+}
+
+
+/// @nodoc
 mixin _$ApiOrderTracking {
 
  String get orderId;@OrderStatusConverter() OrderStatus get status; ApiDriverSummary? get driver; ApiDriverLocation? get driverLocation; ApiRoute? get route; ApiRouteProgress? get progress; ApiChannelInfo? get channel;

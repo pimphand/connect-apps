@@ -46,6 +46,26 @@ abstract class BookingRepository {
   /// Tukar token akses dengan tiket kanal WebSocket (umur 60 detik).
   Future<ApiChannelTicket> getChannelTicket(String orderId);
 
+  /// Riwayat chat percakapan order ini (`GET /api/v1/orders/{id}/messages`).
+  ///
+  /// `after` = hanya pesan yang lebih baru dari id itu — inilah penambal celah setelah
+  /// kanal tersambung ulang. `cursor` = halaman pesan yang lebih lama (menggulir ke atas).
+  /// Panggilan ini **sekaligus menandai** pesan driver sebagai sudah dibaca di server,
+  /// jadi panggil saat layar chat dibuka, bukan saat layar pelacakan dibuka.
+  Future<ApiPage<ApiChatMessage>> getOrderMessages(
+    String orderId, {
+    int limit = 50,
+    String? after,
+    String? cursor,
+  });
+
+  /// Mengirim satu pesan (1–500 karakter, dijaga server).
+  ///
+  /// Bisa gagal dengan `409 CHAT_CLOSED` (perjalanan sudah selesai) atau
+  /// `409 ORDER_DRIVER_NOT_ASSIGNED` (belum ada lawan bicara) — keduanya ditampilkan
+  /// layar sebagai keadaan, bukan sekadar toast.
+  Future<ApiChatMessage> sendOrderMessage(String orderId, String body);
+
   Future<ApiOrder> cancelOrder({
     required String orderId,
     required String reason,
@@ -156,6 +176,30 @@ class HttpBookingRepository implements BookingRepository {
   Future<ApiChannelTicket> getChannelTicket(String orderId) async {
     final json = await _client.postJson('/api/v1/orders/$orderId/channel-ticket');
     return ApiChannelTicket.fromJson(json);
+  }
+
+  @override
+  Future<ApiPage<ApiChatMessage>> getOrderMessages(
+    String orderId, {
+    int limit = 50,
+    String? after,
+    String? cursor,
+  }) {
+    return _client.getPage<ApiChatMessage>(
+      '/api/v1/orders/$orderId/messages',
+      query: {'limit': limit, 'after': ?after, 'cursor': ?cursor},
+      parse: ApiChatMessage.fromJson,
+    );
+  }
+
+  @override
+  Future<ApiChatMessage> sendOrderMessage(String orderId, String body) async {
+    final json = await _client.postJson(
+      '/api/v1/orders/$orderId/messages',
+      body: {'body': body},
+    );
+
+    return ApiChatMessage.fromJson(json);
   }
 
   @override

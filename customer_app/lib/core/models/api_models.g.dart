@@ -366,6 +366,35 @@ Map<String, dynamic> _$ApiChannelTicketToJson(_ApiChannelTicket instance) =>
       'protocol_version': instance.protocolVersion,
     };
 
+_ApiChatMessage _$ApiChatMessageFromJson(Map<String, dynamic> json) =>
+    _ApiChatMessage(
+      id: json['id'] as String,
+      orderId: json['order_id'] as String,
+      senderRole: const ChatSenderRoleConverter().fromJson(
+        json['sender_role'] as String,
+      ),
+      senderId: json['sender_id'] as String? ?? '',
+      senderName: json['sender_name'] as String? ?? '',
+      body: json['body'] as String,
+      readAt: json['read_at'] == null
+          ? null
+          : DateTime.parse(json['read_at'] as String),
+      createdAt: DateTime.parse(json['created_at'] as String),
+    );
+
+Map<String, dynamic> _$ApiChatMessageToJson(
+  _ApiChatMessage instance,
+) => <String, dynamic>{
+  'id': instance.id,
+  'order_id': instance.orderId,
+  'sender_role': const ChatSenderRoleConverter().toJson(instance.senderRole),
+  'sender_id': instance.senderId,
+  'sender_name': instance.senderName,
+  'body': instance.body,
+  'read_at': ?instance.readAt?.toIso8601String(),
+  'created_at': instance.createdAt.toIso8601String(),
+};
+
 _ApiOrderTracking _$ApiOrderTrackingFromJson(Map<String, dynamic> json) =>
     _ApiOrderTracking(
       orderId: json['order_id'] as String,

@@ -23,7 +23,9 @@ class MockBookingRepository implements BookingRepository {
 
   final _orders = <String, ApiOrder>{};
   final _createdAt = <String, DateTime>{};
+  final _messages = <String, List<ApiChatMessage>>{};
   int _sequence = 100;
+  int _messageSequence = 0;
 
   @override
   Future<ApiFareEstimate> calculateFare({
@@ -188,6 +190,59 @@ class MockBookingRepository implements BookingRepository {
     // murni, MockRealtimeService yang aktif.
     throw UnimplementedError('Kanal realtime tidak tersedia di mode mock');
   }
+
+  @override
+  Future<ApiPage<ApiChatMessage>> getOrderMessages(
+    String orderId, {
+    int limit = 50,
+    String? after,
+    String? cursor,
+  }) async {
+    await Future<void>.delayed(const Duration(milliseconds: 150));
+
+    final all = _messagesFor(orderId);
+    // Meniru `?after=<id>`: hanya pesan yang lebih baru dari id yang dikirim klien.
+    final items = after == null
+        ? all
+        : all.skipWhile((message) => message.id != after).skip(1).toList(growable: false);
+
+    return ApiPage<ApiChatMessage>(items: items, hasMore: false, nextCursor: null);
+  }
+
+  @override
+  Future<ApiChatMessage> sendOrderMessage(String orderId, String body) async {
+    await Future<void>.delayed(const Duration(milliseconds: 150));
+
+    final message = ApiChatMessage(
+      id: 'mock-message-${++_messageSequence}',
+      orderId: orderId,
+      senderRole: ChatSenderRole.customer,
+      senderId: MockAuthRepository.defaultUser.id,
+      senderName: MockAuthRepository.defaultUser.name,
+      body: body,
+      createdAt: DateTime.now(),
+    );
+
+    _messagesFor(orderId).add(message);
+    return message;
+  }
+
+  /// Percakapan tiruan per order; pesan pembuka dari driver supaya mode mock tidak
+  /// menampilkan layar kosong.
+  List<ApiChatMessage> _messagesFor(String orderId) => _messages.putIfAbsent(
+    orderId,
+    () => [
+      ApiChatMessage(
+        id: 'mock-message-${++_messageSequence}',
+        orderId: orderId,
+        senderRole: ChatSenderRole.driver,
+        senderId: 'mock-driver-1',
+        senderName: 'Budi Santoso',
+        body: 'Selamat siang, saya sudah di depan titik jemput ya.',
+        createdAt: DateTime.now().subtract(const Duration(minutes: 2)),
+      ),
+    ],
+  );
 
   @override
   Future<ApiOrder> cancelOrder({

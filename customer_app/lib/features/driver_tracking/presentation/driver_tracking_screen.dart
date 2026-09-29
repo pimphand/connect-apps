@@ -331,7 +331,9 @@ class _TrackingBottomCard extends ConsumerWidget {
                   child: AppButton(
                     label: 'Chat',
                     icon: Icons.chat,
-                    onPressed: () => _notImplemented(context),
+                    // Halaman di atas pelacakan: peta & status tetap hidup di belakang, dan
+                    // kanal order-nya sama dengan yang dipakai layar chat.
+                    onPressed: () => context.push(AppRoutes.orderChat(orderId)),
                   ),
                 ),
               ],
@@ -371,10 +373,12 @@ class _TrackingBottomCard extends ConsumerWidget {
     }
   }
 
-  /// Panggilan & chat belum punya endpoint di API (dicatat di `PROGRESS.md`).
+  /// **Telepon** belum punya endpoint di API — percakapan teks sudah pindah ke
+  /// [ChatScreen], tapi nomor driver belum boleh dibuka lewat endpoint selain order
+  /// (catatan privasi di `docs/chat_api.md` §8), jadi tombol ini masih placeholder.
   void _notImplemented(BuildContext context) {
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Fitur ini belum tersedia di API')),
+      const SnackBar(content: Text('Panggilan telepon belum tersedia di API')),
     );
   }
 }

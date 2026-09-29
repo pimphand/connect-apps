@@ -52,6 +52,36 @@ final class ChannelDriverLocationEvent extends OrderChannelEvent {
   final ApiRouteProgress? progress;
 }
 
+/// Pesan chat baru di percakapan order (penumpang ↔ driver).
+///
+/// Payloadnya memuat pesan lengkapnya, termasuk `sender_name`, jadi layar chat tidak perlu
+/// memanggil ulang daftar pesan untuk menampilkannya. Pengirim juga menerima event miliknya
+/// sendiri (kanal tidak punya konsep "kecuali pengirim") — buang duplikatnya berdasarkan
+/// `message.id`, karena pesan yang sama sudah datang sebagai respons `POST`.
+final class ChannelChatMessageEvent extends OrderChannelEvent {
+  const ChannelChatMessageEvent({required super.orderId, required this.message});
+
+  final ApiChatMessage message;
+}
+
+/// Lawan bicara membuka layar chatnya — dipakai untuk mengubah centang jadi "dibaca".
+///
+/// Hanya satu event per pembacaan (bukan satu per pesan): `lastReadMessageId` adalah pesan
+/// terbaru yang dibaca, jadi tandai semua pesanmu sampai id itu.
+final class ChannelChatReadEvent extends OrderChannelEvent {
+  const ChannelChatReadEvent({
+    required super.orderId,
+    required this.reader,
+    required this.lastReadMessageId,
+    this.readAt,
+  });
+
+  /// Peran yang **membaca**, bukan yang menerima.
+  final ChatSenderRole reader;
+  final String lastReadMessageId;
+  final DateTime? readAt;
+}
+
 final class ChannelPongEvent extends OrderChannelEvent {
   const ChannelPongEvent({required super.orderId});
 }
@@ -102,6 +132,25 @@ OrderChannelEvent? parseChannelEvent(Map<String, dynamic> json) {
             : null,
       );
 
+    case 'chat.message':
+      final message = _chatMessage(json['message']);
+      // Event yang tidak bisa dibaca diperlakukan sama seperti tipe tak dikenal:
+      // diabaikan. Parser kanal tidak boleh menjatuhkan socket hanya karena satu pesan
+      // berbentuk baru (versi server lebih baru dari aplikasi).
+      if (message == null) return null;
+
+      return ChannelChatMessageEvent(orderId: orderId, message: message);
+
+    case 'chat.read':
+      return ChannelChatReadEvent(
+        orderId: orderId,
+        reader: chatSenderRoleFromWire('${json['reader']}'),
+        lastReadMessageId: '${json['last_read_message_id'] ?? ''}',
+        readAt: json['read_at'] is String
+            ? DateTime.tryParse(json['read_at'] as String)
+            : null,
+      );
+
     case 'pong':
       return ChannelPongEvent(orderId: orderId);
 
@@ -135,6 +184,17 @@ ApiRoute _routeSummary(Map<String, dynamic> json, String orderId, OrderStatus st
         ? DateTime.tryParse(json['computed_at'] as String)
         : null,
   );
+}
+
+/// Pesan chat dari payload event; `null` bila bentuknya tidak dikenali.
+ApiChatMessage? _chatMessage(dynamic value) {
+  if (value is! Map) return null;
+
+  try {
+    return ApiChatMessage.fromJson(Map<String, dynamic>.from(value));
+  } catch (_) {
+    return null;
+  }
 }
 
 ApiRoutePoint _point(dynamic value) {
