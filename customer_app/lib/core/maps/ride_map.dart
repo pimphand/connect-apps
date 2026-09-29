@@ -132,6 +132,13 @@ class RideMapState extends State<RideMap> with SingleTickerProviderStateMixin {
       _fromBearing = _toBearing;
       _toBearing = widget.vehicleBearing;
       _vehicle.forward(from: 0).whenComplete(() {
+        // Posisi berikutnya bisa datang sebelum animasi ini selesai (mis. laporan
+        // terakhir sebelum driver tiba, lalu laporan "tiba" sesaat setelahnya). Animasi
+        // lama yang dibatalkan juga memanggil `whenComplete`, dan kalau ia membersihkan
+        // `_from` milik animasi yang **sedang** berjalan, ikon akan melompat ke titik
+        // baru alih-alih bergerak. Nilai < 1 berarti animasi ini sudah digantikan.
+        if (_vehicle.value < 1) return;
+
         _snapshot = _to;
         _from = null;
       });
