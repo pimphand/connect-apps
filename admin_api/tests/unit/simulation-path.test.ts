@@ -2,10 +2,12 @@ import { describe, expect, it } from 'vitest';
 
 import {
   SIMULATION_ARRIVAL_METERS,
+  SIMULATION_REPORT_MS,
   SIMULATION_SPEED_MPS,
   advanceAlongPath,
   pathCumulativeMeters,
   pointAtDistance,
+  simulationReportDue,
   simulationStageForStatus,
   simulationStepNumber,
   stageAllowsMovement,
@@ -85,6 +87,34 @@ describe('pergerakan simulasi di sepanjang rute', () => {
 
     expect(advance.total_meters).toBe(0);
     expect(advance.arrived).toBe(true);
+  });
+});
+
+describe('irama laporan posisi simulasi ke server', () => {
+  it('belum jatuh tempo sebelum jarak antar laporan terlewati', () => {
+    expect(SIMULATION_REPORT_MS).toBe(5_000);
+
+    // 1 detik setelah laporan terakhir: peta penumpang masih segar, tidak perlu kirim lagi.
+    expect(simulationReportDue({ nowMs: 1_000, lastReportMs: 0, arrived: false })).toBe(false);
+    expect(
+      simulationReportDue({ nowMs: SIMULATION_REPORT_MS - 1, lastReportMs: 0, arrived: false }),
+    ).toBe(false);
+  });
+
+  it('jatuh tempo tepat saat jarak antar laporan tercapai', () => {
+    expect(
+      simulationReportDue({ nowMs: SIMULATION_REPORT_MS, lastReportMs: 0, arrived: false }),
+    ).toBe(true);
+    expect(
+      simulationReportDue({ nowMs: SIMULATION_REPORT_MS * 3, lastReportMs: SIMULATION_REPORT_MS, arrived: false }),
+    ).toBe(true);
+  });
+
+  it('selalu melaporkan saat driver tiba walau belum jatuh tempo', () => {
+    // Momen tiba yang mengubah status order; kalau ditahan sampai jatuh tempo, penumpang
+    // melihat ikon berhenti beberapa meter sebelum titik jemput.
+    expect(simulationReportDue({ nowMs: 0, lastReportMs: 0, arrived: true })).toBe(true);
+    expect(simulationReportDue({ nowMs: 1_000, lastReportMs: 0, arrived: true })).toBe(true);
   });
 });
 

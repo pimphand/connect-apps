@@ -8,8 +8,11 @@ import { Textarea } from '@/components/ui/textarea';
 import {
   SIMULATION_STEPS,
   SIMULATION_ARRIVAL_METERS,
+  SIMULATION_REPORT_MS,
   SIMULATION_SPEED_MPS,
+  SIMULATION_TICK_MS,
   advanceAlongPath,
+  simulationReportDue,
 } from '@/lib/simulation';
 import { formatRupiah } from '@/lib/money';
 import type { SimulationOptionsDTO, SimulationStateDTO } from '@/server/simulation.service';
@@ -487,6 +490,8 @@ async function submitTopUp() {
 
 let timer: ReturnType<typeof setInterval> | null = null;
 let tickInFlight = false;
+/** Kapan posisi terakhir benar-benar dilaporkan ke server (epoch ms). */
+let lastReportAt = 0;
 
 function startEngine() {
   stopEngine();
@@ -502,10 +507,14 @@ function startEngine() {
   legArrived.value = false;
   running.value = true;
   log(
-    `Driver mulai bergerak: ${SIMULATION_SPEED_MPS} meter per detik. Posisi dikirim ke server saat driver tiba.`,
+    `Driver mulai bergerak: ${SIMULATION_SPEED_MPS} meter per detik. Posisi dilaporkan ke server tiap ${
+      SIMULATION_REPORT_MS / 1_000
+    } detik supaya peta penumpang ikut bergerak.`,
   );
-  // Timer ini menggerakkan peta **di browser** dan tidak memanggil server sama sekali.
-  timer = setInterval(() => void tick(), 1_000);
+  lastReportAt = Date.now();
+  // Timer ini menggerakkan peta di browser; jaringannya hanya dikirim saat jatuh tempo
+  // laporan (lihat tick()).
+  timer = setInterval(() => void tick(), SIMULATION_TICK_MS);
 }
 
 function stopEngine() {
@@ -515,12 +524,14 @@ function stopEngine() {
 }
 
 /**
- * Satu langkah pergerakan: **hanya di layar**. Tidak ada permintaan jaringan di sini.
+ * Satu langkah pergerakan: peta di layar digerakkan lokal, dan posisinya dilaporkan ke server
+ * saat jatuh tempo (tiap [SIMULATION_REPORT_MS]) atau saat driver tiba.
  *
- * Dulu setiap detik posisi juga dikirim ke server (1 permintaan/detik selama perjalanan).
- * Itu tidak perlu: yang harus tahu posisi driver hanyalah peta di halaman ini (dihitung lokal
- * oleh `advanceAlongPath`), sedangkan server cukup diberi tahu **saat driver tiba** — momen
- * satu-satunya yang mengubah status order.
+ * Laporan berkala itu bukan hiasan: **penumpang hanya tahu posisi driver dari laporan ini.**
+ * Server menyimpan posisi terakhir lalu menyiarkannya sebagai `driver.location` ke kanal
+ * order, jadi ikon di aplikasi penumpang bergerak di rute yang sama. Dulu laporannya tiap
+ * detik, lalu sempat dihapus sama sekali — yang benar adalah irama 5 detik seperti aplikasi
+ * driver asli: cukup segar untuk peta penumpang, jauh lebih hemat dari satu permintaan/detik.
  */
 function tick() {
   if (!state.value) return;
@@ -539,30 +550,41 @@ function tick() {
   traveled.value = advance.traveled_meters;
   localDriver.value = advance.point;
 
-  if (!advance.arrived) return;
+  if (advance.arrived) {
+    stopEngine();
+    legArrived.value = true;
+    log(
+      stage.value === 'to_pickup'
+        ? 'Driver tiba di titik jemput — konfirmasi penjemputan untuk melanjutkan.'
+        : 'Driver tiba di titik tujuan — selesaikan perjalanan untuk membukukan uangnya.',
+      'action',
+    );
+    void reportPosition(advance.point, { arrived: true });
+    return;
+  }
 
-  stopEngine();
-  legArrived.value = true;
-  log(
-    stage.value === 'to_pickup'
-      ? 'Driver tiba di titik jemput — konfirmasi penjemputan untuk melanjutkan.'
-      : 'Driver tiba di titik tujuan — selesaikan perjalanan untuk membukukan uangnya.',
-    'action',
-  );
-  void reportArrival(advance.point);
+  if (simulationReportDue({ nowMs: Date.now(), lastReportMs: lastReportAt, arrived: false })) {
+    void reportPosition(advance.point, { arrived: false });
+  }
 }
 
 /**
- * Satu-satunya laporan posisi per leg.
+ * Mengirim satu laporan posisi ke server.
  *
  * Server tetap yang memutuskan status: `move` menaikkan `driver_assigned → driver_arriving`
  * lalu `→ driver_arrived` bila sisa jarak ≤ ambang tiba (lihat `moveSimulationDriver`), jadi
- * `order_events` dan kanal penumpang tetap melihat transisi yang sah — hanya saja semuanya
- * terjadi di satu panggilan, bukan dicicil per detik.
+ * `order_events` dan kanal penumpang tetap melihat transisi yang sah. Setiap laporan juga
+ * disiarkan server sebagai `driver.location` ke kanal order — inilah yang menggerakkan ikon
+ * di aplikasi penumpang.
+ *
+ * State lengkap hanya diambil ulang **saat tiba** (saat status bisa berubah lebih dari satu
+ * tingkat karena satu panggilan); laporan berkala tidak perlu menarik seluruh state tiap 5
+ * detik karena `move` sudah membalas status + sisa jaraknya.
  */
-async function reportArrival(position: LatLng) {
+async function reportPosition(position: LatLng, options: { arrived: boolean }) {
   if (tickInFlight || !state.value) return;
   tickInFlight = true;
+  lastReportAt = Date.now();
 
   try {
     await act<{ status: string; remaining_meters: number; arrived: boolean }>({
@@ -570,9 +592,7 @@ async function reportArrival(position: LatLng) {
       position,
     });
 
-    // Status boleh berubah lebih dari satu tingkat dalam satu panggilan; state baru diambil
-    // supaya langkah berikutnya di UI benar (mis. tombol konfirmasi jemput muncul).
-    await refreshState();
+    if (options.arrived) await refreshState();
   } catch (error) {
     stopEngine();
     errorMessage.value = error instanceof Error ? error.message : 'Gagal mengirim posisi driver.';
@@ -899,7 +919,8 @@ onBeforeUnmount(() => {
         </Button>
 
         <span class="text-xs text-muted-foreground">
-          Otomatis {{ SIMULATION_SPEED_MPS }} meter/detik, digerakkan di browser. Dianggap tiba
+          Otomatis {{ SIMULATION_SPEED_MPS }} meter/detik, digerakkan di browser. Posisi dilaporkan
+          ke server tiap {{ SIMULATION_REPORT_MS / 1000 }} detik. Dianggap tiba
           pada sisa ≤ {{ SIMULATION_ARRIVAL_METERS }} meter — di titik itu saja posisi dikirim
           ke server (yang mengubah status order), bukan tiap detik.
         </span>

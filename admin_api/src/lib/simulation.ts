@@ -26,6 +26,39 @@ export const SIMULATION_TICK_MS = 1_000;
  */
 export const SIMULATION_ARRIVAL_METERS = 20;
 
+/**
+ * Irama laporan posisi ke server saat simulasi berjalan.
+ *
+ * Peta di halaman simulasi tetap digerakkan di browser tiap detik (itu animasi lokal),
+ * tetapi **posisinya dilaporkan ke server tiap 5 detik** — irama yang sama dengan aplikasi
+ * driver asli (lihat `docs/flutter_driver_app_prompt.md`). Inilah satu-satunya cara penumpang
+ * "tahu sudah sampai mana": server menyimpan posisi itu lalu menyiarkannya sebagai
+ * `driver.location` ke semua penyimak kanal order.
+ *
+ * Kenapa ada lagi setelah pernah dihapus: dulu laporannya tiap detik (1 permintaan/detik
+ * selama perjalanan), dan yang salah bukan laporannya melainkan iramanya. Tanpa laporan sama
+ * sekali, peta penumpang kehilangan satu-satunya sumber gerak — ikonnya diam di titik
+ * terakhir walau socket-nya sehat. Laporan ini **data baru yang ditulis driver**, bukan
+ * pertanyaan berulang ke server, jadi bukan polling.
+ */
+export const SIMULATION_REPORT_MS = 5_000;
+
+/**
+ * Apakah laporan posisi sudah waktunya dikirim?
+ *
+ * Tiba selalu dilaporkan (momen itulah yang mengubah status order), sedangkan di tengah
+ * perjalanan cukup tiap [SIMULATION_REPORT_MS].
+ */
+export function simulationReportDue(input: {
+  nowMs: number;
+  lastReportMs: number;
+  arrived: boolean;
+}): boolean {
+  if (input.arrived) return true;
+
+  return input.nowMs - input.lastReportMs >= SIMULATION_REPORT_MS;
+}
+
 /** Panjang kumulatif tiap verteks (meter). Indeks ke-0 selalu 0. */
 export function pathCumulativeMeters(points: readonly RoutePoint[]): number[] {
   const cumulative: number[] = [0];
