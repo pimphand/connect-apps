@@ -1,11 +1,15 @@
 import { env } from '@/env';
-import type { ChannelRole } from '@/types/realtime';
+import { isChannelRole, type ChannelRole } from '@/types/realtime';
 
 /**
  * Tiket kanal realtime: kredensial berumur pendek (60 detik) yang hanya berlaku
- * untuk satu order dan satu peran. WebSocket tidak bisa membawa header
+ * untuk satu kanal dan satu peran. WebSocket tidak bisa membawa header
  * `Authorization` di semua klien, jadi token akses utama **tidak pernah** masuk
- * URL/log — klien menukarnya dulu di `POST /orders/{id}/channel-ticket`.
+ * URL/log — klien menukarnya dulu lewat endpoint `…/channel-ticket`.
+ *
+ * Kanal tidak selalu berarti satu order: kanal **feed** (daftar permintaan staf, tawaran
+ * order untuk seorang driver) memakai mekanisme yang sama dengan kunci kanal, bukan id
+ * order. Karena itu medan payload bernama `channelKey`, meski pada wire tetap `o`.
  *
  * Format: `<base64url(payload)>.<base64url(HMAC-SHA256(payload))>`.
  */
@@ -15,9 +19,10 @@ export const CHANNEL_TICKET_TTL_SECONDS = 60;
 export const CHANNEL_TICKET_HEADER = 'x-channel-ticket';
 
 export interface ChannelTicketClaims {
-  orderId: string;
+  /** Kunci kanal: id order untuk kanal order, atau kunci feed (mis. `staff:requests`). */
+  channelKey: string;
   role: ChannelRole;
-  /** id penumpang atau id driver pemilik tiket. */
+  /** id penumpang, id driver, atau id staf pemilik tiket. */
   subjectId: string;
   /** epoch detik. */
   expiresAt: number;
@@ -72,11 +77,11 @@ function fromBase64Url(value: string): Uint8Array<ArrayBuffer> {
 }
 
 export async function issueChannelTicket(
-  input: { orderId: string; role: ChannelRole; subjectId: string },
+  input: { channelKey: string; role: ChannelRole; subjectId: string },
   now: number = Date.now(),
 ): Promise<{ ticket: string; expiresInSeconds: number }> {
   const payload: TicketPayload = {
-    o: input.orderId,
+    o: input.channelKey,
     r: input.role,
     s: input.subjectId,
     e: Math.floor(now / 1000) + CHANNEL_TICKET_TTL_SECONDS,
@@ -92,13 +97,15 @@ export async function issueChannelTicket(
 }
 
 /**
- * Memverifikasi tiket. `orderId` ikut diperiksa supaya tiket order lain tidak bisa
- * dipakai untuk menyadap kanal ini. Tanda tangan diverifikasi lewat
- * `crypto.subtle.verify` (perbandingan constant-time bawaan runtime).
+ * Membaca isi tiket setelah tanda tangan + masa berlakunya diverifikasi.
+ *
+ * **Tidak** memeriksa kanal tujuannya: pemanggil yang memutuskan kunci mana yang pantas
+ * untuk tiket ini (lihat `resolveChannelRequest` di `./channels`). Dipisah begini karena
+ * kanal feed diturunkan dari identitas di dalam tiket (mis. `driver:{subjek}:offers`),
+ * jadi kuncinya belum bisa dibandingkan sebelum isinya dibaca.
  */
-export async function verifyChannelTicket(
+export async function decodeChannelTicket(
   ticket: string,
-  orderId: string,
   now: number = Date.now(),
 ): Promise<ChannelTicketClaims | null> {
   const [payloadPart, signaturePart] = ticket.split('.');
@@ -122,10 +129,32 @@ export async function verifyChannelTicket(
     return null;
   }
 
-  if (typeof payload?.o !== 'string' || payload.o !== orderId) return null;
-  if (payload.r !== 'customer' && payload.r !== 'driver') return null;
+  if (typeof payload?.o !== 'string' || payload.o.length === 0) return null;
+  if (!isChannelRole(payload.r)) return null;
   if (typeof payload.s !== 'string' || payload.s.length === 0) return null;
   if (typeof payload.e !== 'number' || payload.e * 1000 <= now) return null;
 
-  return { orderId: payload.o, role: payload.r, subjectId: payload.s, expiresAt: payload.e };
+  return {
+    channelKey: payload.o,
+    role: payload.r,
+    subjectId: payload.s,
+    expiresAt: payload.e,
+  };
+}
+
+/**
+ * Memverifikasi tiket **dan** memastikan tiket itu memang diterbitkan untuk kanal ini.
+ * Perbandingan `channelKey` penting: tanpa itu, tiket order A bisa dipakai menyadap kanal
+ * order B. Tanda tangan diverifikasi lewat `crypto.subtle.verify` (constant-time bawaan
+ * runtime).
+ */
+export async function verifyChannelTicket(
+  ticket: string,
+  expectedChannelKey: string,
+  now: number = Date.now(),
+): Promise<ChannelTicketClaims | null> {
+  const claims = await decodeChannelTicket(ticket, now);
+  if (!claims) return null;
+
+  return claims.channelKey === expectedChannelKey ? claims : null;
 }

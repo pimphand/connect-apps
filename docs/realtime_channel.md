@@ -1,11 +1,16 @@
-# Connect — Kanal Realtime Order (WebSocket + Durable Object)
+# Connect — Kanal Realtime (WebSocket + Durable Object)
 
-Dokumen ini menjelaskan cara pembaruan order **didorong** ke aplikasi driver &
-penumpang tanpa menunggu polling 5 detik, plus cara mengecek dan merawatnya.
+Dokumen ini menjelaskan cara pembaruan **didorong** ke aplikasi driver & penumpang serta ke
+dashboard, tanpa ada satu pun permintaan berkala, plus cara mengecek dan merawatnya.
 
 Status: **live dan terverifikasi** di `https://connect-admin.faisaldwiki69.workers.dev`
-(lihat §6). Polling `GET /api/v1/orders/{id}/track` **tetap ada** dan tetap menjadi
-fallback resmi.
+(lihat §6).
+
+**Tidak ada polling di sistem ini.** Endpoint baca (`GET /orders/{id}/track`,
+`GET /driver/orders/available`, `GET /admin/simulation/requests`) semuanya adalah
+**snapshot**: dipanggil sekali saat layar dibuka dan sekali lagi setiap kanal tersambung
+(termasuk setelah putus). Klien yang memanggilnya berulang-ulang secara berkala adalah bug,
+bukan pola.
 
 ## 1. Kenapa Durable Object
 
@@ -22,8 +27,12 @@ driver_app                Worker (REST)                OrderChannel (DO)        
     │ POST /orders/{id}/accept▶│ transitionOrder()            │                        │
     │                          │ broadcast(order.status) ────▶│──▶ semua socket ──────▶│ status berubah
     │                          │                             │                        │
-    │                          │◀── GET /orders/{id}/track (fallback polling 5 dtk) ────│
+    │◀── GET /driver/orders/available (snapshot saat sambung) │                        │
 ```
+
+Kanal yang sama juga melayani **daftar**, bukan hanya satu perjalanan (§2.2): permintaan
+penumpang baru sampai ke dashboard, dan order baru sampai ke driver yang posisinya di dekat
+titik jemput — keduanya tanpa satu pun permintaan berkala.
 
 Yang penting: **semua perubahan data tetap lewat endpoint HTTP biasa** (ada guard,
 rate limit, dan state machine). Kanal hanya menyiarkan hasilnya — klien tidak bisa
@@ -60,13 +69,35 @@ Authorization: Bearer <token penumpang atau driver>
 Kenapa tiket, bukan token utama di URL: WebSocket tidak bisa membawa header
 `Authorization` di semua klien, sedangkan token di URL ikut tercatat di log/proxy.
 Tiket hanya berlaku **60 detik**, untuk **satu order**, dan untuk **satu peran**
-(`customer` atau `driver`), ditandatangani HMAC-SHA256 (`src/realtime/channel-ticket.ts`).
+(`customer`, `driver`, atau `staff`), ditandatangani HMAC-SHA256 (`src/realtime/channel-ticket.ts`).
 
 | Kondisi | Respons |
 | --- | --- |
 | token salah/absen | `401 UNAUTHENTICATED` |
 | bukan order milik penumpang itu / driver belum ditugaskan ke order itu | `404 NOT_FOUND` |
 | order selesai/dibatalkan | tetap `200` (klien lama yang belum menutup layar masih boleh menyimak) |
+
+Endpoint yang sama juga ada untuk **kanal feed** (§2.2):
+
+```http
+POST /api/v1/admin/simulation/requests/channel-ticket   (cookie sesi staf, izin `simulation:run`)
+POST /api/v1/driver/orders/channel-ticket                (token driver)
+```
+
+**Peran `staff` (dashboard).** Browser dashboard tidak memegang bearer token, jadi staf menukar
+tiket lewat **sesi cookie** dan endpoint berbeda:
+
+```http
+POST /api/v1/admin/orders/{id}/channel-ticket     (cookie sesi staf, izin `order:read`)
+```
+
+Tiketnya sama bentuknya (60 detik, satu order, HMAC), hanya `role`-nya `staff`. Yang boleh
+menyimak: staf mana pun yang boleh membuka halaman order itu — `orderChannelAccess()` sengaja
+mengembalikan `true` untuk peran ini karena dashboard memang menampilkan semua order, dan
+otorisasinya dijaga di endpoint tiket lewat izin `order:read` (tanpa sesi → `401`). Kanal ini
+**baca saja**: protokol v1 tidak punya perintah tulis, jadi staf tidak bisa mengubah order lewat
+WebSocket — aksi tetap lewat endpoint HTTP yang diperiksa izinnya. Dipakai halaman `/simulasi`
+untuk memantau posisi driver tanpa polling.
 
 ### 2.2 Menyambung ke kanal
 
@@ -87,6 +118,40 @@ Path kanal **sengaja ditangani worker entry** (`src/worker.ts`), bukan rute Astr
 respons upgrade harus diteruskan apa adanya, tanpa dibungkus middleware/pipeline.
 Tiket diverifikasi dua kali (worker entry + DO) sebagai pertahanan berlapis, dan
 kepemilikan order **selalu** dicek ulang dari database.
+
+### 2.2b Kanal feed: satu DO untuk sebuah daftar
+
+Kanal **order** melekat pada satu perjalanan. Dua daftar di sistem ini berubah karena
+perbuatan pihak lain, dan keduanya punya kanal **feed** sendiri:
+
+| Kanal | Kunci DO | Jalur socket | Peran | Isi |
+| --- | --- | --- | --- | --- |
+| Permintaan masuk | `staff:requests` | `/api/v1/admin/simulation/requests/channel` | `staff` | order `pending`/`searching_driver` tanpa driver |
+| Tawaran driver | `driver:{id}:offers` | `/api/v1/driver/orders/channel` | `driver` | order baru di sekitar posisi driver itu |
+
+```jsonc
+// permintaan penumpang baru — kartunya ikut dikirim, jadi klien tidak perlu memanggil API
+{ "type": "request.available", "request": { "id": "…", "code": "ORD-2026-0007",
+  "status": "pending", "total": 18000, "customer": {…}, "pickup": {…}, "drop": {…},
+  "created_at": "…", "waiting_seconds": 0 }, "at": "…" }
+
+// permintaan hilang: diambil staf lain / dapat driver / dibatalkan penumpang
+{ "type": "request.removed", "request_id": "…", "reason": "assigned|cancelled", "at": "…" }
+
+// order baru di sekitar driver (jarak dihitung dari posisi driver saat event dibuat)
+{ "type": "order.available", "offer": { "order_id": "…", "code": "…",
+  "pickup": {…}, "drop": {…}, "total": 18000, "customer_name": "Ayu",
+  "distance_to_pickup_meters": 812, "created_at": "…" }, "at": "…" }
+
+// order di sekitar driver sudah tidak bisa diambil lagi
+{ "type": "order.removed", "order_id": "…", "at": "…" }
+```
+
+Kunci kanal feed **diturunkan dari identitas di dalam tiket**, bukan dari URL: tiket feed
+driver diberi kunci `driver:{id driver yang login}:offers`, jadi menebak URL tidak membuat
+seorang driver bisa menyimak tawaran driver lain. Peran juga dikunci per jenis kanal
+(`staff` hanya untuk feed permintaan, `driver` hanya untuk feed tawaran) — lihat
+`expectedChannelKey()`/`channelAllowsRole()` di `src/realtime/channels.ts`.
 
 ### 2.3 Event dari server
 
@@ -136,9 +201,16 @@ tidak ada di protokol v1.
 | `assignDriverToOrder()` (staff menugaskan driver) | `order.status: driver_assigned` |
 | `POST /api/v1/driver/location` | `driver.location` untuk **setiap order aktif driver itu** |
 | `POST /orders/{id}/pickup-complete`, `complete`, `cancel`, `arrive`, `start`, `arriving` | lewat `transitionOrder` → `order.status` |
+| `placeOrderForCustomer()` (penumpang memesan) | `request.available` ke feed staf **dan** `order.available` ke feed tiap driver online dalam radius (`DRIVER_OFFER_RADIUS_METERS`, default 5 km) |
+| `assignDriverToOrder()` / `driverAcceptOrder()` | `request.removed` (reason `assigned`) + `order.removed` |
+| `transitionOrder()` meninggalkan `pending`/`searching_driver` tanpa driver (mis. dibatalkan) | `request.removed` (reason `cancelled`) + `order.removed` |
 
 Catatan penting: lokasi driver **tidak** disiarkan sebelum order di-ACC (driver belum
 terikat ke order mana pun) — penumpang baru melihat pergerakan setelah `driver_assigned`.
+
+Semua siaran feed bersifat **best-effort**: kegagalan RPC ke DO dicatat sebagai
+`request_feed_publish_failed` / `driver_feed_publish_failed` dan tidak pernah menggagalkan
+pembuatan atau pembatalan order. Klien menutup selisihnya dengan snapshot saat menyambung.
 
 ## 3. Aturan klien (wajib)
 
@@ -150,11 +222,19 @@ terikat ke order mana pun) — penumpang baru melihat pergerakan setelah `driver
    tidak ada `pong` dalam 10 dtk, anggap koneksi mati lalu sambung ulang.
 3. **Tiket selalu baru saat menyambung ulang.** Tiket hidup 60 dtk, jadi jangan
    disimpan lama — minta tiket baru sebelum setiap percobaan sambung.
-4. **Backoff + fallback.** Gagal sambung → coba lagi 1s, 2s, 5s, 15s, 30s (maks 30s).
-   Selama socket tidak tersambung, jalankan polling `track` 5 dtk seperti sebelumnya.
-5. **Idempoten.** Event boleh datang berulang/berurutan berbeda (mis. sesudah snapshot):
+4. **Backoff saat putus, tanpa polling.** Gagal sambung → coba lagi 1s, 2s, 5s, 15s, 30s
+   (maks 30s). Selama socket belum tersambung, layar menandai dirinya sedang menyambung ulang
+   dan **tidak meminta data berkala** — jangan menyalakan timer sebagai pengganti. Yang boleh:
+   satu snapshot tepat setelah sambungan berikutnya berhasil (aturan 1).
+5. **Snapshot saat reconnect, bukan timer.** Karena kanal tidak punya riwayat, snapshot setelah
+   tersambung itulah satu-satunya mekanisme pemulihan: satu permintaan per sambungan, bukan
+   "tiap N detik sampai socket kembali".
+6. **Idempoten.** Event boleh datang berulang/berurutan berbeda (mis. sesudah snapshot):
    terapkan berdasarkan `status`/`computed_at`, bukan urutan kedatangan.
-6. **Tutup socket** saat layar order ditutup atau order `completed`/`cancelled`.
+7. **Tutup socket** saat layar order ditutup atau order `completed`/`cancelled`.
+8. **Jangan memakai laporan lokasi berkala untuk menggerakkan peta di dashboard.** `/simulasi`
+   menggerakkan markernya di browser dan hanya melapor ke server saat driver **tiba**; server
+   yang menentukan status, bukan denyut laporan.
 
 ## 4. Konfigurasi Worker
 
@@ -197,15 +277,21 @@ Hal yang perlu diingat saat mengubah:
 | Berkas | Isi |
 | --- | --- |
 | `src/worker.ts` | entry Worker kustom: kanal + teruskan ke Astro |
-| `src/realtime/order-channel.ts` | Durable Object `OrderChannel` (hibernation, broadcast, ping/pong) |
-| `src/realtime/channel-ticket.ts` | tiket HMAC 60 dtk (issue + verify) |
-| `src/realtime/channel-route.ts` | guard upgrade di entry: tiket + kepemilikan order → DO |
-| `src/realtime/publish.ts` | `publishOrderEvent()` — dipanggil service setelah data berubah |
-| `src/types/realtime.ts` | tipe event + versi protokol + heartbeat |
-| `src/pages/api/v1/orders/[id]/channel-ticket.ts` | endpoint penukar tiket |
+| `src/realtime/order-channel.ts` | Durable Object `OrderChannel` — satu kelas untuk kanal order **dan** feed (hibernation, broadcast, ping/pong) |
+| `src/realtime/channels.ts` | satu sumber kebenaran jalur kanal, kunci DO, peran yang sah, dan `mintChannelTicket()` |
+| `src/realtime/channel-ticket.ts` | tiket HMAC 60 dtk (`issue`, `decode`, `verify`) |
+| `src/realtime/channel-route.ts` | guard upgrade di entry: origin + tiket + kepemilikan order → DO |
+| `src/realtime/publish.ts` | `publishOrderEvent()`, `publishStaffRequestsEvent()`, `publishDriverOffersEvent()` |
+| `src/server/request-feed.service.ts` | isi event feed: snapshot permintaan, tawaran per driver, kapan dipancarkan |
+| `src/types/realtime.ts` | tipe event + kunci feed + versi protokol + heartbeat |
+| `src/pages/api/v1/orders/[id]/channel-ticket.ts` | endpoint penukar tiket (penumpang/driver) |
+| `src/pages/api/v1/admin/orders/[id]/channel-ticket.ts` | endpoint penukar tiket untuk staf (sesi cookie) |
+| `src/pages/api/v1/admin/simulation/requests/channel-ticket.ts` | endpoint tiket feed permintaan (staf) |
+| `src/pages/api/v1/driver/orders/channel-ticket.ts` | endpoint tiket feed tawaran (driver) |
 | `src/pages/api/v1/admin/orders/[id]/channel-stats.ts` | pemantauan socket (staff) |
-| `tests/unit/channel-ticket.test.ts` | unit test tiket (tanda tangan, TTL, order lain) |
-| `scripts/check-realtime-channel.ts` | verifikasi end-to-end kanal |
+| `tests/unit/channel-ticket.test.ts` | unit test tiket (tanda tangan, TTL, order lain, kunci feed) |
+| `tests/unit/channel-routing.test.ts` | unit test jalur/kunci/peran kanal + `resolveChannelRequest()` |
+| `scripts/check-realtime-channel.ts` | verifikasi end-to-end kanal order **dan** kanal feed |
 
 ## 6. Cara mengecek
 
@@ -219,8 +305,13 @@ BASE_URL=https://connect-admin.faisaldwiki69.workers.dev bun run scripts/check-r
 Yang diperiksa: tiket ditolak untuk penumpang lain / driver belum ditugaskan / tanpa
 token, `426` untuk request non-upgrade, sambung tanpa tiket & tiket palsu ditolak,
 penumpang menerima `ready` + `pong`, event `driver.location` (lengkap dengan progres)
-dan `order.status` sampai `completed`, kanal driver menerima siaran yang sama, dan
-socket ditutup bersih. Exit code `0` = semua lolos.
+dan `order.status` sampai `completed`, kanal driver menerima siaran yang sama, **kanal staf**
+(tiket lewat sesi cookie, `role=staff`) menerima `driver.location` + `order.status` yang sama
+sementara tiket tanpa sesi ditolak `401`, socket ditutup bersih, dan — bagian **kanal feed** —
+tiket feed tanpa sesi/token ditolak `401`, order baru yang dipesan penumpang muncul di feed staf
+(`request.available`) **dan** di feed driver yang sedang online di dekat titik jemput
+(`order.available` dengan jarak yang masuk radius), lalu pembatalannya menghapus keduanya
+(`request.removed` / `order.removed`). Exit code `0` = semua lolos.
 
 ### 6.2 Cek manual (WebSocket)
 
@@ -261,7 +352,9 @@ sed 's/\\"/"/g' /tmp/tail.log | grep -o 'realtime_[a-z_]*.\{0,200\}' | head
 
 | Gejala | Arti | Tindakan |
 | --- | --- | --- |
-| `realtime_publish_failed` | RPC ke DO gagal (order tetap tersimpan) | cek binding `ORDER_CHANNEL` & version DO; event hilang tidak fatal — klien tetap sinkron lewat polling |
+| `realtime_publish_failed` | RPC ke DO gagal (order tetap tersimpan) | cek binding `ORDER_CHANNEL` & version DO; event hilang tidak fatal — klien menyamakan diri lewat snapshot saat tersambung |
+| `request_feed_publish_failed` / `driver_feed_publish_failed` | siaran daftar (permintaan masuk / tawaran driver) gagal | sama seperti di atas; kartu yang terlewat muncul pada snapshot berikutnya |
+| Kartu permintaan tidak hilang di dashboard | kanal feed staf tidak tersambung (bukan bug siaran) | lihat badge **Realtime** di `/simulasi`: kalau "terputus", tekan "Muat ulang" atau cek tiket feed |
 | Klien tidak dapat `ready` | tiket kedaluwarsa / order bukan miliknya | pastikan tiket diminta **tepat sebelum** sambung (TTL 60 dtk) |
 | Klien terputus tiap ±1 menit | heartbeat tidak dikirim | kirim `ping` tiap 30 dtk |
 | Event lokasi tidak muncul | lokasi dikirim saat order belum di-ACC, atau driver bukan pemilik order itu | lihat §2.4 |
@@ -270,10 +363,14 @@ sed 's/\\"/"/g' /tmp/tail.log | grep -o 'realtime_[a-z_]*.\{0,200\}' | head
 
 ## 7. Batasan v1 & rencana berikutnya
 
-- Kanal **tidak menyimpan riwayat**: klien wajib resync lewat `track` setiap kali
+- Kanal **tidak menyimpan riwayat**: klien wajib resync lewat snapshot setiap kali
   tersambung ulang (protokol v1 sengaja sederhana).
-- Belum ada siaran untuk penumpang yang **belum** punya driver (pratinjau sebelum ACC
-  cukup satu panggilan `track`/`route`).
+- Feed tawaran driver memakai radius tetap `DRIVER_OFFER_RADIUS_METERS` (5 km). Driver yang
+  berada di luar radius tidak menerima event; kalau nanti perlu radius per driver, kuncinya
+  sudah per driver sehingga tinggal diubah di `publishOrderOfferAvailable()`.
+- `order.removed` dihitung **ulang** dari daftar driver online di sekitar titik jemput, bukan
+  dari daftar penerima yang disimpan — driver yang berpindah jauh antar dua event tetap sinkron
+  lewat snapshot saat menyambung, bukan lewat siaran.
 - Belum ada presence/typing, chat, atau push notification; kanal hanya status + posisi.
-- Kalau nanti perlu chat dalam aplikasi atau banyak DO per order (mis. peran ops),
-  pola yang sama bisa dipakai dengan binding DO tambahan + migration `v2`.
+- Kalau nanti perlu chat dalam aplikasi atau banyak DO per pengguna, pola yang sama bisa
+  dipakai dengan binding DO tambahan + migration `v2`.

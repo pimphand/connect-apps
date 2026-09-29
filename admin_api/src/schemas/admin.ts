@@ -2,11 +2,11 @@ import { z } from 'zod';
 
 import { SERVICE_TYPES } from '@/types/orders';
 
-import { cursorQuerySchema } from './orders';
+import { cursorQuerySchema, optionalQuery } from './orders';
 
 export const auditLogQuerySchema = cursorQuerySchema.extend({
-  action: z.string().trim().min(3).max(60).optional(),
-  entity_type: z.string().trim().min(3).max(40).optional(),
+  action: optionalQuery(z.string().trim().min(3).max(60)),
+  entity_type: optionalQuery(z.string().trim().min(3).max(40)),
 });
 
 export const fareConfigSchema = z.object({

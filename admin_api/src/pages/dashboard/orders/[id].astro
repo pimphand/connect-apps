@@ -79,8 +79,13 @@ const actionUrl = order ? `/api/dashboard/orders/${order.id}` : '';
                 currentDriverId={order.driver?.id ?? null}
               />
             )}
-            {canCancel && order.can_cancel && (
-              <CancelOrderDialog client:load actionUrl={actionUrl} orderCode={order.code} />
+            {canCancel && order.can_cancel_staff && (
+              <CancelOrderDialog
+                client:load
+                actionUrl={actionUrl}
+                orderCode={order.code}
+                inProgress={order.status === 'trip_started'}
+              />
             )}
           </div>
         </section>

@@ -207,7 +207,12 @@ class _LocationPickerSheetState extends ConsumerState<LocationPickerSheet> {
           const SizedBox(height: AppSpacing.sm),
 
           Flexible(
-            child: ListView.separated(
+            // `Material` transparan: tanpa ini Flutter memperingatkan bahwa latar
+            // & efek ketukan ListTile tidak terlihat karena tertutup DecoratedBox
+            // milik sheet.
+            child: Material(
+              type: MaterialType.transparency,
+              child: ListView.separated(
               shrinkWrap: true,
               padding: const EdgeInsets.fromLTRB(
                 AppSpacing.lg,
@@ -215,22 +220,26 @@ class _LocationPickerSheetState extends ConsumerState<LocationPickerSheet> {
                 AppSpacing.lg,
                 AppSpacing.xxl,
               ),
-              itemCount: _results.length,
-              separatorBuilder: (_, _) => const Divider(height: 1),
-              itemBuilder: (context, index) {
-                final result = _results[index];
-                return ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.place_outlined, color: AppColors.textSecondary),
-                  title: Text(
-                    result.address,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 13, color: AppColors.textPrimary),
-                  ),
-                  onTap: () => Navigator.of(context).pop(result),
-                );
-              },
+                itemCount: _results.length,
+                separatorBuilder: (_, _) => const Divider(height: 1),
+                itemBuilder: (context, index) {
+                  final result = _results[index];
+                  return ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(
+                      Icons.place_outlined,
+                      color: AppColors.textSecondary,
+                    ),
+                    title: Text(
+                      result.address,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 13, color: AppColors.textPrimary),
+                    ),
+                    onTap: () => Navigator.of(context).pop(result),
+                  );
+                },
+              ),
             ),
           ),
         ],

@@ -240,26 +240,31 @@ class _SettingsSection extends StatelessWidget {
 
           return Column(
             children: [
-              ListTile(
-                leading: Icon(
-                  item.icon,
-                  color: AppColors.textSecondary,
-                  size: 22,
-                ),
-                title: Text(
-                  item.title,
-                  style: const TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w500,
-                    color: AppColors.textPrimary,
+              // `Material` transparan supaya latar & efek ketukan ListTile tidak
+              // tertutup DecoratedBox milik kartu.
+              Material(
+                type: MaterialType.transparency,
+                child: ListTile(
+                  leading: Icon(
+                    item.icon,
+                    color: AppColors.textSecondary,
+                    size: 22,
                   ),
+                  title: Text(
+                    item.title,
+                    style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w500,
+                      color: AppColors.textPrimary,
+                    ),
+                  ),
+                  trailing: const Icon(
+                    Icons.chevron_right,
+                    color: AppColors.textSecondary,
+                    size: 20,
+                  ),
+                  onTap: item.onTap,
                 ),
-                trailing: const Icon(
-                  Icons.chevron_right,
-                  color: AppColors.textSecondary,
-                  size: 20,
-                ),
-                onTap: item.onTap,
               ),
               if (!isLast)
                 const Divider(

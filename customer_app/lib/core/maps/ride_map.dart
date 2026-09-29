@@ -6,6 +6,16 @@ import '../models/api_models.dart';
 import '../theme/app_theme.dart';
 import 'map_markers.dart';
 
+/// Titik tengah netral saat aplikasi benar-benar belum tahu posisi pengguna.
+///
+/// Sengaja **bukan** kota tertentu: dulu peta dipaku ke koordinat Bandung, sehingga
+/// pengguna di Yogyakarta melihat peta Kota Bandung seolah itu posisinya. Lebih baik
+/// menampilkan Indonesia pada zoom negara daripada berbohong soal lokasi.
+const LatLng kUnknownLocationCenter = LatLng(-2.5489, 118.0149);
+
+/// Zoom negara yang dipakai bersama [kUnknownLocationCenter].
+const double kUnknownLocationZoom = 5;
+
 /// Peta rute berbasis **Leaflet** (port Dart: `flutter_map`) dengan tile OpenStreetMap.
 ///
 /// Dipakai bersama oleh layar booking, pencarian driver, dan pelacakan. Alasan
@@ -35,7 +45,8 @@ class RideMap extends StatefulWidget {
     this.initialZoom = 15,
     this.routeColor = AppColors.primaryDark,
     this.fitPadding = const EdgeInsets.fromLTRB(56, 140, 56, 300),
-    this.fallbackCenter = const LatLng(-6.9175, 107.6191),
+    this.currentLocation,
+    this.fallbackCenter,
   });
 
   final ApiLocation? pickup;
@@ -65,14 +76,23 @@ class RideMap extends StatefulWidget {
   final double initialZoom;
   final Color routeColor;
   final EdgeInsets fitPadding;
-  final LatLng fallbackCenter;
+
+  /// Posisi perangkat saat ini (`LatLng`). Dipakai sebagai pusat peta saat belum ada
+  /// rute/titik lain, dan digambar sebagai titik "Anda di sini" selama titik jemput
+  /// belum ditetapkan. Null = posisi belum diketahui (izin ditolak / GPS mati).
+  final LatLng? currentLocation;
+
+  /// Pusat peta cadangan terakhir. Null = tidak ada kota yang dipatok; peta memakai
+  /// [kUnknownLocationCenter] pada zoom negara (lihat [kUnknownLocationZoom]).
+  final LatLng? fallbackCenter;
 
   @override
   State<RideMap> createState() => RideMapState();
 }
 
 class RideMapState extends State<RideMap> with SingleTickerProviderStateMixin {
-  late final MapController _controller = widget.mapController ?? MapController();
+  late final MapController _controller =
+      widget.mapController ?? MapController();
   late final AnimationController _vehicle = AnimationController(
     vsync: this,
     duration: widget.vehicleAnimation,
@@ -115,13 +135,15 @@ class RideMapState extends State<RideMap> with SingleTickerProviderStateMixin {
         _snapshot = _to;
         _from = null;
       });
-    } else if (target != null && widget.vehicleBearing != oldWidget.vehicleBearing) {
+    } else if (target != null &&
+        widget.vehicleBearing != oldWidget.vehicleBearing) {
       _fromBearing = _toBearing;
       _toBearing = widget.vehicleBearing;
       _vehicle.forward(from: 0);
     }
 
-    if (widget.autoFit && _contentSignature(widget) != _contentSignature(oldWidget)) {
+    if (widget.autoFit &&
+        _contentSignature(widget) != _contentSignature(oldWidget)) {
       fitToContent();
     }
   }
@@ -144,12 +166,33 @@ class RideMapState extends State<RideMap> with SingleTickerProviderStateMixin {
         '|${map.route.length}|${first?.lat},${first?.lng}|${last?.lat},${last?.lng}';
   }
 
+  /// Pusat peta: titik pertama yang bisa digambar, lalu posisi perangkat, lalu
+  /// (kalau pemanggil memang memberi patokan) [RideMap.fallbackCenter].
+  LatLng get _center {
+    final coordinates = _contentCoordinates();
+    if (coordinates.isNotEmpty) return coordinates.first;
+
+    return widget.currentLocation ??
+        widget.fallbackCenter ??
+        kUnknownLocationCenter;
+  }
+
+  /// Zoom awal. Dipakai zoom negara saat aplikasi belum tahu posisi pengguna,
+  /// supaya tidak menampilkan jalan di kota yang salah.
+  double get _initialZoom {
+    final known =
+        _contentCoordinates().isNotEmpty ||
+        widget.currentLocation != null ||
+        widget.fallbackCenter != null;
+    return known ? widget.initialZoom : kUnknownLocationZoom;
+  }
+
   /// Menggambar ulang kamera supaya seluruh konten (rute + titik) terlihat.
   void fitToContent({bool animate = true}) {
     final coordinates = _contentCoordinates();
     if (coordinates.isEmpty) {
       if (!animate) {
-        _controller.move(widget.fallbackCenter, widget.initialZoom);
+        _controller.move(_center, _initialZoom);
       }
       return;
     }
@@ -165,26 +208,25 @@ class RideMapState extends State<RideMap> with SingleTickerProviderStateMixin {
 
   List<LatLng> _contentCoordinates() {
     if (widget.route.isNotEmpty) {
-      return widget.route.map((point) => LatLng(point.lat, point.lng)).toList(growable: false);
+      return widget.route
+          .map((point) => LatLng(point.lat, point.lng))
+          .toList(growable: false);
     }
 
     return [
       if (widget.pickup != null) LatLng(widget.pickup!.lat, widget.pickup!.lng),
-      if (widget.destination != null) LatLng(widget.destination!.lat, widget.destination!.lng),
+      if (widget.destination != null)
+        LatLng(widget.destination!.lat, widget.destination!.lng),
     ];
   }
 
   @override
   Widget build(BuildContext context) {
-    final initialCenter = _contentCoordinates().isNotEmpty
-        ? _contentCoordinates().first
-        : widget.fallbackCenter;
-
     return FlutterMap(
       mapController: _controller,
       options: MapOptions(
-        initialCenter: initialCenter,
-        initialZoom: widget.initialZoom,
+        initialCenter: _center,
+        initialZoom: _initialZoom,
         onTap: widget.onTap == null ? null : (_, point) => widget.onTap!(point),
         interactionOptions: InteractionOptions(
           flags: widget.interactive
@@ -226,6 +268,20 @@ class RideMapState extends State<RideMap> with SingleTickerProviderStateMixin {
         if (widget.pickup != null || widget.destination != null)
           MarkerLayer(markers: _staticMarkers()),
 
+        // Titik "Anda di sini": hanya selama titik jemput belum ditetapkan — setelah
+        // itu pin jemput sendiri yang menandai posisinya (tidak dobel).
+        if (widget.currentLocation != null && widget.pickup == null)
+          MarkerLayer(
+            markers: [
+              Marker(
+                point: widget.currentLocation!,
+                width: 40,
+                height: 40,
+                child: const CurrentLocationMarker(),
+              ),
+            ],
+          ),
+
         if (_to != null)
           AnimatedBuilder(
             animation: _vehicle,
@@ -250,7 +306,9 @@ class RideMapState extends State<RideMap> with SingleTickerProviderStateMixin {
             },
           ),
 
-        const SimpleAttributionWidget(source: Text('© OpenStreetMap contributors')),
+        const SimpleAttributionWidget(
+          source: Text('© OpenStreetMap contributors'),
+        ),
       ],
     );
   }
@@ -288,7 +346,8 @@ class RideMapState extends State<RideMap> with SingleTickerProviderStateMixin {
 
   double _interpolatedBearing() {
     if (_from == null) return _toBearing;
-    return _fromBearing + _shortestAngleDelta(_fromBearing, _toBearing) * _vehicle.value;
+    return _fromBearing +
+        _shortestAngleDelta(_fromBearing, _toBearing) * _vehicle.value;
   }
 
   /// Selisih sudut terpendek (−180°…180°) supaya ikon tidak berputar jauh saat

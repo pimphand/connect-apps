@@ -35,8 +35,8 @@ final class ChannelOrderStatusEvent extends OrderChannelEvent {
   final OrderStatus status;
 }
 
-/// Posisi driver baru + rute/progres — bentuknya identik dengan `track`,
-/// jadi satu model dipakai untuk kedua jalur (socket dan polling).
+/// Posisi driver baru + rute/progres — bentuknya identik dengan snapshot `track`,
+/// jadi satu model dipakai untuk kedua jalur (event dan snapshot).
 final class ChannelDriverLocationEvent extends OrderChannelEvent {
   const ChannelDriverLocationEvent({
     required super.orderId,

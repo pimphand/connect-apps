@@ -28,8 +28,8 @@ dengan `vehicle_type: "motor"` dan hanya menawarkan order dengan
 `service_type: "ojek"` atau `"motor"` (order `car` tidak ditampilkan/ditolak).
 
 **Prinsip keterhubungan driver ↔ customer:** keduanya tidak bicara langsung.
-Semua komunikasi lewat `admin_api`, dan customer "melihat" driver lewat
-**polling 5 detik** (v1 belum punya WebSocket — lihat §5).
+Semua komunikasi lewat `admin_api`, dan customer "melihat" driver lewat **kanal WebSocket**
+(`docs/realtime_channel.md`) — bukan lewat permintaan berkala.
 
 ---
 
@@ -39,7 +39,7 @@ Semua komunikasi lewat `admin_api`, dan customer "melihat" driver lewat
 
 - [ ] Login / logout / refresh token (audience `connect-driver`).
 - [ ] Toggle Online/Offline + kirim lokasi berkala.
-- [ ] Daftar order masuk di radius sekitar (polling) + aksi Terima.
+- [ ] Daftar order masuk di radius sekitar (kanal feed tawaran) + aksi Terima.
 - [ ] Alur order aktif: menuju jemput → tiba → mulai → selesai.
 - [ ] Riwayat order driver + detail timeline.
 - [ ] Profil: data diri, kendaraan, status verifikasi dokumen.
@@ -94,7 +94,7 @@ lib/
 │   ├── router/                  # go_router + guard (sudah login? status driver?)
 │   └── theme/                   # token warna brand, tipografi
 ├── core/
-│   ├── constants/               # radius order, interval polling, status label
+│   ├── constants/               # radius order, throttle lokasi, status label
 │   ├── network/
 │   │   ├── api_client.dart      # Dio + interceptors
 │   │   ├── auth_interceptor.dart# Bearer + refresh single-flight saat 401
@@ -103,7 +103,7 @@ lib/
 │   ├── repositories/            # auth, driver, order, location
 │   ├── storage/                 # secure storage token + prefs
 │   ├── location/                # LocationService (permission, stream, throttling)
-│   ├── polling/                 # PollingController (timer + backoff + lifecycle)
+│   ├── realtime/                # kanal order + kanal feed tawaran, backoff reconnect, lifecycle
 │   └── widgets/                 # tombol utama, status badge, empty/error state
 ├── features/
 │   ├── splash/
@@ -139,12 +139,12 @@ POST /api/v1/orders
   service_type: ojek/motor       status = "pending"
                                  order_events: "Order dibuat"
 
-                                                                   GET /api/v1/driver/orders/available
-                                                                   (polling 5 dtk, saat online)
+                                              WS /api/v1/driver/orders/channel
+                                              (order.available / order.removed)
                                           ◀─────────────────────────
-                                 data: [ {order, distance_meters} ]
+                                 offer: {order, distance_to_pickup_meters}
 
-GET /api/v1/orders/{id}/track    ◀── poll 5 dtk ──               POST /api/v1/orders/{id}/accept
+GET /api/v1/orders/{id}/track    ◀── snapshot saat sambung ──     POST /api/v1/orders/{id}/accept
   → status: "pending"                                                    │
   → driver: null                            status = "driver_assigned"  │
   → driver_location: null                   driver terisi               ▼
@@ -189,27 +189,36 @@ Label Indonesia untuk UI (dari `src/lib/order-status.ts`):
 `driver_arrived` = **Driver tiba**, `trip_started` = **Dalam perjalanan**,
 `completed` = **Selesai**, `cancelled` = **Dibatalkan**.
 
-### 5.3 Jadwal polling
+### 5.3 Kapan server dipanggil (tanpa polling)
 
-| Siapa | Endpoint | Interval | Berhenti ketika |
-| --- | --- | --- | --- |
-| Customer | `GET /api/v1/orders/{id}/track` | 5 dtk (ikuti `next_poll_seconds` dari server) | status `completed` / `cancelled` |
-| Driver (online, tanpa order aktif) | `GET /api/v1/driver/orders/available` | **5 dtk** | offline, dapat order, atau app ke background |
-| Driver (online / order aktif) | `POST /api/v1/driver/location` | **5 dtk** foreground, **15 dtk** background | offline dan tidak ada order aktif |
-| Driver | `POST /api/v1/driver/availability` | sekali saat user menekan toggle | — |
-| Driver (fase penjemputan) | `GET /api/v1/orders/{id}/route` | sekali saat masuk fase, lalu **hanya** bila `route.computed_at` berubah | pindah fase / order selesai |
-| Driver (pratinjau sebelum ACC) | `GET /api/v1/orders/{id}/route?leg=trip` | sekali saat kartu order dibuka | ACC / kartu ditutup |
-| Driver (order aktif) | `GET /api/v1/orders/{id}/channel-ticket` → WebSocket `/orders/{id}/channel` | tiket sekali per percobaan sambung (60 dtk); ping 30 dtk | order selesai / app ke background |
-| Driver (order aktif, **fallback**) | `GET /api/v1/orders/{id}/track` | 5 dtk, **hanya** selama socket tidak tersambung | socket tersambung kembali |
+**Tidak ada satu pun permintaan berkala.** Semua pembaruan datang dari kanal; endpoint HTTP hanya
+dipanggil sebagai reaksi atas aksi pengguna atau atas satu kali sambungan kanal.
 
-Aturan teknis polling:
+| Siapa | Endpoint | Kapan dipanggil |
+| --- | --- | --- |
+| Penumpang | `GET /api/v1/orders/{id}/track` | sekali saat layar order dibuka, dan sekali setiap kanal tersambung (termasuk setelah putus) |
+| Driver (online, tanpa order aktif) | `POST /api/v1/driver/orders/channel-ticket` → WebSocket `/api/v1/driver/orders/channel` | sekali saat toggle online; `order.available`/`order.removed` membawa kartu masuk & keluarnya |
+| Driver (online, tanpa order aktif) | `GET /api/v1/driver/orders/available` | **snapshot** sekali saat aplikasi dibuka / kanal tersambung ulang |
+| Driver (melapor posisi) | `POST /api/v1/driver/location` | berkala saat ada order aktif: **5 dtk** foreground, **15 dtk** background |
+| Driver | `POST /api/v1/driver/availability` | sekali saat user menekan toggle |
+| Driver (fase penjemputan) | `GET /api/v1/orders/{id}/route` | sekali saat masuk fase, lalu **hanya** bila `route.computed_at` berubah |
+| Driver (pratinjau sebelum ACC) | `GET /api/v1/orders/{id}/route?leg=trip` | sekali saat kartu order dibuka |
+| Driver (order aktif) | `GET /api/v1/orders/{id}/channel-ticket` → WebSocket `/orders/{id}/channel` | tiket sekali per percobaan sambung (60 dtk); ping 30 dtk |
 
-- Satu `Timer` per fitur, dikelola `PollingController` — tidak ada `Timer` di widget.
-- Hentikan polling saat response 401 (jangan spam token mati), refresh dulu lalu lanjut.
-- Jika request gagal (jaringan), lanjutkan polling dengan backoff 5 → 10 → 30 dtk, lalu normal.
-- `POST /driver/location` dibatasi **240 request/60 detik per driver** — interval 5 dtk jauh di bawah batas; jangan kirim lebih dari 1 request yang tumpang tindih (single-flight).
+Aturan teknis:
+
+- **Tidak boleh ada `Timer.periodic` yang meminta data.** Timer yang sah hanya tiga: heartbeat
+  ping, backoff sambung ulang, dan throttle pengiriman lokasi. Daftar order masuk tidak pernah
+  "menunggu refresh" — feed tawaran yang mendorongnya.
+- **Melapor posisi bukan polling.** `POST /driver/location` mengirim **data baru** yang dihasilkan
+  perangkat (lokasi bergerak), bukan pertanyaan "ada yang berubah?". Yang dilarang adalah timer
+  yang **membaca** daftar/status berkala.
+- `POST /driver/location` dibatasi **240 request/60 detik per driver** — interval 5 dtk jauh di
+  bawah batas; jangan kirim lebih dari satu request yang tumpang tindih (single-flight).
 - Selalu kirim **satu** update lokasi terbaru, bukan antrean panjang: buang data lokasi lama
   yang belum terkirim (customer hanya butuh posisi terbaru).
+- 401 pada endpoint mana pun → hentikan pengiriman, refresh token sekali, lalu lanjut; jangan
+  mencoba ulang berkala (itu polling dengan nama lain).
 
 ### 5.4 Apa yang saling terlihat
 
@@ -245,23 +254,26 @@ bergerak. `route.cached = true` berarti geometri lama dipakai ulang (normal).
 Aturan pengambilan rute: ambil geometri **sekali** (`include_route=true`), panggilan berikutnya
 pakai `include_route=false` dan pertahankan polyline yang sudah ada; ganti polyline hanya
 bila `route.leg` atau `route.computed_at` berubah. Animasi ikon: interpolasi dari posisi
-lama ke `progress.snapped` baru selama ±`next_poll_seconds` detik supaya halus.
+lama ke `progress.snapped` baru selama ±1 detik supaya halus.
 
 **Tombol "sudah sampai"** (`POST /api/v1/orders/{id}/pickup-complete`) menggantikan dua aksi
 terpisah: server menulis `driver_arriving → driver_arrived → trip_started` sekaligus
 (idempoten). Dua-tombol (`arriving` → `arrive` → `start`) tetap sah bila UI memilih itu.
 
-**Realtime tanpa polling 5 detik.** Server menyediakan kanal WebSocket per order
+**Realtime tanpa polling sama sekali.** Server menyediakan kanal WebSocket per order
 (Durable Object) — kontrak & aturan reconnect ada di `docs/realtime_channel.md`:
 
 - `POST /orders/{id}/channel-ticket` (peran driver juga boleh) → `{ url, ticket, heartbeat_seconds }`.
 - Sambung `GET {url}?ticket=…`; event: `ready`, `order.status`, `driver.location`
   (`driver_location` + `route` tanpa geometri + `progress`), `pong`.
-- Saat tersambung: **tidak perlu** polling `track`. Setelah tersambung (dan setiap kali
-  tersambung ulang) panggil `track` **sekali** sebagai snapshot — kanal tidak menyimpan
-  riwayat event.
-- Putus/tidak tersedia → fallback ke polling `track` 5 dtk, sambung ulang dengan backoff
-  1→2→5→15→30 dtk sambil meminta tiket baru (TTL tiket 60 dtk).
+- Setelah tersambung (dan setiap kali tersambung ulang) panggil `track` **sekali** sebagai
+  snapshot — kanal tidak menyimpan riwayat event. Tidak ada permintaan berkala dalam keadaan
+  apa pun.
+- Putus/tidak tersedia → sambung ulang dengan backoff 1→2→5→15→30 dtk sambil meminta tiket
+  baru (TTL tiket 60 dtk). **Tidak ada fallback polling**: layar menampilkan keadaan menyambung
+  ulang, dan snapshot diambil sekali lagi begitu tersambung.
+- Daftar order masuk punya kanal sendiri: feed tawaran (`docs/realtime_channel.md` §2.2b) —
+  satu kanal per driver, kuncinya `driver:{id}:offers`.
 
 ---
 
@@ -411,7 +423,7 @@ driver ini** → `404 NOT_FOUND` (sengaja 404 supaya tidak bocor), transisi tida
 | A | `/api/v1/driver/auth/login` | POST | publik | Masuk (§6.2) |
 | B | `/api/v1/driver/auth/logout` | POST | driver | Keluar |
 | C | `/api/v1/driver/me` | GET | driver | Profil + status verifikasi saat dibuka app |
-| D | `/api/v1/driver/orders/available` | GET | driver | Daftar order masuk untuk polling |
+| D | `/api/v1/driver/orders/available` | GET | driver | Snapshot daftar order masuk (dipanggil sekali per sambungan, bukan berkala) |
 | E | `/api/v1/driver/orders` | GET | driver | Order aktif + riwayat milik driver |
 | F | `/api/v1/driver/orders/{id}` | GET | driver | Detail order milik driver (restore setelah app dibuka ulang) |
 | G | `/api/v1/orders/{id}/arriving` | POST | driver | Transisi `driver_assigned → driver_arriving` |
@@ -489,8 +501,8 @@ dipakai untuk merender layar aktif dan riwayat.
 | Endpoint | Kegunaan bagi driver |
 | --- | --- |
 | `POST /api/v1/orders` (header **`Idempotency-Key` wajib**, rate 20/menit) | Sumber order masuk. Order lahir dengan `status: "pending"` |
-| `GET /api/v1/orders/{id}/track` (customer, poll 5 dtk) | Membaca `driver_location` yang dikirim aplikasi driver |
-| `POST /api/v1/orders/{id}/cancel` (customer, `Idempotency-Key`) | Order bisa dibatalkan customer kapan pun sebelum `completed` → kartu order masuk harus hilang di polling berikutnya |
+| `GET /api/v1/orders/{id}/track` (customer, snapshot) | Membaca `driver_location` yang dikirim aplikasi driver |
+| `POST /api/v1/orders/{id}/cancel` (customer, `Idempotency-Key`) | Order bisa dibatalkan customer kapan pun sebelum `completed` → feed tawaran mengirim `order.removed`, jadi kartunya hilang tanpa menunggu apa pun |
 | `POST /api/v1/admin/orders/{id}/assign` | Admin menugaskan driver → order langsung `driver_assigned`, jadi **harus tampil sebagai "Order aktif"** di aplikasi (endpoint F) |
 
 ### 7.5 Model data server (dari `src/server/dto.ts`)
@@ -504,7 +516,7 @@ OrderDetail  = OrderDTO + timeline[] + notes[]
 track        { order_id, status, driver: OrderDriverDTO|null,
                driver_location: {lat,lng,updated_at}|null,
                route: OrderRouteDTO|null, progress: RouteProgressDTO|null,
-               next_poll_seconds: 5 }
+             }
 OrderRouteDTO{ order_id, status, leg: "pickup"|"trip", label, provider: "osm"|"fallback",
                origin, destination, distance_meters, duration_seconds,
                computed_at, cached, points: RoutePoint[]|null,
@@ -654,7 +666,7 @@ Tampilkan `GET /driver/me` untuk state `pending` (layar tunggu verifikasi).
 
 - Peta (`google_maps_flutter`) dengan posisi driver sebagai marker; panah mengikuti heading GPS.
 - **Kartu order masuk**: tampilkan rute penumpang sebagai pratinjau agar driver bisa menilai
-  sebelum menerima — `GET /orders/{id}/route?leg=trip` (fetch sekali per kartu, bukan per polling),
+  sebelum menerima — `GET /orders/{id}/route?leg=trip` (fetch sekali per kartu, bukan berkala),
   plus `distance_to_pickup_meters`, tarif, dan metode bayar.
 - **Kartu status**: chip `Online` / `Offline` + sakelar. Saat Online: minta izin lokasi dulu
   (penolakan → panel edukasi + tombol ke pengaturan).
@@ -694,7 +706,8 @@ Tampilkan `GET /driver/me` untuk state `pending` (layar tunggu verifikasi).
 - Peta menuju drop + `progress.remaining_meters`/`eta_seconds`; tombol **"Selesai"** → `POST /orders/{id}/complete`
   → tampilkan **ringkasan**: kode order, tarif, diskon, total, metode bayar,
   status pembayaran (`completed` = ConnectPay terdebit).
-- Tombol **"Order berikutnya"** → kembali ke Beranda & lanjut polling.
+- Tombol **"Order berikutnya"** → kembali ke Beranda; kanal feed tawaran sudah menyala lagi
+  (kartu order baru datang sendiri).
 
 Setiap aksi: optimistik nonaktifkan tombol, tampilkan spinner di tombol, tangani
 `409 ORDER_INVALID_STATUS` dengan **refresh state dari server** (jangan menebak).
@@ -725,7 +738,7 @@ Provider utama (Riverpod):
 authProvider        AsyncNotifier<TokenSession?>  # login, refresh, logout, force-logout
 driverProvider      AsyncNotifier<DriverProfile?> # /driver/me, diperbarui oleh availability
 availabilityProvider Notifier<bool>               # state online lokal + sinkron ke server
-offerProvider       StreamProvider<List<OfferOrder>>   # timer 5 dtk → /driver/orders/available
+offerProvider       StreamProvider<List<OfferOrder>>   # kanal feed tawaran + snapshot /driver/orders/available
 activeOrderProvider AsyncNotifier<ActiveOrder?>   # accept/arrive/start/complete/restore
 historyProvider     AsyncNotifier<Page<HistoryEntry>>  # kursor
 locationProvider    StreamProvider<GeoPoint>      # geolocator + throttling 5 dtk
@@ -738,7 +751,7 @@ Aturan:
 - `locationProvider` aktif jika `isOnline || activeOrder != null`.
 - `channelProvider` aktif saat ada order aktif: minta tiket → sambung → `track` sekali
   sebagai snapshot → terapkan event `order.status`/`driver.location`. Saat socket tidak
-  tersambung, jalankan `track` polling 5 dtk sebagai fallback (lihat §5.5 & §5.3).
+  tersambung, hanya sambung ulang dengan backoff (tanpa `track` berkala) — lihat §5.5 & §5.3.
 - Semua aksi order lewat satu `OrderRepository` yang me-return `OrderDetailDTO` — provider
   mengganti state dari response (server adalah sumber kebenaran), bukan patch lokal.
 - Saat menerima `401` → interceptor refresh (single-flight) → ulangi request; refresh gagal →
@@ -774,7 +787,8 @@ Tiga state wajib di setiap layar yang memuat data:
 Aturan offline:
 
 - Aksi **Terima/Selesai/Mulai** tidak boleh dianggap sukses tanpa respons server.
-- Saat offline: hentikan polling, tampilkan banner, otomatis lanjut saat kembali online.
+- Saat offline: putuskan kanal, tampilkan banner, sambung kembali saat jaringan pulih
+  (snapshot sekali setelah tersambung).
 - Form tidak ada di aplikasi ini selain login (input telepon boleh disimpan lokal, password tidak).
 
 ---
@@ -861,7 +875,8 @@ driver menerima → customer melihat lokasi → selesai).
 2. Semua pemanggilan lewat repository; **tidak ada URL hardcoded** di selain `app/config`.
 3. `error.code` yang bercabang, bukan `message`.
 4. Setiap tombol aksi punya state disabled/loading dan menangani timeout (Dio timeout 15 dtk).
-5. Interval polling persis §5.3 — jangan menurunkan ke bawah 5 dtk (membebani Workers + rate limit).
+5. Jangan menambah permintaan berkala apa pun (§5.3). Kalau butuh sesuatu yang bergerak terus,
+   dorong dari kanal atau hitung di perangkat — bukan dengan meminta ulang ke server.
 6. Hanya tampilkan `service_type` `ojek`/`motor`; order `car` tidak boleh muncul (v1 motor saja).
 7. Jangan menampilkan `customer.phone` sebelum order ditugaskan (privasi §5.4).
 8. Jangan menulis ulang label status — satu map label di `core/constants` dipakai semua layar.
@@ -883,7 +898,7 @@ Aplikasi Flutter driver yang bisa:
 4. Menjalankan order melalui 4 aksi (`arriving`, `arrive`, `start`, `complete`) dengan
    status server yang selalu tercermin di UI.
 5. **Terhubung dengan customer app**: customer melihat driver ditugaskan, nama/nomor/polisi,
-   dan lokasi bergerak (polling `track`), lalu status sampai `completed`.
+   dan lokasi bergerak (lewat kanal), lalu status sampai `completed`.
 6. Melihat riwayat + timeline, dan profil/status verifikasi.
 7. Lulus `flutter analyze` tanpa warning baru, unit test hijau, dan uji E2E dua aplikasi.
 

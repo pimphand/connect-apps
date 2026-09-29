@@ -1,6 +1,10 @@
 import 'package:intl/intl.dart';
 
-final _currency = NumberFormat.currency(locale: 'id_ID', symbol: 'Rp ', decimalDigits: 0);
+final _currency = NumberFormat.currency(
+  locale: 'id_ID',
+  symbol: 'Rp ',
+  decimalDigits: 0,
+);
 
 const _monthsShort = [
   'Jan',
@@ -34,6 +38,24 @@ const _monthsLong = [
 
 /// `12500` → `Rp 12.500`.
 String formatRupiah(int amount) => _currency.format(amount);
+
+/// Manfaat voucher sebagai teks.
+///
+/// `discount` hanya terisi kalau API dipanggil dengan `?fare=` (server baru bisa
+/// menghitung diskon setelah tarifnya diketahui). Tanpa tarif — mis. kartu voucher di
+/// layar Promo — manfaatnya ditampilkan apa adanya: persentase untuk voucher
+/// `percent`, nominal potongan untuk voucher `fixed`. Jangan mengira-ngira angka
+/// diskon dari `value` persen.
+String formatVoucherBenefit({
+  required String type,
+  required int value,
+  int? discount,
+}) {
+  final computed = discount;
+  if (computed != null) return formatRupiah(computed);
+
+  return type == 'percent' ? '$value%' : formatRupiah(value);
+}
 
 /// Jarak untuk teks sisa perjalanan: `820 m` atau `3,7 km`.
 String formatDistance(int meters) {

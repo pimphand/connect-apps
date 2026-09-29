@@ -14,6 +14,13 @@ export const AUDIT_ACTIONS = [
   'order.cancel',
   'order.note',
   'order.status_change',
+  // Jejak halaman /simulasi: perjalanan yang dijalankan staf atas nama penumpang & driver.
+  'order.simulate_attach',
+  'order.simulate_create',
+  'order.simulate_pickup',
+  'order.simulate_complete',
+  'driver.wallet_topup',
+  'customer.wallet_topup',
   'driver.verify_document',
   'driver.reject_document',
   'driver.suspend',

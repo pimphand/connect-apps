@@ -17,7 +17,7 @@ Semua yang ditulis di sini sudah diverifikasi live terhadap
 | 2b | | Driver mengirim posisi berkala (5 dtk) | `POST /api/v1/driver/location` | `drivers.last_lat/last_lng` |
 | 2c | | Kedua peta menggambar rute + ikon motor bergerak | `GET /api/v1/orders/{id}/route` (driver) / `GET /api/v1/orders/{id}/track` (penumpang) | Geometri + `progress` (posisi menempel di garis, sisa jarak, ETA, arah hadap) |
 | 3 | **Driver menekan tombol "sudah sampai" → status pengantaran** | Satu tombol | `POST /api/v1/orders/{id}/pickup-complete` | `driver_assigned → driver_arriving → driver_arrived → trip_started` (satu panggilan, urutan tetap utuh) |
-| 4 | **Peta penumpang & driver sama-sama menuju titik akhir** | Kedua aplikasi polling | `GET .../track` (penumpang), `GET .../route` (driver) | Pada `trip_started` leg otomatis menjadi `trip` (titik jemput → tujuan) dan rutenya sudah disiapkan saat tombol "sudah sampai" ditekan |
+| 4 | **Peta penumpang & driver sama-sama menuju titik akhir** | Event kanal + snapshot saat sambung | `GET .../track` (penumpang), `GET .../route` (driver) | Pada `trip_started` leg otomatis menjadi `trip` (titik jemput → tujuan) dan rutenya sudah disiapkan saat tombol "sudah sampai" ditekan |
 
 Yang membuat kedua peta **identik**: geometri rute disimpan di server, bukan
 dihitung ulang di klien. Kedua aplikasi menerima `route.computed_at` yang sama
@@ -125,7 +125,7 @@ Auth driver. **Idempoten**: dipanggil dua kali tetap `200` dengan status
 Saat transisi ke `trip_started` berhasil, rute `trip` ikut disiapkan (best-effort)
 supaya peta pengantaran langsung siap di kedua aplikasi.
 
-### 3.3 `GET /api/v1/orders/{id}/track` (penumpang, polling 5 detik)
+### 3.3 `GET /api/v1/orders/{id}/track` (penumpang, snapshot)
 
 Isi respons (semua yang dibutuhkan peta penumpang):
 
@@ -145,23 +145,23 @@ Isi respons (semua yang dibutuhkan peta penumpang):
       "ticket_query_param": "ticket", "ticket_header": "x-channel-ticket",
       "protocol_version": 1, "heartbeat_seconds": 30
     },
-    "next_poll_seconds": 5
   }
 }
 ```
 
-Sejak kanal realtime aktif (`docs/realtime_channel.md`), endpoint ini berperan ganda:
-(1) **snapshot** — dipanggil sekali saat layar order dibuka dan **setiap kali socket
-kanal tersambung ulang**; (2) **fallback** — polling 5 detik selama socket tidak
-tersedia. Kanal hanya mengirim delta (`order.status`, `driver.location`), jadi rasio
-`include_route=false` tetap disarankan untuk polling lanjutan.
+Sejak kanal realtime aktif (`docs/realtime_channel.md`), endpoint ini **hanya** satu hal:
+**snapshot** — dipanggil sekali saat layar order dibuka dan sekali lagi **setiap kali socket
+kanal tersambung** (termasuk setelah putus). Tidak ada polling: kalau socket sedang putus,
+layar menunggu sambungan berikutnya alih-alih meminta data berkala. Kanal hanya mengirim delta
+(`order.status`, `driver.location`), jadi `include_route=false` tetap disarankan untuk
+snapshot lanjutan — geometrinya sudah dipegang klien.
 
 Bagian ini **tidak berubah** untuk kanal realtime: event kanal memakai bentuk `route`
 yang sama (tanpa `points`/`geometry`) dan `progress` yang sama, sehingga model data
 klien hanya perlu satu reducer untuk kedua jalur.
 
 - `include_route=false` → `route.points` dan `route.geometry` bernilai `null`
-  (geometri dari panggilan pertama dipakai terus oleh klien) — hemat ~10 KB per poll.
+  (geometri dari panggilan pertama dipakai terus oleh klien) — hemat ~10 KB per snapshot.
 - `route: null` terjadi kalau rute belum bisa dibuat (mis. posisi driver belum ada);
   peta tetap boleh menggambar titik jemput & tujuan.
 - Rute diperbarui menjadi `leg=trip` tepat setelah status `trip_started`: klien harus
@@ -178,19 +178,19 @@ Server sengaja mengirim `progress` supaya kedua aplikasi tidak menghitung sendir
 | `traveled_meters` / `remaining_meters` | jarak sudah ditempuh / sisa | teks "3,7 km lagi" |
 | `eta_seconds` | perkiraan sisa waktu | teks "± 3 menit" |
 | `ratio` | 0–1 sepanjang geometri | progress bar rute |
-| `index` | indeks verteks tempat posisi menempel | interpolasi lokal antar-poll |
+| `index` | indeks verteks tempat posisi menempel | interpolasi lokal antar-event |
 
 Urutan render yang disarankan:
 
 1. Ambil geometri sekali (`include_route=true`), gambar `Polyline` dari
    `route.geometry.coordinates` (GeoJSON: `[lng, lat]` — **perhatikan urutannya**).
 2. Tempatkan ikon motor di `progress.snapped`, putar sesuai `bearing_degrees`.
-3. Polling berikutnya pakai `include_route=false`; animasikan ikon dari posisi
-   sebelumnya ke `snapped` baru selama ±5 detik (durasi `next_poll_seconds`) agar
-   gerakannya halus, bukan melompat tiap 5 detik.
+3. Snapshot berikutnya (hanya saat kanal tersambung ulang) pakai `include_route=false`;
+   animasikan ikon dari posisi sebelumnya ke `snapped` baru selama ±1 detik supaya
+   gerakannya halus, bukan melompat mengikuti kedatangan event.
 4. Jika `route.leg` berubah (penjemputan → pengantaran) atau `route.computed_at`
    berubah, ganti polyline dan reset titik interpolasi.
-5. Kamera: `fitBounds` sekali di awal, lalu ikuti ikon (jangan fit ulang tiap poll).
+5. Kamera: `fitBounds` sekali di awal, lalu ikuti ikon (jangan fit ulang tiap event).
 
 Ikon: pakai ikon kendaraan (motor) yang menghadap arah jalan; jangan memakai pin
 peta biasa agar bedanya jelas dengan marker titik jemput/tujuan.
@@ -223,7 +223,7 @@ Perilaku saat penyedia bermasalah (timeout 8 dtk, `AbortController`):
 - Setiap kegagalan dicatat: `logger.warn('route_provider_failed', …)`.
 - Batas hitung ulang: **30 panggilan / 60 detik per order+leg**
   (`ROUTE_PROVIDER_RATE_LIMIT`). Kalau batas tercapai, rute dibalas `null`
-  (bukan 429) pada polling supaya tracking tidak mati; log: `route_rate_limited`.
+  (bukan 429) pada snapshot supaya pelacakan tidak mati; log: `route_rate_limited`.
 - Saat ACC & mulai pengantaran, penyiapan rute memakai timeout 4 dtk
   (`WARMUP_TIMEOUT_MS`) dan **tidak pernah** menggagalkan aksi utama; kegagalannya
   tercatat sebagai `route_warmup_failed`.
@@ -242,7 +242,7 @@ Perilaku saat penyedia bermasalah (timeout 8 dtk, `AbortController`):
 | `src/server/dto.ts` | `OrderRouteDTO`, `OrderTrackDTO`, `toOrderRouteDTO` |
 | `src/pages/api/v1/orders/[id]/route.ts` | endpoint rute (§3.1) |
 | `src/pages/api/v1/orders/[id]/pickup-complete.ts` | tombol "sudah sampai" (§3.2) |
-| `src/pages/api/v1/orders/[id]/track.ts` | polling penumpang (§3.3) |
+| `src/pages/api/v1/orders/[id]/track.ts` | snapshot penumpang (§3.3) |
 | `src/server/order.service.ts` | `driverAcceptOrder` (membekukan rute penjemputan), `completePickupAndStartTrip`, `orderForRouteViewer`, `getTrackedOrderForCustomer` |
 | `src/db/schema/orders.ts` | kolom `pickup_route`, `drop_route` |
 | `tests/unit/routing.test.ts` | unit test URL, fallback, progress, pemetaan leg |
@@ -261,7 +261,7 @@ BASE_URL=https://connect-admin.faisaldwiki69.workers.dev bun run scripts/check-r
 ```
 
 `check-route-flow.sh` menjalankan 11 pemeriksaan: login penumpang & driver, rute
-pratinjau sebelum ACC, ACC + rute penumpang, kebekuan geometri, polling penumpang,
+pratinjau sebelum ACC, ACC + rute penumpang, kebekuan geometri, snapshot penumpang,
 tombol "sudah sampai" (termasuk idempotensi + urutan `order_events`), rute bersama
 saat pengantaran, progres ikon motor, batas akses, dan penutupan order.
 
@@ -300,7 +300,7 @@ curl -sS "$BASE/api/v1/orders/$ORDER_ID/route" -H "Authorization: Bearer $DT" \
 curl -sS -X POST "$BASE/api/v1/orders/$ORDER_ID/pickup-complete" -H "Authorization: Bearer $DT" \
   | jq '{status:.data.status, timeline:[.data.timeline[].to_status]}'
 
-# 4) peta penumpang (polling lanjutan tanpa geometri)
+# 4) peta penumpang (snapshot lanjutan tanpa geometri)
 curl -sS "$BASE/api/v1/orders/$ORDER_ID/track?include_route=false" -H "Authorization: Bearer $CT" \
   | jq '{status:.data.status, leg:.data.route.leg, point:.data.progress.snapped, sisa:.data.progress.remaining_meters, eta:.data.progress.eta_seconds}'
 ```
@@ -388,9 +388,9 @@ select code from orders order by created_at desc limit 5;
 
 ## 9. Batasan v1 & rencana berikutnya
 
-- Transport: **WebSocket lewat Durable Object** (`docs/realtime_channel.md`) untuk
-  dorongan seketika, dengan **polling 5 detik** (`next_poll_seconds`) sebagai fallback
-  resmi. Rute tetap harus di-fetch ulang saat `route.computed_at` berubah.
+- Transport: **WebSocket lewat Durable Object** (`docs/realtime_channel.md`) — satu-satunya
+  transport pembaruan. Snapshot `track` diambil sekali per sambungan kanal, tidak ada polling.
+  Rute di-fetch ulang saat `route.computed_at` berubah (atau saat leg berganti).
 - ETA memakai durasi rute dari OSRM (tanpa data lalu lintas realtime).
 - Tidak ada geofence otomatis: `driver_arrived` dan `trip_started` tetap dipicu
   tombol driver (sesuai flow §1 langkah 3).

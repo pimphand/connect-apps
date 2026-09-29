@@ -30,7 +30,7 @@
 | Masuk / daftar / sesi | `POST /api/v1/auth/login`, `POST /api/v1/auth/register`, `POST /api/v1/auth/refresh`, `POST /api/v1/auth/logout`, `GET /api/v1/me` |
 | Saldo ConnectPay + layanan | `GET /api/v1/me` |
 | Estimasi tarif | `POST /api/v1/fare/estimate` |
-| Metode bayar & voucher | `GET /api/v1/payment-methods`, `GET /api/v1/vouchers/available?fare=` |
+| Metode bayar & voucher | `GET /api/v1/payment-methods`, `GET /api/v1/vouchers/available?fare=` (`fare` **opsional**; tanpa `fare` = daftar voucher layar Promo) |
 | Buat order | `POST /api/v1/orders` (`Idempotency-Key` wajib) |
 | Riwayat & detail | `GET /api/v1/orders?limit=&cursor=&status=`, `GET /api/v1/orders/{id}` |
 | Pelacakan | `GET /api/v1/orders/{id}/track?include_route=` (snapshot + polling), `GET /api/v1/orders/{id}/route` |
@@ -68,6 +68,45 @@
 7. **Mode mock tetap ada** (`--dart-define=USE_MOCK_REPOSITORY=true`) untuk
    mengembangkan UI tanpa backend: `MockBookingRepository`, `MockAuthRepository`,
    `MockRealtimeService` mengikuti kontrak API yang sama.
+8. **Lokasi saat ini jadi default aplikasi, dibaca sekali.** Beranda (header) dan
+   layar booking **sama-sama memakai `currentLocationProvider`**
+   (`core/location/location_service.dart`) — bukan dua pembacaan GPS terpisah, jadi
+   GPS dibaca sekali lalu hasilnya dipakai ulang (beranda tetap ter-mount di bawah
+   rute booking yang di-push, sehingga nilai provider bertahan). Provider tidak
+   pernah melempar error: izin ditolak → `CurrentLocation.errorMessage` (layar booking
+   menampilkan snackbar + aksi *Pengaturan*), GPS/plugin mati → objek kosong.
+   Layar booking mengisi titik jemput dari sana (urutan aman: lokasi yang tiba
+   **setelah** pengguna memilih titik jemput manual tidak menimpanya) lalu memindahkan
+   target aktif ke tujuan — perilaku seperti Gojek/Grab. `LocationResult` kini punya
+   field opsional `label`: nama tempat singkat dari blok `address` Nominatim
+   ("Cikawao, Bandung") khusus untuk header; kolom jemput/tujuan tetap memakai alamat
+   lengkap. Kalau izin ditolak atau GPS
+   mati, pengguna diberi pesan singkat (dengan tautan ke pengaturan) dan tetap
+   bisa memilih titik secara manual. Konsekuensinya tarif bisa selesai dihitung
+   sebelum daftar metode bayar tiba → `loadOptions` tidak lagi menurunkan status
+   yang sudah lebih maju daripada `loadingOptions` (kalau tidak, tombol
+   "Pesan sekarang" ikut terkunci).
+10. **Izin lokasi dideklarasikan di kode native, dan peta tidak pernah dipaku ke
+    kota tertentu.** Izin diminta lewat satu jalur saja (`geolocator` check+request;
+    `permission_handler` tinggal untuk `openAppSettings`), tetapi deklarasi platform
+    tetap wajib — tanpa itu Android/iOS menolak permintaan **tanpa pernah menampilkan
+    dialog**: `ACCESS_FINE_LOCATION`/`ACCESS_COARSE_LOCATION` di `AndroidManifest.xml`,
+    `NSLocationWhenInUseUsageDescription` di `ios/Runner/Info.plist`, dan untuk macOS
+    `NSLocationUsageDescription` + entitlement `personal-information.location`
+    (aplikasi macOS berjalan di sandbox). Dijaga test
+    `test/location_permission_config_test.dart`. Sisi petanya: `RideMap` tidak lagi
+    punya koordinat bawaan; pusat peta diambil dari titik/rute, lalu posisi perangkat,
+    dan kalau posisi memang belum diketahui peta menampilkan `kUnknownLocationCenter`
+    (pusat Indonesia) pada zoom negara — bukan jalan di kota yang salah. Posisi
+    perangkat digambar sebagai penanda "Anda di sini" (`CurrentLocationMarker`)
+    selama titik jemput belum ditetapkan. Pesan kegagalan GPS dibedakan: ditolak
+    sekali, ditolak permanen (harus lewat Pengaturan), atau GPS perangkat mati.
+11. **Sheet pembatalan aman dari papan ketik.** `showModalBottomSheet` mengunci
+   isinya di dasar layar dan **tidak** mengangkat apa pun saat papan ketik muncul.
+   Karena itu sheet menambah padding setinggi `MediaQuery.viewInsets.bottom`,
+   membatasi tingginya, dan menaruh **kolom alasan + tombol konfirmasi di luar
+   area gulir** (hanya daftar alasan yang digulir). Hasilnya teks yang diketik dan
+   tombol konfirmasi selalu terlihat di atas papan ketik, tanpa perlu menggulir.
 
 ## Hasil verifikasi terakhir
 
@@ -77,7 +116,9 @@
 | `dart run build_runner build` | ✅ `api_models.freezed.dart` + `api_models.g.dart` (field snake_case) |
 | `flutter analyze` | ✅ **No issues found** |
 | `flutter build web` | ✅ sukses (`build/web`) — seluruh app + dependency peta baru terkompilasi |
-| `flutter test` | ✅ **21 lulus**, 3 dilewati (uji live, butuh opt-in) |
+| `flutter test` | ✅ **41 lulus**, 4 dilewati (uji live, butuh opt-in) — termasuk `booking_default_pickup_test.dart` (4: GPS→jemput, izin ditolak, tarif, pilihan manual tidak ditimpa), `cancellation_sheet_keyboard_test.dart` (3), `home_current_location_test.dart` (3: label lokasi, izin ditolak, satu pembacaan GPS untuk beranda+booking), `map_current_location_test.dart` (3: peta berpusat di posisi perangkat, tidak ada kota bawaan, posisi tak diketahui), `location_permission_config_test.dart` (3: deklarasi izin Android/iOS/macOS), dan `promo_screen_test.dart` (4: voucher tanpa tarif, nominal diskon saat tarif diketahui, daftar kosong, pesan error server) |
+| Uji live `GET /api/v1/vouchers/available` | ✅ tanpa `fare` → `200` + `discount: null` (voucher `min_fare` 25.000 tetap tampil); `?fare=25000` → `200` + `discount: 3750`; tanpa token → `401` |
+| Uji geometry papan ketik (viewport 400×800, `tester.view.viewInsets = 300`) | ✅ kolom alasan & tombol konfirmasi berakhir di y ≤ 500 (batas papan ketik); tanpa perbaikan keduanya berada di y ≈ 800/784 |
 | `CONNECT_LIVE_API=1 flutter test test/live_api_smoke_test.dart` | ✅ **4 lulus** terhadap worker produksi — login `ayu@example.com`, `GET /me`, metode bayar, voucher, estimasi tarif, buat order (`ORD-…`, status `pending`), `track` (leg `trip`, `next_poll_seconds=5`), tiket kanal (`wss://…`, protokol 1), **daftar akun baru + penolakan email duplikat**, lalu **membatalkan order uji** dan membaca riwayat dengan paginasi |
 | `BASE_URL=… bun run scripts/check-cors.ts` (di `admin_api`) | ✅ **19 PASS** — preflight lengkap, origin asing tanpa header CORS, `POST` lintas origin diizinkan hanya untuk allowlist, `403` untuk origin asing, kanal WebSocket menolak origin asing & menerima `localhost` |
 
@@ -110,6 +151,49 @@
    supaya pengguna tidak menunggu perjalanan jaringan hanya untuk salah ketik.
 9. **Satu order aktif per penumpang.** `POST /orders` menolak dengan
    `ACTIVE_ORDER_EXISTS` (409); app menampilkan pesan "Masih ada pesanan berjalan…".
+10. **`ListTile` di dalam `Container` berwarna memicu peringatan Flutter.** Saat sheet
+    pemilih lokasi, sheet voucher, dan kartu pengaturan dirender, framework menegur
+    "ListTile background color or ink splashes may be invisible" karena `DecoratedBox`
+    menutupi Material. Ketiganya kini dibungkus `Material(type: MaterialType.transparency)`
+    — ketemu justru dari uji widget layar booking (uji lain tidak menyentuh layar itu).
+11. **Uji live ke worker bisa kena `429 RATE_LIMITED`** kalau dijalankan berulang dalam
+    waktu singkat (auth punya pembatas laju — perilaku server yang benar). Jalankan ulang
+    setelah jeda sebentar; satu kali jalan normal masih **4 lulus**.
+12. **`EditableText` tidak menjamin menggulir sendiri ke area pandang.** Pada fokus
+    pertama ia hanya menjadwalkan `ensureVisible` bila seleksi sudah valid, sehingga
+    kolom di dalam area gulir bisa tetap tersembunyi di balik papan ketik. Karena itu
+    kolom alasan **tidak** diletakkan di area gulir (lihat keputusan teknis no. 11),
+    bukan mengandalkan `autofocus`. Perilaku ini dikunci lewat test dengan
+    `tester.view.viewInsets`.
+13. **Layar Promo memanggil endpoint voucher tanpa `fare`, padahal server mewajibkannya.**
+    `availableVouchersQuerySchema` mula-mula menuntut `z.coerce.number()` untuk `fare`,
+    jadi `GET /api/v1/vouchers/available` **tanpa** query (persis yang dikirim menu Promo;
+    `query: {'fare': ?fare}` menghilangkan key saat `fare` null) selalu dibalas
+    `400 VALIDATION_ERROR` dengan pesan "Data yang dikirim tidak lengkap atau tidak
+    valid." Menambal di sisi klien dengan `fare=0` bukan solusi: filter
+    `min_fare <= fare` akan menyembunyikan semua voucher berminimum transaksi.
+    Perbaikan di server: `fare` opsional — tanpa `fare` filter `min_fare` dilewati dan
+    `discount` dikirim `null`, sehingga klien menampilkan manfaat voucher apa adanya
+    ("Rp 5.000" / "20%", lihat `formatVoucherBenefit`). `ApiVoucher.discount` jadi
+    `int?`; UI **tidak boleh** memakai `value` voucher persentase sebagai nominal rupiah.
+    Saat `fare` dikirim (layar booking) perilakunya tidak berubah.
+14. **Izin lokasi yang tidak dideklarasikan membuat GPS gagal secara senyap.**
+    Android mengembalikan `deniedForever` tanpa dialog saat izin tidak ada di
+    manifest, jadi `getCurrentLocation()` selalu gagal — dan karena titik jemput
+    tak pernah terisi, peta berhenti di titik tengah bawaan. Gejalanya berlapis:
+    yang terlihat di UI cuma "peta ada di kota lain", padahal akar masalahnya ada
+    di file native. Perbaikan: deklarasi izin (Android/iOS/macOS) **dan** menghapus
+    titik tengah bawaan dari kode peta.
+15. **Kegagalan reverse geocode tidak boleh membuang koordinat GPS.** `CurrentLocation`
+    kini membawa koordinat mentah (`point`) di samping `place`, sehingga saat
+    Nominatim tidak bisa dihubungi peta tetap berpusat di posisi asli pengguna,
+    bukan jatuh ke titik bawaan. Sebelumnya `catch` di provider mengembalikan
+    `CurrentLocation()` kosong.
+16. **Timer `flutter_map` tertinggal di test widget.** `TileLayer` menyisakan timer
+    pemuatan tile, dan binding menolak test yang masih menyisakan timer
+    ("A Timer is still pending…"). Pola yang dipakai di
+    `test/map_current_location_test.dart`: ambil dulu yang mau diperiksa dari widget
+    tree, lalu lepas peta dengan `pumpWidget(SizedBox())` sebelum test berakhir.
 
 ## Celah / langkah berikutnya
 
@@ -117,15 +201,19 @@
    Untuk web yang sudah di-deploy, daftarkan originnya di `CORS_ALLOWED_ORIGINS`
    (localhost sudah otomatis diizinkan).
 2. **Hubungi & Chat** masih placeholder — belum ada endpoint telepon/chat di API.
-3. **Lokasi tersimpan** masih hard-coded di perangkat (`home_data.dart`); belum ada
-   endpoint favorit/`saved places` di backend.
+3. **Lokasi tersimpan** (Kantor/Rumah) masih hard-coded di perangkat
+   (`home_data.dart`); belum ada endpoint favorit/`saved places` di backend.
+   Catatan: header beranda **sudah** memakai lokasi sungguhan dari GPS — yang
+   masih statis hanya daftar shortcut itu.
 4. **Uji live tersambung ke `connect-admin` (data dev)**. Efek samping yang sudah
    diperhitungkan: satu order uji yang langsung dibatalkan, dan satu akun uji
    (`uji.<timestamp>@example.com`) per kali menjalankan uji pendaftaran — belum ada
    endpoint hapus akun, dan `db:seed` akan mereset keduanya. Kalau mau titik uji
    terpisah, sediakan URL worker staging lewat `--dart-define=API_BASE_URL=…`.
-5. **Belum ada test widget untuk peta** (RideMap menarik tile OSM dari jaringan; perlu
-   `tileProvider` palsu sebelum bisa diuji di CI).
+5. ~~Belum ada test widget untuk peta~~ ✅ ada di `test/map_current_location_test.dart`
+   (pusat peta & penanda posisi). Tile OSM tetap dimuat dari jaringan, jadi test
+   memakai pola lepas-peta sebelum berakhir; kalau nanti perlu memeriksa isi tile,
+   suntikkan `tileProvider` palsu.
 6. **Layar daftar akun** sudah ada (`/register`). Belum ada verifikasi email/OTP —
    server belum menyediakannya; akun langsung aktif setelah daftar.
 7. **Pemulihan order aktif setelah app ditutup** (aturan §37.17 dokumen spesifikasi)

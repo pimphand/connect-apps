@@ -35,8 +35,9 @@ Gunakan:
 - Maps: **`flutter_map` (port Dart dari Leaflet) + tile OpenStreetMap** — dipilih di implementasi
   karena tidak butuh API key dan sejalan dengan sumber rute backend (OSM). Geocoding `Nominatim`, rute pratinjau `OSRM`.
   Provider tetap di belakang abstraction `MapService` supaya bisa diganti.
-- Location: `geolocator`.
-- Permission: `permission_handler`.
+- Location: `geolocator` (sekaligus satu-satunya jalur izin: check + request).
+- Permission: `permission_handler` — hanya untuk membuka Pengaturan sistem (`openAppSettings`).
+  Deklarasi izin di kode native tetap wajib (lihat §22).
 - Realtime order/driver tracking: WebSocket atau Socket.IO abstraction.
 - Dependency injection: Riverpod providers.
 - Linting: `flutter_lints`.
@@ -165,9 +166,14 @@ Buat Home Screen mengikuti desain referensi.
 Header menggunakan dark green background dengan:
 
 - Greeting: `Selamat malam, Penumpang`
-- Current pickup/location: `RS Agung`
+- Current location: **lokasi perangkat saat ini** hasil reverse geocode, nama
+  singkat setingkat kecamatan/kota (mis. `Cikawao, Bandung`) — bukan nama kota
+  yang dipatok di kode.
 - Dropdown/location selector.
 - Profile/avatar button di kanan.
+
+Saat lokasi masih dibaca tampilkan `Mencari lokasi…`; kalau izin ditolak/GPS mati
+tampilkan `Lokasi saat ini` (jangan pernah menampilkan koordinat mentah).
 
 Di bawahnya terdapat promotional/service banner:
 
@@ -465,8 +471,9 @@ event: pong             {}                         // jawaban {"type":"ping"} ti
 
 Aturan: **snapshot dulu** (`GET /orders/{id}/track` sekali setiap kali tersambung,
 karena kanal tidak menyimpan riwayat), lalu terapkan event. Kalau socket gagal/putus,
-**fallback ke polling `track` 5 detik** (jangan biarkan layar kosong) dan sambung ulang
-dengan backoff sambil meminta tiket baru (tiket hanya hidup 60 dtk).
+sambung ulang dengan backoff sambil meminta tiket baru (tiket hanya hidup 60 dtk) —
+**jangan** menyalakan timer pengganti: tidak ada polling di aplikasi ini, dan layar cukup
+menampilkan keadaan "menyambung ulang" sampai snapshot berikutnya datang.
 
 Jika koneksi realtime terputus:
 
@@ -499,10 +506,10 @@ Driver marker harus bergerak smooth.
 
 Garis rute **tidak** dihitung di aplikasi: server sudah menyimpannya supaya peta
 penumpang dan peta driver identik (dokumen lengkap: `docs/route_tracking_flow.md`).
-Sumber snapshot: `GET /api/v1/orders/{id}/track` (polling 5 dtk sebagai fallback, ikuti
-`next_poll_seconds`). Jalur utamanya kanal WebSocket — event `driver.location` membawa
-`route` (tanpa `points`/`geometry`) + `progress` dengan bentuk identik, jadi satu model
-data cukup untuk kedua jalur (lihat `docs/realtime_channel.md`).
+Sumber snapshot: `GET /api/v1/orders/{id}/track`, dipanggil **sekali setiap kanal tersambung**
+(termasuk setelah putus) — bukan berkala. Jalur utamanya kanal WebSocket — event
+`driver.location` membawa `route` (tanpa `points`/`geometry`) + `progress` dengan bentuk
+identik, jadi satu model data cukup untuk kedua jalur (lihat `docs/realtime_channel.md`).
 
 ```jsonc
 {
@@ -529,12 +536,13 @@ data cukup untuk kedua jalur (lihat `docs/realtime_channel.md`).
 
 Aturan pemakaian:
 
-- Ambil geometri **sekali** (`track` pertama), panggilan berikutnya boleh memakai
-  `?include_route=false` supaya respons ringan; pertahankan polyline yang sudah ada dan
-  gambar ulang hanya bila `route.leg` atau `route.computed_at` berubah.
+- Ambil geometri **sekali** (`track` pertama), snapshot berikutnya (saat kanal tersambung
+  ulang) boleh memakai `?include_route=false` supaya respons ringan; pertahankan polyline yang
+  sudah ada dan gambar ulang hanya bila `route.leg` atau `route.computed_at` berubah.
 - Taruh ikon motor di `progress.snapped` (bukan `driver_location` mentah) dan putar sesuai
-  `progress.bearing_degrees`, lalu **interpolasikan** gerakannya selama ±`next_poll_seconds`
-  agar halus. Teks sisa jarak/waktu memakai `remaining_meters`/`eta_seconds`.
+  `progress.bearing_degrees`, lalu **interpolasikan** gerakannya selama ±1 detik agar halus
+  (antar-event, bukan antar-polling). Teks sisa jarak/waktu memakai
+  `remaining_meters`/`eta_seconds`.
 - Saat status menjadi `trip_started`, `route.leg` berubah ke `trip` (titik jemput → tujuan):
   ganti polyline dan reset animasi. Sebelum itu, garis yang tampil adalah rute driver
   menuju titik jemput.
@@ -563,13 +571,21 @@ Driver minta dibatalkan
 Alasan lain
 ```
 
-Jika `Alasan lain`, tampilkan text field.
+Jika `Alasan lain`, tampilkan text field (min. 5 karakter, sesuai validasi server).
 
 Button:
 
 ```text
 Konfirmasi pembatalan
 ```
+
+Catatan layout (wajib): `showModalBottomSheet` mengunci isinya di dasar layar dan
+**tidak** mengangkat apa pun saat papan ketik muncul. Jadi sheet ini: (a) menambah
+padding setinggi `MediaQuery.viewInsets.bottom`, (b) membatasi tinggi maksimum, dan
+(c) menaruh **text field + tombol konfirmasi di luar area gulir** — hanya daftar
+alasan yang digulir. Jangan mengandalkan `autofocus`/`ensureVisible`: pada fokus
+pertama `EditableText` hanya menjadwalkan penggulingan bila seleksi sudah valid,
+sehingga field di dalam area gulir bisa tetap tersembunyi di balik papan ketik.
 
 ---
 
@@ -638,6 +654,16 @@ Promo page berisi:
 - Minimum transaction.
 - Discount.
 
+Daftar ini diambil **tanpa** `?fare=`: di layar Promo pengguna belum memilih rute, jadi server
+belum bisa menghitung diskon rupiah. Server membalas `discount: null` dan daftar mencakup
+voucher berminimum transaksi. Karena itu:
+
+- tampilkan manfaat voucher **apa adanya** ("Rp 5.000" untuk `fixed`, "20%" untuk `percent`)
+  lewat `formatVoucherBenefit` — jangan pernah membaca `value` voucher persentase sebagai
+  nominal rupiah, dan jangan menampilkan `discount` mentah tanpa memeriksa null;
+- minimum transaksi tetap ditulis di kartu ("Min. transaksi Rp 25.000");
+- `?fare=` hanya dipakai di alur pemesanan, ketika tarif sudah diketahui.
+
 ---
 
 ## 21. Settings Screen
@@ -659,14 +685,36 @@ Logout
 
 ## 22. Location Permission
 
-Saat user membutuhkan lokasi:
+### Deklarasi izin di kode native (wajib)
+
+Izin **tidak cukup diminta dari Dart**. Tanpa deklarasi di kode native, Android/iOS
+menolak permintaan **tanpa pernah menampilkan dialog**, sehingga pembacaan lokasi
+selalu gagal secara senyap dan peta jatuh ke titik tengah bawaan:
+
+| Platform | Yang wajib ada |
+| --- | --- |
+| Android | `android.permission.ACCESS_FINE_LOCATION` + `ACCESS_COARSE_LOCATION` di `android/app/src/main/AndroidManifest.xml` |
+| iOS | `NSLocationWhenInUseUsageDescription` (string berisi alasan, tidak boleh kosong) di `ios/Runner/Info.plist` |
+| macOS | `NSLocationUsageDescription` di `macos/Runner/Info.plist` + entitlement `com.apple.security.personal-information.location` di `DebugProfile.entitlements` & `Release.entitlements` (sandbox) |
+
+Dijaga test `test/location_permission_config_test.dart` supaya deklarasi ini tidak
+hilang lagi tanpa ketahuan.
+
+### Alur
+
+Satu jalur izin saja: **`geolocator`** untuk `checkPermission`/`requestPermission`.
+`permission_handler` hanya untuk `openAppSettings()`. Saat user membutuhkan lokasi:
 
 1. Request location permission.
 2. Jika granted → ambil current location.
 3. Jika denied → tampilkan explanation.
 4. Jika permanently denied → arahkan ke system settings.
+5. Jika GPS perangkat mati → beri pesan sendiri (bukan pesan izin).
 
 Jangan crash jika permission tidak diberikan.
+
+Koordinat yang sudah terbaca **jangan dibuang** kalau reverse geocode gagal; peta
+harus tetap berpusat di posisi asli pengguna.
 
 ---
 
@@ -682,6 +730,15 @@ Support:
 - Reverse geocoding.
 - Route calculation.
 - Distance calculation.
+
+Aturan pusat peta:
+
+- **Jangan patok kota apa pun di kode.** Pusat peta berurutan: geometri rute → titik
+  jemput/tujuan → posisi perangkat saat ini. Kalau posisi memang belum diketahui, peta
+  menampilkan pusat Indonesia pada zoom negara (`kUnknownLocationCenter`) — lebih baik
+  daripada menampilkan jalan di kota yang salah.
+- Tandai posisi perangkat dengan penanda "Anda di sini" selama titik jemput belum
+  ditetapkan; setelah pin jemput muncul, penanda itu dilepas supaya tidak dobel.
 
 Gunakan abstraction:
 
@@ -802,7 +859,7 @@ abstract class BookingRepository {
   Future<ApiPage<ApiOrder>> getOrderHistory({String? status, String? cursor, int limit});
 
   /// Snapshot pelacakan: status, driver, posisi, geometri rute, progres ikon motor.
-  /// Ambil `includeRoute: true` sekali; polling lanjutan memakai `false`.
+  /// Ambil `includeRoute: true` sekali; snapshot lanjutan memakai `false`.
   Future<ApiOrderTracking> trackOrder(String orderId, {bool includeRoute = true});
 
   /// Rute satu leg (opsional; `track` sudah membawa geometri).
@@ -1199,6 +1256,15 @@ Implement:
 16. Realtime connection harus mempunyai reconnect strategy.
 17. Active order harus dapat dipulihkan setelah aplikasi restart.
 18. UI harus mengikuti gambar referensi, bukan sekadar membuat UI booking generik.
+19. Lokasi **saat ini** adalah default aplikasi dan **dibaca sekali**: satu provider
+    (`currentLocationProvider`) dipakai beranda (nama tempat singkat di header) dan
+    layar booking (titik jemput otomatis, lalu target aktif pindah ke tujuan). Jangan
+    membaca GPS ulang di tiap layar. Lokasi yang tiba setelah pengguna memilih titik
+    jemput manual tidak boleh menimpanya.
+    Izin ditolak/GPS mati → teks/pesan fallback, pengguna memilih titik manual;
+    jangan blokir layar dan jangan pernah menampilkan koordinat mentah.
+20. Bottom sheet yang berisi input: geser isinya setinggi papan ketik, batasi
+    tingginya, dan simpan kolom input + tombol aksi **di luar** area gulir.
 
 ---
 
@@ -1272,8 +1338,11 @@ Sebelum coding:
 Aplikasi `customer_app` **sudah tersambung ke API sungguhan** (worker
 `connect-admin`): auth (masuk **dan daftar akun**) + simpan/refresh token, estimasi tarif,
 pembuatan order idempoten, peta Leaflet dengan rute server + ikon motor berotasi, kanal
-WebSocket order dengan fallback polling, riwayat & detail, serta pembatalan. Klien web juga
-sudah didukung (CORS allowlist di worker).
+WebSocket order tanpa polling, riwayat & detail, serta pembatalan. Klien web juga
+sudah didukung (CORS allowlist di worker). Header beranda dan titik jemput
+default memakai lokasi perangkat saat ini (izin ditolak → fallback manual, tanpa koordinat
+mentah), dan sheet pembatalan tetap terpakai saat papan ketik terbuka (kolom alasan +
+tombol konfirmasi tidak tertutup).
 
 Catatan status lengkap, keputusan teknis, hasil verifikasi (termasuk uji live ke
 worker), dan celah yang tersisa ada di `customer_app/PROGRESS.md`.

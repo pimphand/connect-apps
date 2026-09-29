@@ -2,26 +2,29 @@ import { runWithDatabase, type DatabaseRuntimeEnv } from '@/db/client';
 import { allowedCorsOrigin } from '@/lib/http/cors';
 import { orderChannelAccess } from '@/server/order.service';
 
-import { CHANNEL_TICKET_HEADER, verifyChannelTicket } from './channel-ticket';
+import { matchChannelPath, resolveChannelRequest } from './channels';
 import type { OrderChannelNamespace } from './publish';
-
-const CHANNEL_PATH = /^\/api\/v1\/orders\/([^/]+)\/channel$/;
 
 export type ChannelRuntimeEnv = DatabaseRuntimeEnv & {
   ORDER_CHANNEL?: OrderChannelNamespace | undefined;
 };
 
 /**
- * Kanal WebSocket order ditangani **worker entry** (`src/worker.ts`), bukan rute
- * Astro. Alasannya: respons upgrade (`status 101` + `webSocket`) harus diteruskan
- * apa adanya — kalau lewat pipeline Astro/middleware, responsnya bisa dibungkus
- * ulang dan upgrade-nya hilang.
+ * Kanal WebSocket ditangani **worker entry** (`src/worker.ts`), bukan rute Astro.
+ * Alasannya: respons upgrade (`status 101` + `webSocket`) harus diteruskan apa adanya —
+ * kalau lewat pipeline Astro/middleware, responsnya bisa dibungkus ulang dan upgrade-nya
+ * hilang.
  *
- * Path ini satu-satunya jalur realtime; semua perubahan data tetap lewat endpoint
- * HTTP biasa (`/driver/location`, `/orders/{id}/…`).
+ * Tiga jalur kanal yang ada (semuanya lewat sini):
+ * - `/api/v1/orders/{id}/channel` — penumpang, driver, staf.
+ * - `/api/v1/admin/simulation/requests/channel` — feed permintaan untuk staf.
+ * - `/api/v1/driver/orders/channel` — feed tawaran untuk satu driver.
+ *
+ * Path dan peran yang sah ada di `./channels`; file ini menambahkan dua hal yang hanya
+ * bisa diperiksa di sini: origin browser dan kepemilikan order (dari database).
  */
 export function isChannelRequest(request: Request): boolean {
-  return request.method === 'GET' && CHANNEL_PATH.test(new URL(request.url).pathname);
+  return request.method === 'GET' && matchChannelPath(new URL(request.url).pathname) !== null;
 }
 
 export async function handleChannelRequest(
@@ -41,23 +44,24 @@ export async function handleChannelRequest(
     return problem(403, 'ORIGIN_NOT_ALLOWED', 'Origin ini tidak diizinkan membuka kanal realtime.');
   }
 
-  const url = new URL(request.url);
-  const orderId = CHANNEL_PATH.exec(url.pathname)?.[1] ?? '';
-  const ticket = url.searchParams.get('ticket') ?? request.headers.get(CHANNEL_TICKET_HEADER) ?? '';
-
-  const claims = await verifyChannelTicket(ticket, orderId);
-  if (!claims) {
-    return problem(401, 'CHANNEL_TICKET_INVALID', 'Tiket kanal tidak valid atau kedaluwarsa.');
-  }
+  const resolved = await resolveChannelRequest(request);
+  if (!resolved.ok) return problem(resolved.status, resolved.code, resolved.message);
 
   // Kepemilikan order diperiksa ulang dari database, bukan hanya dari tiket:
   // tiket hanya membuktikan identitas pemanggil, bukan (masih) haknya atas order.
-  const allowed = await runWithDatabase(runtimeEnv, () =>
-    orderChannelAccess(orderId, { role: claims.role, subjectId: claims.subjectId }),
-  );
+  // Kanal feed tidak perlu pemeriksaan ini: kuncinya diturunkan dari identitas di dalam
+  // tiket, dan tiket hanya diterbitkan setelah izin staf/driver aktif diperiksa.
+  if (resolved.kind === 'order') {
+    const allowed = await runWithDatabase(runtimeEnv, () =>
+      orderChannelAccess(resolved.key, {
+        role: resolved.claims.role,
+        subjectId: resolved.claims.subjectId,
+      }),
+    );
 
-  if (!allowed) {
-    return problem(404, 'NOT_FOUND', 'Order tidak ditemukan.');
+    if (!allowed) {
+      return problem(404, 'NOT_FOUND', 'Order tidak ditemukan.');
+    }
   }
 
   const namespace = runtimeEnv.ORDER_CHANNEL;
@@ -67,7 +71,7 @@ export async function handleChannelRequest(
 
   // Request asli diteruskan apa adanya (URL sudah membawa tiket); DO memverifikasi
   // tiket sekali lagi sebagai pertahanan berlapis.
-  return namespace.get(namespace.idFromName(orderId)).fetch(request);
+  return namespace.get(namespace.idFromName(resolved.key)).fetch(request);
 }
 
 function problem(status: number, code: string, message: string): Response {

@@ -5,26 +5,37 @@ import {
   CHANNEL_PROTOCOL_VERSION,
   isChannelClientMessage,
   type ChannelEvent,
+  type ChannelRole,
 } from '@/types/realtime';
 
-import { CHANNEL_TICKET_HEADER, verifyChannelTicket } from './channel-ticket';
-
-/** Pola path kanal; DO mengambil id order langsung dari URL request. */
-const CHANNEL_PATH = /^\/api\/v1\/orders\/([^/]+)\/channel$/;
+import { resolveChannelRequest, type ChannelKind } from './channels';
 
 interface SocketAttachment {
-  role: 'customer' | 'driver';
-  orderId: string;
+  role: ChannelRole;
+  kind: ChannelKind;
+  /** Kunci kanal: id order, `staff:requests`, atau `driver:{id}:offers`. */
+  channelKey: string;
   connectedAt: string;
 }
 
 /**
- * Satu Durable Object per order (`idFromName(orderId)`) yang memegang koneksi
- * WebSocket penumpang & driver order itu, lalu menyiarkan event realtime.
+ * Satu Durable Object per kanal, yang memegang koneksi WebSocket penyimaknya lalu
+ * menyiarkan event realtime. Tiga jenis kanal memakai kelas yang sama:
+ *
+ * - **order** — kunci = id order (`/api/v1/orders/{id}/channel`); penyimaknya penumpang,
+ *   driver, dan staf.
+ * - **staff-requests** — kunci = `staff:requests`; daftar permintaan penumpang tanpa
+ *   driver untuk halaman `/simulasi`.
+ * - **driver-offers** — kunci = `driver:{id}:offers`; tawaran order di sekitar satu driver.
+ *
+ * Kelasnya tidak peduli apa arti kunci itu: ia hanya menerima koneksi yang tiketnya sah
+ * untuk kunci tersebut, lalu menyiarkan apa yang dikirim pemanggil. Semua keputusan tentang
+ * jalur, kunci, dan peran ada di `./channels` supaya worker entry dan DO tidak bisa berbeda
+ * pendapat.
  *
  * Alasan memakai Durable Object: Worker biasa stateless — request `POST
  * /driver/location` tidak bisa "mendorong" apa pun ke koneksi yang dipegang
- * isolate lain. DO menjadi titik pertemuan untuk order tersebut.
+ * isolate lain. DO menjadi titik pertemuan untuk kanal tersebut.
  *
  * WebSocket Hibernation (`acceptWebSocket` + `getWebSockets`) dipakai agar DO
  * boleh dibuang dari memori saat tidak ada aktivitas tanpa memutus socket — jadi
@@ -40,31 +51,28 @@ export class OrderChannel extends DurableObject<Env> {
 
     // Pertahanan berlapis: worker entry sudah memvalidasi, DO memvalidasi lagi
     // supaya stub yang dipanggil dari jalur lain tidak menjadi celah.
-    const url = new URL(request.url);
-    const orderId = CHANNEL_PATH.exec(url.pathname)?.[1] ?? '';
-    const ticket = url.searchParams.get('ticket') ?? request.headers.get(CHANNEL_TICKET_HEADER) ?? '';
-    const claims = await verifyChannelTicket(ticket, orderId);
-
-    if (!claims) {
-      return json(
-        { code: 'CHANNEL_TICKET_INVALID', message: 'Tiket kanal tidak valid atau kedaluwarsa.' },
-        401,
-      );
+    const resolved = await resolveChannelRequest(request);
+    if (!resolved.ok) {
+      return json({ code: resolved.code, message: resolved.message }, resolved.status);
     }
 
+    const { kind, key, claims } = resolved;
     const pair = new WebSocketPair();
 
     this.ctx.acceptWebSocket(pair[1]);
     pair[1].serializeAttachment({
       role: claims.role,
-      orderId: claims.orderId,
+      kind,
+      channelKey: key,
       connectedAt: new Date().toISOString(),
     } satisfies SocketAttachment);
 
     send(pair[1], {
       type: 'ready',
       protocol_version: CHANNEL_PROTOCOL_VERSION,
-      order_id: claims.orderId,
+      // Medan ini bernama `order_id` demi kompatibilitas klien mobile; pada kanal feed
+      // isinya kunci kanal (mis. `staff:requests`), bukan id order.
+      order_id: key,
       role: claims.role,
       heartbeat_seconds: CHANNEL_HEARTBEAT_SECONDS,
       at: new Date().toISOString(),

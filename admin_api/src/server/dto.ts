@@ -14,7 +14,7 @@ import type {
   walletLedger,
 } from '@/db/schema';
 import type { OrderStatus } from '@/types/orders';
-import { CANCELLABLE_STATUSES, nextStatuses } from '@/types/orders';
+import { CANCELLABLE_STATUSES, STAFF_CANCELLABLE_STATUSES, nextStatuses } from '@/types/orders';
 import { routeLegLabel, type RouteLeg, type RoutePoint, type RouteProgress, type RouteProvider, type StoredOrderRoute } from '@/types/routes';
 
 export type OrderRow = InferSelectModel<typeof orders>;
@@ -65,7 +65,10 @@ export interface OrderDTO {
   payment_method: string;
   cancel: { reason: string | null; by: string | null; at: string | null } | null;
   allowed_next_statuses: readonly OrderStatus[];
+  /** Penumpang boleh membatalkan sendiri (tanpa `trip_started`). */
   can_cancel: boolean;
+  /** Staf boleh membatalkan dari dashboard (termasuk `trip_started`). */
+  can_cancel_staff: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -117,7 +120,7 @@ export interface RouteGeometryDTO {
 /**
  * Rute order untuk peta kedua aplikasi (lihat docs/route_tracking_flow.md).
  * `points`/`geometry` bernilai null kalau pemanggil memakai `include_route=false`
- * (polling lanjutan memakai geometri dari panggilan pertama).
+ * (snapshot lanjutan memakai geometri dari panggilan pertama).
  */
 export interface OrderRouteDTO {
   order_id: string;
@@ -161,9 +164,8 @@ export interface OrderTrackDTO {
   driver_location: { lat: number; lng: number; updated_at: string } | null;
   route: OrderRouteDTO | null;
   progress: RouteProgressDTO | null;
-  /** Kanal realtime (WebSocket); `track` tetap dipakai sebagai fallback. */
+  /** Kanal realtime (WebSocket) — sumber semua pembaruan setelah snapshot ini. */
   channel: OrderChannelInfoDTO;
-  next_poll_seconds: number;
 }
 
 export interface OrderRefs {
@@ -198,6 +200,7 @@ export function toOrderDTO(order: OrderRow, refs: OrderRefs): OrderDTO {
         : null,
     allowed_next_statuses: nextStatuses(order.status),
     can_cancel: CANCELLABLE_STATUSES.includes(order.status),
+    can_cancel_staff: STAFF_CANCELLABLE_STATUSES.includes(order.status),
     created_at: order.createdAt.toISOString(),
     updated_at: order.updatedAt.toISOString(),
   };

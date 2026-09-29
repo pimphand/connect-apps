@@ -5,7 +5,9 @@ export type StaffRole = (typeof STAFF_ROLES)[number];
 
 const PERMISSIONS: Record<StaffRole, readonly string[]> = {
   admin: ['*'],
-  ops: ['order:*', 'driver:*', 'voucher:*', 'user:read', 'user:block'],
+  // 'simulation:run' terpisah dari 'order:*' karena halaman simulasi menjalankan
+  // perjalanan lengkap (termasuk menggerakkan driver) atas nama penumpang & driver.
+  ops: ['order:*', 'driver:*', 'voucher:*', 'user:read', 'user:block', 'simulation:run'],
   finance: ['payment:*', 'order:read', 'refund:approve'],
   support: ['order:read', 'order:note', 'user:read'],
 };

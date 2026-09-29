@@ -1,10 +1,10 @@
 import { z } from 'zod';
 
-import { cursorQuerySchema } from './orders';
+import { cursorQuerySchema, optionalQuery } from './orders';
 
 export const customerListQuerySchema = cursorQuerySchema.extend({
-  status: z.enum(['active', 'blocked']).optional(),
-  search: z.string().trim().min(2).max(60).optional(),
+  status: optionalQuery(z.enum(['active', 'blocked'])),
+  search: optionalQuery(z.string().trim().min(2).max(60)),
 });
 
 export const customerBlockSchema = z.object({

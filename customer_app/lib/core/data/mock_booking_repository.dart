@@ -164,7 +164,6 @@ class MockBookingRepository implements BookingRepository {
         path: '/api/v1/orders/mock/channel',
         ticketPath: '/api/v1/orders/mock/channel-ticket',
       ),
-      nextPollSeconds: 5,
     );
   }
 

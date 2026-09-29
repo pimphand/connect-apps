@@ -36,13 +36,6 @@ class HttpMapService implements MapService {
 
   final Dio _dio;
 
-  /// Titik tengah default (Bandung) — dipakai saat pengguna belum memberi izin lokasi.
-  static const fallbackCenter = LocationResult(
-    latitude: -6.9175,
-    longitude: 107.6191,
-    address: 'Bandung',
-  );
-
   @override
   Future<List<LocationResult>> search(String query) async {
     final trimmed = query.trim();
@@ -62,9 +55,11 @@ class HttpMapService implements MapService {
       );
 
       final results = response.data ?? const [];
-      return results.whereType<Map>().map(_toLocation).whereType<LocationResult>().toList(
-        growable: false,
-      );
+      return results
+          .whereType<Map>()
+          .map(_toLocation)
+          .whereType<LocationResult>()
+          .toList(growable: false);
     } on DioException {
       return const [];
     }
@@ -97,13 +92,14 @@ class HttpMapService implements MapService {
       );
 
       final body = response.data;
-      final label = body == null ? null : body['display_name'];
+      final displayName = body == null ? null : body['display_name'];
       return LocationResult(
         latitude: latitude,
         longitude: longitude,
-        address: label is String && label.trim().isNotEmpty
-            ? label.trim()
+        address: displayName is String && displayName.trim().isNotEmpty
+            ? displayName.trim()
             : 'Lokasi di peta',
+        label: _shortLabel(body?['address']),
       );
     } on DioException {
       // Reverse geocode gagal bukan alasan memblokir pemilihan titik di peta.
@@ -185,7 +181,43 @@ class HttpMapService implements MapService {
       address: label is String && label.trim().isNotEmpty
           ? label.trim()
           : _coordinateLabel(lat, lon),
+      label: _shortLabel(item['address']),
     );
+  }
+
+  /// Nama tempat singkat dari blok `address` Nominatim, mis.
+  /// "Cikawao, Bandung" — dipakai header beranda supaya tidak menampilkan
+  /// alamat lengkap ("Jl. Asia Afrika No. 1, Cikawao, …, Indonesia").
+  static String? _shortLabel(dynamic address) {
+    if (address is! Map) return null;
+
+    String? pick(List<String> keys) {
+      for (final key in keys) {
+        final value = address[key];
+        if (value is String && value.trim().isNotEmpty) return value.trim();
+      }
+      return null;
+    }
+
+    // Wilayah setingkat kelurahan/kecamatan di Indonesia, lalu kotanya.
+    final area = pick([
+      'suburb',
+      'village',
+      'neighbourhood',
+      'quarter',
+      'city_district',
+    ]);
+    final city = pick([
+      'city',
+      'town',
+      'municipality',
+      'county',
+      'state_district',
+      'state',
+    ]);
+
+    if (area != null && city != null && area != city) return '$area, $city';
+    return area ?? city;
   }
 }
 
@@ -203,7 +235,10 @@ RouteResult fallbackLine(LocationResult origin, LocationResult destination) {
     durationSeconds: (distance / 1000 / 25 * 3600).round(),
     points: [
       MapPoint(latitude: origin.latitude, longitude: origin.longitude),
-      MapPoint(latitude: destination.latitude, longitude: destination.longitude),
+      MapPoint(
+        latitude: destination.latitude,
+        longitude: destination.longitude,
+      ),
     ],
   );
 }
@@ -215,7 +250,9 @@ double haversineMeters(double lat1, double lon1, double lat2, double lon2) {
 
   final h =
       math.pow(math.sin(dLat / 2), 2) +
-      math.pow(math.sin(dLon / 2), 2) * math.cos(_toRadians(lat1)) * math.cos(_toRadians(lat2));
+      math.pow(math.sin(dLon / 2), 2) *
+          math.cos(_toRadians(lat1)) *
+          math.cos(_toRadians(lat2));
 
   return 2 * earthRadius * math.asin(math.sqrt(h));
 }

@@ -1,10 +1,10 @@
 import { z } from 'zod';
 
-import { cursorQuerySchema } from './orders';
+import { cursorQuerySchema, optionalQuery } from './orders';
 
 export const paymentListQuerySchema = cursorQuerySchema.extend({
-  status: z.enum(['pending', 'paid', 'failed', 'refunded']).optional(),
-  method: z.enum(['cash', 'connectpay']).optional(),
+  status: optionalQuery(z.enum(['pending', 'paid', 'failed', 'refunded'])),
+  method: optionalQuery(z.enum(['cash', 'connectpay'])),
 });
 
 export const refundSchema = z.object({

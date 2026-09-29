@@ -7,7 +7,14 @@ abstract class LocationResult with _$LocationResult {
   const factory LocationResult({
     required double latitude,
     required double longitude,
+
+    /// Alamat lengkap (dipakai kolom titik jemput/tujuan).
     required String address,
+
+    /// Nama tempat singkat untuk header, mis. "Cikawao, Bandung".
+    /// Null bila penyedia hanya memberi alamat lengkap tanpa rincian wilayah
+    /// (atau saat reverse geocode gagal) — pemanggil yang menentukan fallback.
+    String? label,
   }) = _LocationResult;
 }
 

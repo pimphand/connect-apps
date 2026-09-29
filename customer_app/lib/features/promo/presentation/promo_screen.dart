@@ -9,7 +9,9 @@ import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/widgets.dart';
 
 /// Voucher yang bisa dipakai penumpang ini (`GET /api/v1/vouchers/available`).
-final availableVouchersProvider = FutureProvider.autoDispose<List<ApiVoucher>>((ref) {
+final availableVouchersProvider = FutureProvider.autoDispose<List<ApiVoucher>>((
+  ref,
+) {
   return ref.watch(bookingRepositoryProvider).getAvailableVouchers();
 });
 
@@ -71,7 +73,9 @@ class PromoScreen extends ConsumerWidget {
                   child: Center(child: CircularProgressIndicator()),
                 ),
                 error: (error, _) => ErrorState(
-                  message: error is ApiException ? error.message : 'Gagal memuat promo',
+                  message: error is ApiException
+                      ? error.message
+                      : 'Gagal memuat promo',
                   onRetry: () => ref.invalidate(availableVouchersProvider),
                 ),
                 data: (items) => items.isEmpty
@@ -84,7 +88,9 @@ class PromoScreen extends ConsumerWidget {
                         children: items
                             .map(
                               (voucher) => Padding(
-                                padding: const EdgeInsets.only(bottom: AppSpacing.md),
+                                padding: const EdgeInsets.only(
+                                  bottom: AppSpacing.md,
+                                ),
                                 child: _VoucherCard(voucher: voucher),
                               ),
                             )
@@ -99,7 +105,11 @@ class PromoScreen extends ConsumerWidget {
                 'Buka layar pemesanan, pilih titik jemput dan tujuan, lalu tekan '
                 '"Pilih voucher" sebelum menekan tombol pesan. Diskon akan dihitung '
                 'ulang oleh server bersama tarif akhir.',
-                style: TextStyle(fontSize: 13, color: AppColors.textSecondary, height: 1.5),
+                style: TextStyle(
+                  fontSize: 13,
+                  color: AppColors.textSecondary,
+                  height: 1.5,
+                ),
               ),
             ],
           ),
@@ -107,6 +117,17 @@ class PromoScreen extends ConsumerWidget {
       ),
     );
   }
+}
+
+/// Teks singkat di kotak kiri kartu voucher: `5K` untuk potongan rupiah,
+/// `20%` untuk voucher persentase.
+///
+/// Di layar Promo tidak ada tarif, jadi `discount` selalu `null` — jangan pakai
+/// `discount` mentah sebagai nominal (untuk voucher persentase `value` adalah angka
+/// persen, bukan rupiah).
+String _benefitBadge(ApiVoucher voucher) {
+  if (voucher.type == 'percent') return '${voucher.value}%';
+  return '${(voucher.discount ?? voucher.value) ~/ 1000}K';
 }
 
 class _VoucherCard extends StatelessWidget {
@@ -136,16 +157,16 @@ class _VoucherCard extends StatelessWidget {
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                const Text(
-                  'Rp',
-                  style: TextStyle(
+                Text(
+                  voucher.type == 'percent' ? 'Diskon' : 'Rp',
+                  style: const TextStyle(
                     fontSize: 10,
                     fontWeight: FontWeight.w600,
                     color: AppColors.primary,
                   ),
                 ),
                 Text(
-                  '${(voucher.discount > 0 ? voucher.discount : voucher.value) ~/ 1000}K',
+                  _benefitBadge(voucher),
                   style: const TextStyle(
                     fontSize: 18,
                     fontWeight: FontWeight.w700,
@@ -173,14 +194,20 @@ class _VoucherCard extends StatelessWidget {
                 const SizedBox(height: AppSpacing.xs),
                 Text(
                   voucher.description,
-                  style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: AppColors.textSecondary,
+                  ),
                 ),
                 const SizedBox(height: AppSpacing.xs),
                 Text(
                   voucher.minFare > 0
                       ? 'Min. transaksi ${formatRupiah(voucher.minFare)}'
                       : 'Tanpa minimum transaksi',
-                  style: const TextStyle(fontSize: 11, color: AppColors.textSecondary),
+                  style: const TextStyle(
+                    fontSize: 11,
+                    color: AppColors.textSecondary,
+                  ),
                 ),
               ],
             ),

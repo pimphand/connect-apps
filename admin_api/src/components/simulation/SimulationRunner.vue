@@ -1,0 +1,1413 @@
+<script setup lang="ts">
+import { Ban, Loader2, Pause, Play, Plus, Wallet } from '@lucide/vue';
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
+
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Textarea } from '@/components/ui/textarea';
+import {
+  SIMULATION_STEPS,
+  SIMULATION_ARRIVAL_METERS,
+  SIMULATION_SPEED_MPS,
+  advanceAlongPath,
+} from '@/lib/simulation';
+import { formatRupiah } from '@/lib/money';
+import type { SimulationOptionsDTO, SimulationStateDTO } from '@/server/simulation.service';
+import type { ChannelEvent } from '@/types/realtime';
+import type { SimulationRequestDTO } from '@/types/simulation';
+
+import SimulationMap from './SimulationMap.vue';
+
+interface LatLng {
+  lat: number;
+  lng: number;
+}
+
+interface LogEntry {
+  at: string;
+  text: string;
+  kind: 'info' | 'action' | 'error';
+}
+
+type ChannelStatus = 'idle' | 'connecting' | 'connected' | 'offline';
+
+const options = ref<SimulationOptionsDTO | null>(null);
+const state = ref<SimulationStateDTO | null>(null);
+const requests = ref<SimulationRequestDTO[]>([]);
+const requestsError = ref('');
+const errorMessage = ref('');
+const busy = ref(false);
+const loading = ref(true);
+
+/** Posisi driver yang dipakai peta. Selama simulasi berjalan, browser yang jadi acuannya. */
+const localDriver = ref<LatLng | null>(null);
+const running = ref(false);
+const legArrived = ref(false);
+const traveled = ref(0);
+
+const channelStatus = ref<ChannelStatus>('idle');
+/** Status kanal feed permintaan — kanal inilah yang menggantikan penyegaran berkala. */
+const feedStatus = ref<ChannelStatus>('idle');
+const logs = ref<LogEntry[]>([]);
+
+const pickMode = ref<'pickup' | 'drop' | 'driver' | null>(null);
+
+const form = reactive({
+  customerId: '',
+  serviceType: 'ojek',
+  paymentMethod: 'connectpay',
+  pickupAddress: '',
+  pickupLat: 0,
+  pickupLng: 0,
+  dropAddress: '',
+  dropLat: 0,
+  dropLng: 0,
+  voucherCode: '',
+});
+
+const driverChoice = reactive({ driverId: '', lat: 0, lng: 0 });
+const cancelReason = ref('');
+const topUp = reactive({ target: 'driver' as 'driver' | 'customer', amount: '100000' });
+
+const stage = computed(() => state.value?.stage ?? null);
+const order = computed(() => state.value?.order ?? null);
+const routePoints = computed<LatLng[] | null>(() => state.value?.route?.points ?? null);
+const routeKey = computed(() =>
+  state.value?.route ? `${state.value.route.leg}:${state.value.route.computed_at}` : null,
+);
+
+const canMove = computed(() => stage.value === 'to_pickup' || stage.value === 'to_drop');
+const selectedDriver = computed(
+  () => options.value?.drivers.find((driver) => driver.id === driverChoice.driverId) ?? null,
+);
+
+const remainingMeters = computed(() => {
+  const points = routePoints.value;
+  if (!points || points.length < 2) return state.value?.progress?.remaining_meters ?? null;
+
+  const advance = advanceAlongPath({ points, traveledMeters: traveled.value, meters: 0 });
+  return Math.round(advance.remaining_meters);
+});
+
+const driverMarker = computed<LatLng | null>(() => {
+  if (running.value && localDriver.value) return localDriver.value;
+  return localDriver.value ?? state.value?.driver_location ?? null;
+});
+
+/** Urutan langkah yang sudah dilalui — dipakai untuk menandai daftar langkah di UI. */
+const activeStep = computed(() => state.value?.current_step ?? null);
+
+/**
+ * Kanal mana yang relevan ditampilkan: saat sebuah order dijalankan yang penting kanal order
+ * itu, saat masih memilih yang penting kanal feed permintaan.
+ */
+const realtimeStatus = computed<ChannelStatus>(() =>
+  state.value ? channelStatus.value : feedStatus.value,
+);
+
+const realtimeLabel = computed(() => {
+  switch (realtimeStatus.value) {
+    case 'connected':
+      return 'tersambung';
+    case 'connecting':
+      return 'menyambung…';
+    case 'offline':
+      return 'terputus';
+    default:
+      return 'belum aktif';
+  }
+});
+
+function log(text: string, kind: LogEntry['kind'] = 'info') {
+  logs.value = [{ at: new Date().toLocaleTimeString('id-ID'), text, kind }, ...logs.value].slice(
+    0,
+    40,
+  );
+}
+
+/**
+ * "12 detik lalu" / "3 menit lalu" — umur permintaan yang sedang menunggu.
+ *
+ * Dihitung dari `created_at` saat dirender, bukan dari `waiting_seconds` yang dibekukan
+ * saat snapshot diambil: daftar ini sekarang hanya diperbarui oleh event, jadi angka yang
+ * dipakai harus selalu dihitung ulang dari jam sekarang.
+ */
+function waitingLabel(createdAt: string): string {
+  const seconds = Math.max(0, Math.round((Date.now() - new Date(createdAt).getTime()) / 1_000));
+
+  if (seconds < 60) return `${seconds} detik lalu`;
+  if (seconds < 3_600) return `${Math.floor(seconds / 60)} menit lalu`;
+  return `${Math.floor(seconds / 3_600)} jam lalu`;
+}
+
+/** Bentuk permintaan yang sempit dan eksplisit — island ini hanya perlu GET & POST JSON. */
+interface ApiRequest {
+  method?: 'GET' | 'POST';
+  body?: string;
+}
+
+async function request<T>(path: string, init: ApiRequest = {}): Promise<T> {
+  const response = await fetch(path, {
+    method: init.method ?? 'GET',
+    ...(init.body ? { body: init.body } : {}),
+    headers: {
+      Accept: 'application/json',
+      ...(init.body ? { 'Content-Type': 'application/json' } : {}),
+    },
+  });
+
+  const body = (await response.json().catch(() => null)) as {
+    data?: T;
+    error?: { message?: string };
+  } | null;
+
+  if (!response.ok || !body?.data) {
+    throw new Error(body?.error?.message ?? 'Permintaan gagal diproses. Coba lagi.');
+  }
+
+  return body.data;
+}
+
+function applyState(next: SimulationStateDTO, note?: string) {
+  const previousStatus = state.value?.order.status;
+  state.value = next;
+
+  localDriver.value = next.driver_location
+    ? { lat: next.driver_location.lat, lng: next.driver_location.lng }
+    : null;
+  traveled.value = next.progress?.traveled_meters ?? 0;
+  // "Sudah sampai" ditentukan server (jarak sisa pada leg aktif) supaya penyegaran state
+  // tidak menghapus tombol konfirmasi yang baru saja muncul karena kedatangan driver.
+  legArrived.value =
+    next.order.status === 'driver_arrived' ||
+    (next.progress?.remaining_meters ?? Number.POSITIVE_INFINITY) <= SIMULATION_ARRIVAL_METERS;
+  pickMode.value = null;
+
+  if (note) log(note, 'action');
+  if (previousStatus && previousStatus !== next.order.status) {
+    log(`Status order: ${previousStatus} → ${next.order.status}`);
+  }
+}
+
+/** Langkah yang belum tercapai — dipakai untuk meredupkan daftar langkah di UI. */
+function isStepPending(id: number): boolean {
+  const current = activeStep.value;
+  return current === null || id > current;
+}
+
+function resetSimulation() {
+  stopEngine();
+  disconnectChannel();
+
+  state.value = null;
+  localDriver.value = null;
+  traveled.value = 0;
+  legArrived.value = false;
+  channelStatus.value = 'idle';
+  errorMessage.value = '';
+  cancelReason.value = '';
+  driverChoice.driverId = '';
+  driverChoice.lat = 0;
+  driverChoice.lng = 0;
+
+  void loadOptions();
+}
+
+/* ---------------------- langkah 1: permintaan dari aplikasi mobile ---------------------- */
+
+/**
+ * Snapshot daftar permintaan yang dikirim penumpang dari ponselnya.
+ *
+ * Dipanggil saat halaman dibuka, saat kanal feed tersambung (termasuk setelah putus), dan
+ * saat staf menekan "Muat ulang" — **bukan** berkala. Setelah itu perubahan daftar datang
+ * sendiri sebagai event `request.available` / `request.removed`.
+ */
+async function loadRequests() {
+  try {
+    const data = await request<SimulationRequestDTO[]>(
+      '/api/v1/admin/simulation/requests?limit=20',
+    );
+    requests.value = data;
+    requestsError.value = '';
+  } catch (error) {
+    requestsError.value = error instanceof Error ? error.message : 'Gagal memuat permintaan masuk.';
+  }
+}
+
+/**
+ * Permintaan baru masuk (dikirim penumpang dari ponselnya).
+ *
+ * Ditaruh di depan dan diurutkan ulang dari `created_at` supaya permintaan yang datang saat
+ * halaman sedang terbuka berada di posisi yang sama seperti kalau diambil lewat snapshot.
+ */
+function applyRequestAvailable(request: SimulationRequestDTO) {
+  const others = requests.value.filter((item) => item.id !== request.id);
+
+  requests.value = [request, ...others].sort((a, b) => b.created_at.localeCompare(a.created_at));
+  requestsError.value = '';
+}
+
+/** Permintaan diambil orang lain, dibatalkan penumpang, atau sudah dapat driver. */
+function applyRequestRemoved(orderId: string) {
+  requests.value = requests.value.filter((item) => item.id !== orderId);
+}
+
+/** Langkah 1: tempelkan simulasi ke satu permintaan penumpang. */
+async function attachRequest(orderId: string) {
+  if (busy.value) return;
+  busy.value = true;
+  errorMessage.value = '';
+
+  try {
+    const data = await request<SimulationStateDTO>(
+      `/api/v1/admin/simulation/requests/${orderId}/attach`,
+      {
+        method: 'POST',
+      },
+    );
+
+    applyState(
+      data,
+      `Permintaan ${data.order.code} dari aplikasi penumpang diambil untuk disimulasikan.`,
+    );
+    connectChannel();
+    void loadRequests();
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : 'Gagal mengambil permintaan ini.';
+    log(errorMessage.value, 'error');
+    void loadRequests();
+  } finally {
+    busy.value = false;
+  }
+}
+
+/* ----------------------------------- opsi & form ----------------------------------- */
+
+async function loadOptions() {
+  loading.value = true;
+
+  try {
+    const data = await request<SimulationOptionsDTO>('/api/v1/admin/simulation/options');
+    options.value = data;
+
+    form.customerId ||= data.customers[0]?.id ?? '';
+    form.pickupLat = data.default_center.lat;
+    form.pickupLng = data.default_center.lng;
+    form.pickupAddress ||= `Titik jemput simulasi (${data.default_center.lat.toFixed(5)}, ${data.default_center.lng.toFixed(5)})`;
+    form.dropLat ||= Number((data.default_center.lat + 0.012).toFixed(6));
+    form.dropLng ||= Number((data.default_center.lng + 0.008).toFixed(6));
+    form.dropAddress ||= `Titik tujuan simulasi (${form.dropLat.toFixed(5)}, ${form.dropLng.toFixed(5)})`;
+
+    log(
+      data.default_center.source === 'fallback'
+        ? 'Titik pangkal peta dari cadangan: belum ada posisi driver/order yang bisa dipakai.'
+        : `Titik pangkal peta diambil dari ${data.default_center.source === 'driver' ? 'posisi driver terakhir' : 'order terbaru'}.`,
+    );
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : 'Gagal memuat pilihan simulasi.';
+  } finally {
+    loading.value = false;
+  }
+}
+
+async function createOrder() {
+  if (busy.value) return;
+  busy.value = true;
+  errorMessage.value = '';
+
+  try {
+    const data = await request<SimulationStateDTO>('/api/v1/admin/simulation/orders', {
+      method: 'POST',
+      body: JSON.stringify({
+        customer_id: form.customerId,
+        service_type: form.serviceType,
+        payment_method: form.paymentMethod,
+        pickup: {
+          address: form.pickupAddress,
+          lat: Number(form.pickupLat),
+          lng: Number(form.pickupLng),
+        },
+        drop: { address: form.dropAddress, lat: Number(form.dropLat), lng: Number(form.dropLng) },
+        ...(form.voucherCode.trim().length >= 3 ? { voucher_code: form.voucherCode.trim() } : {}),
+      }),
+    });
+
+    applyState(data, `Permintaan ${data.order.code} dibuat atas nama penumpang.`);
+    connectChannel();
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : 'Gagal membuat permintaan.';
+    log(errorMessage.value, 'error');
+  } finally {
+    busy.value = false;
+  }
+}
+
+/* ------------------------------ langkah 2 & aksi ------------------------------ */
+
+async function act<T>(body: Record<string, unknown>): Promise<T> {
+  return request<T>(`/api/v1/admin/simulation/orders/${state.value?.order.id}/actions`, {
+    method: 'POST',
+    body: JSON.stringify(body),
+  });
+}
+
+async function assignDriver() {
+  if (busy.value || !state.value) return;
+  busy.value = true;
+  errorMessage.value = '';
+
+  try {
+    const data = await act<SimulationStateDTO>({
+      action: 'assign_driver',
+      driver_id: driverChoice.driverId,
+      position: { lat: Number(driverChoice.lat), lng: Number(driverChoice.lng) },
+    });
+
+    applyState(data, `Driver ${selectedDriver.value?.name ?? ''} di-ACC untuk order ini.`);
+    // Langkah 3 berjalan otomatis: driver menuju titik jemput tanpa perlu dipicu lagi.
+    startEngine();
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : 'Gagal menugaskan driver.';
+    log(errorMessage.value, 'error');
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function confirmPickup() {
+  if (busy.value) return;
+  busy.value = true;
+  errorMessage.value = '';
+
+  try {
+    stopEngine();
+    const data = await act<SimulationStateDTO>({ action: 'pickup' });
+    applyState(data, 'Penjemputan dikonfirmasi — pengantaran dimulai.');
+  } catch (error) {
+    errorMessage.value =
+      error instanceof Error ? error.message : 'Gagal mengonfirmasi penjemputan.';
+    log(errorMessage.value, 'error');
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function completeTrip() {
+  if (busy.value) return;
+  busy.value = true;
+  errorMessage.value = '';
+
+  try {
+    stopEngine();
+    const data = await act<{ state: SimulationStateDTO }>({ action: 'complete' });
+    applyState(data.state, 'Perjalanan selesai dan uang sudah dibukukan.');
+    if (state.value?.money?.settlement_state === 'settled') {
+      log(
+        `Saldo penumpang ${formatRupiah(state.value.money.customer_balance)} · saldo driver ${formatRupiah(state.value.money.driver_balance)}`,
+        'action',
+      );
+    }
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : 'Gagal menyelesaikan perjalanan.';
+    log(errorMessage.value, 'error');
+    // Saldo kurang bukan kegagalan simulasi: order tetap berjalan dan bisa dilanjutkan
+    // setelah top up (aturan produk: driver harus top up dulu).
+    await refreshState();
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function cancelOrder() {
+  if (busy.value || cancelReason.value.trim().length < 5) return;
+  busy.value = true;
+  errorMessage.value = '';
+
+  try {
+    stopEngine();
+    const data = await act<SimulationStateDTO>({
+      action: 'cancel',
+      reason: cancelReason.value.trim(),
+    });
+    applyState(data, 'Simulasi dibatalkan.');
+    cancelReason.value = '';
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : 'Gagal membatalkan order.';
+    log(errorMessage.value, 'error');
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function submitTopUp() {
+  if (busy.value) return;
+
+  const amount = Number.parseInt(topUp.amount.replace(/[^\d]/g, ''), 10);
+  if (!Number.isFinite(amount) || amount < 1_000) {
+    errorMessage.value = 'Nominal top up minimal Rp1.000.';
+    return;
+  }
+
+  const id = topUp.target === 'driver' ? selectedDriver.value?.id : form.customerId;
+  if (!id) {
+    errorMessage.value =
+      topUp.target === 'driver'
+        ? 'Pilih driver lebih dulu di langkah 2 sebelum mengisi saldonya.'
+        : 'Pilih penumpang lebih dulu.';
+    return;
+  }
+
+  busy.value = true;
+  errorMessage.value = '';
+
+  try {
+    const result = await request<{ target: string; balance: number }>(
+      '/api/v1/admin/simulation/topup',
+      {
+        method: 'POST',
+        body: JSON.stringify({ target: topUp.target, id, amount }),
+      },
+    );
+
+    log(
+      `Top up ${topUp.target === 'driver' ? 'driver' : 'penumpang'} ${formatRupiah(amount)} — saldo kini ${formatRupiah(result.balance)}.`,
+      'action',
+    );
+    await loadOptions();
+    await refreshState();
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : 'Gagal melakukan top up.';
+    log(errorMessage.value, 'error');
+  } finally {
+    busy.value = false;
+  }
+}
+
+/* --------------------------- mesin pergerakan (browser) --------------------------- */
+
+let timer: ReturnType<typeof setInterval> | null = null;
+let tickInFlight = false;
+
+function startEngine() {
+  stopEngine();
+  if (!state.value) return;
+
+  const points = routePoints.value;
+  if (!points || points.length < 2) {
+    errorMessage.value =
+      'Rute belum tersedia sehingga driver tidak bisa digerakkan. Muat ulang state sebentar lagi.';
+    return;
+  }
+
+  legArrived.value = false;
+  running.value = true;
+  log(
+    `Driver mulai bergerak: ${SIMULATION_SPEED_MPS} meter per detik. Posisi dikirim ke server saat driver tiba.`,
+  );
+  // Timer ini menggerakkan peta **di browser** dan tidak memanggil server sama sekali.
+  timer = setInterval(() => void tick(), 1_000);
+}
+
+function stopEngine() {
+  if (timer) clearInterval(timer);
+  timer = null;
+  running.value = false;
+}
+
+/**
+ * Satu langkah pergerakan: **hanya di layar**. Tidak ada permintaan jaringan di sini.
+ *
+ * Dulu setiap detik posisi juga dikirim ke server (1 permintaan/detik selama perjalanan).
+ * Itu tidak perlu: yang harus tahu posisi driver hanyalah peta di halaman ini (dihitung lokal
+ * oleh `advanceAlongPath`), sedangkan server cukup diberi tahu **saat driver tiba** — momen
+ * satu-satunya yang mengubah status order.
+ */
+function tick() {
+  if (!state.value) return;
+
+  const points = routePoints.value;
+  if (!points || points.length < 2) {
+    stopEngine();
+    return;
+  }
+
+  const advance = advanceAlongPath({
+    points,
+    traveledMeters: traveled.value,
+    meters: SIMULATION_SPEED_MPS,
+  });
+  traveled.value = advance.traveled_meters;
+  localDriver.value = advance.point;
+
+  if (!advance.arrived) return;
+
+  stopEngine();
+  legArrived.value = true;
+  log(
+    stage.value === 'to_pickup'
+      ? 'Driver tiba di titik jemput — konfirmasi penjemputan untuk melanjutkan.'
+      : 'Driver tiba di titik tujuan — selesaikan perjalanan untuk membukukan uangnya.',
+    'action',
+  );
+  void reportArrival(advance.point);
+}
+
+/**
+ * Satu-satunya laporan posisi per leg.
+ *
+ * Server tetap yang memutuskan status: `move` menaikkan `driver_assigned → driver_arriving`
+ * lalu `→ driver_arrived` bila sisa jarak ≤ ambang tiba (lihat `moveSimulationDriver`), jadi
+ * `order_events` dan kanal penumpang tetap melihat transisi yang sah — hanya saja semuanya
+ * terjadi di satu panggilan, bukan dicicil per detik.
+ */
+async function reportArrival(position: LatLng) {
+  if (tickInFlight || !state.value) return;
+  tickInFlight = true;
+
+  try {
+    await act<{ status: string; remaining_meters: number; arrived: boolean }>({
+      action: 'move',
+      position,
+    });
+
+    // Status boleh berubah lebih dari satu tingkat dalam satu panggilan; state baru diambil
+    // supaya langkah berikutnya di UI benar (mis. tombol konfirmasi jemput muncul).
+    await refreshState();
+  } catch (error) {
+    stopEngine();
+    errorMessage.value = error instanceof Error ? error.message : 'Gagal mengirim posisi driver.';
+    log(errorMessage.value, 'error');
+  } finally {
+    tickInFlight = false;
+  }
+}
+
+/* ------------------------------- state & realtime ------------------------------- */
+
+async function refreshState() {
+  if (!state.value) return;
+
+  try {
+    // Selama mesin pergerakan berjalan, posisi & jarak lokal yang dipakai: server baru tahu
+    // posisi terakhir saat driver tiba, jadi angka server tidak boleh menarik marker mundur.
+    const localTraveled = running.value ? traveled.value : null;
+    const localPosition = running.value ? localDriver.value : null;
+
+    const data = await request<SimulationStateDTO>(
+      `/api/v1/admin/simulation/orders/${state.value.order.id}`,
+    );
+    applyState(data);
+
+    if (localTraveled !== null) traveled.value = localTraveled;
+    if (localPosition) localDriver.value = localPosition;
+  } catch (error) {
+    log(error instanceof Error ? error.message : 'Gagal menyegarkan state.', 'error');
+  }
+}
+
+let socket: WebSocket | null = null;
+let heartbeat: ReturnType<typeof setInterval> | null = null;
+let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+let reconnectAttempts = 0;
+let unmounted = false;
+
+let feedSocket: WebSocket | null = null;
+let feedHeartbeat: ReturnType<typeof setInterval> | null = null;
+let feedReconnect: ReturnType<typeof setTimeout> | null = null;
+let feedAttempts = 0;
+
+/** Berapa lama menunggu sebelum mencoba menyambung ulang, dibatasi 15 detik. */
+function retryDelay(attempts: number): number {
+  return Math.min(2 ** attempts * 1_000, 15_000);
+}
+
+/**
+ * Menyambung ke kanal realtime order (WebSocket) memakai **tiket staf** berumur 60 detik.
+ *
+ * Kanal ini bukan lagi pelengkap: ia satu-satunya sumber pembaruan selain kanal feed. Karena
+ * itu **setiap kali tersambung** — termasuk setelah putus dan menyambung ulang — state
+ * disamakan sekali lewat snapshot. Kanal tidak menyimpan riwayat, jadi event yang terlewat
+ * saat koneksi mati hanya bisa ditutup oleh satu pengambilan itu; tidak ada penyegaran
+ * berkala yang menyelamatkannya diam-diam.
+ */
+async function connectChannel() {
+  if (!state.value || unmounted) return;
+
+  disconnectChannel();
+  channelStatus.value = 'connecting';
+
+  try {
+    const ticket = await request<{ url: string; ticket: string; ticket_query_param: string }>(
+      `/api/v1/admin/orders/${state.value.order.id}/channel-ticket`,
+      { method: 'POST' },
+    );
+
+    const target = `${ticket.url}?${ticket.ticket_query_param}=${encodeURIComponent(ticket.ticket)}`;
+    const next = new WebSocket(target);
+    socket = next;
+
+    next.onopen = () => {
+      channelStatus.value = 'connected';
+      reconnectAttempts = 0;
+      log('Kanal realtime order tersambung.', 'action');
+      // Satu snapshot per sambungan — inilah yang menggantikan penyegaran berkala.
+      void refreshState();
+      heartbeat = setInterval(() => {
+        if (next.readyState === WebSocket.OPEN) next.send(JSON.stringify({ type: 'ping' }));
+      }, 30_000);
+    };
+
+    next.onmessage = (message) => {
+      let event: ChannelEvent;
+      try {
+        event = JSON.parse(String(message.data)) as ChannelEvent;
+      } catch {
+        return;
+      }
+
+      if (event.type === 'order.status') {
+        void refreshState();
+        return;
+      }
+
+      if (event.type === 'driver.location') {
+        // Browser adalah penggerak driver di simulasi ini, jadi posisi lokal tidak
+        // ditimpa laporan yang datang belakangan — kecuali kita memang tidak sedang
+        // menggerakkan (mis. dibuka dari perangkat lain).
+        if (!running.value) {
+          localDriver.value = { lat: event.driver_location.lat, lng: event.driver_location.lng };
+        }
+
+        // Leg berpindah (mis. penjemputan selesai) berarti geometri yang digambar sekarang
+        // sudah bukan geometri leg yang benar — ambil sekali, jangan tunggu berkala.
+        const nextRouteKey = event.route
+          ? `${event.route.leg}:${event.route.computed_at}`
+          : null;
+        if (nextRouteKey && nextRouteKey !== routeKey.value) void refreshState();
+      }
+    };
+
+    next.onclose = () => {
+      channelStatus.value = 'offline';
+      if (unmounted) return;
+
+      reconnectAttempts += 1;
+      if (reconnectAttempts > 5) return;
+
+      reconnectTimer = setTimeout(() => void connectChannel(), retryDelay(reconnectAttempts));
+    };
+
+    next.onerror = () => {
+      channelStatus.value = 'offline';
+    };
+  } catch (error) {
+    channelStatus.value = 'offline';
+    log(error instanceof Error ? error.message : 'Kanal realtime tidak tersedia.', 'error');
+  }
+}
+
+function disconnectChannel() {
+  if (heartbeat) clearInterval(heartbeat);
+  heartbeat = null;
+  if (reconnectTimer) clearTimeout(reconnectTimer);
+  reconnectTimer = null;
+
+  if (socket) {
+    socket.onclose = null;
+    socket.onmessage = null;
+    socket.onerror = null;
+    socket.close();
+    socket = null;
+  }
+}
+
+/**
+ * Menyambung ke kanal **feed permintaan** (tiket staf, berumur 60 detik).
+ *
+ * Satu kanal untuk seluruh staf: daftar permintaan masuk bukan milik satu orang. Begitu
+ * penumpang memesan, event `request.available` membawa kartunya lengkap; begitu permintaan
+ * diambil (oleh staf lain, driver, atau dibatalkan penumpang), `request.removed` membuangnya.
+ * Halaman ini **tidak pernah** memanggil daftar permintaan berkala.
+ */
+async function connectRequestsFeed() {
+  if (unmounted) return;
+
+  const channel = options.value?.requests_channel;
+  if (!channel) return;
+
+  disconnectRequestsFeed();
+  feedStatus.value = 'connecting';
+
+  try {
+    const ticket = await request<{
+      url: string;
+      ticket: string;
+      ticket_query_param: string;
+      heartbeat_seconds: number;
+    }>(channel.ticket_path, { method: 'POST' });
+
+    const target = `${ticket.url}?${ticket.ticket_query_param}=${encodeURIComponent(ticket.ticket)}`;
+    const next = new WebSocket(target);
+    feedSocket = next;
+
+    next.onopen = () => {
+      feedStatus.value = 'connected';
+      feedAttempts = 0;
+      log('Kanal permintaan masuk tersambung.', 'action');
+      // Snapshot sekali per sambungan: event yang lewat saat koneksi mati tidak bisa
+      // diambil dari kanal, jadi daftar disamakan dulu. Ini bukan penyegaran berkala.
+      void loadRequests();
+      feedHeartbeat = setInterval(
+        () => {
+          if (next.readyState === WebSocket.OPEN) next.send(JSON.stringify({ type: 'ping' }));
+        },
+        (ticket.heartbeat_seconds || 30) * 1_000,
+      );
+    };
+
+    next.onmessage = (message) => {
+      let event: ChannelEvent;
+      try {
+        event = JSON.parse(String(message.data)) as ChannelEvent;
+      } catch {
+        return;
+      }
+
+      if (event.type === 'request.available') {
+        applyRequestAvailable(event.request);
+        return;
+      }
+
+      if (event.type === 'request.removed') {
+        applyRequestRemoved(event.request_id);
+      }
+    };
+
+    next.onclose = () => {
+      feedStatus.value = 'offline';
+      if (unmounted) return;
+
+      feedAttempts += 1;
+      if (feedAttempts > 5) return;
+
+      feedReconnect = setTimeout(() => void connectRequestsFeed(), retryDelay(feedAttempts));
+    };
+
+    next.onerror = () => {
+      feedStatus.value = 'offline';
+    };
+  } catch (error) {
+    feedStatus.value = 'offline';
+    requestsError.value =
+      error instanceof Error ? error.message : 'Kanal permintaan masuk tidak tersedia.';
+  }
+}
+
+function disconnectRequestsFeed() {
+  if (feedHeartbeat) clearInterval(feedHeartbeat);
+  feedHeartbeat = null;
+  if (feedReconnect) clearTimeout(feedReconnect);
+  feedReconnect = null;
+
+  if (feedSocket) {
+    feedSocket.onclose = null;
+    feedSocket.onmessage = null;
+    feedSocket.onerror = null;
+    feedSocket.close();
+    feedSocket = null;
+  }
+}
+
+function onMapPick(position: LatLng) {
+  if (pickMode.value === 'pickup') {
+    form.pickupLat = position.lat;
+    form.pickupLng = position.lng;
+    form.pickupAddress = `Titik jemput simulasi (${position.lat.toFixed(5)}, ${position.lng.toFixed(5)})`;
+  } else if (pickMode.value === 'drop') {
+    form.dropLat = position.lat;
+    form.dropLng = position.lng;
+    form.dropAddress = `Titik tujuan simulasi (${position.lat.toFixed(5)}, ${position.lng.toFixed(5)})`;
+  } else if (pickMode.value === 'driver') {
+    driverChoice.lat = position.lat;
+    driverChoice.lng = position.lng;
+  }
+
+  pickMode.value = null;
+}
+
+onMounted(async () => {
+  // Opsi (penumpang/driver) dan permintaan masuk dari aplikasi penumpang dimuat bersamaan:
+  // keduanya dibutuhkan sebelum langkah 1 bisa dikerjakan. Setelahnya kanal feed yang
+  // menjaga daftar permintaan tetap segar — tidak ada timer yang memanggil server.
+  await Promise.all([loadOptions(), loadRequests()]);
+  void connectRequestsFeed();
+});
+
+onBeforeUnmount(() => {
+  unmounted = true;
+  stopEngine();
+  disconnectChannel();
+  disconnectRequestsFeed();
+});
+</script>
+
+<template>
+  <div class="grid gap-6 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+    <!-- Peta + kendali pergerakan -->
+    <section class="space-y-3">
+      <SimulationMap
+        :route-points="routePoints"
+        :route-key="routeKey"
+        :driver="driverMarker"
+        :pickup="order ? { lat: order.pickup.lat, lng: order.pickup.lng } : null"
+        :drop="order ? { lat: order.drop.lat, lng: order.drop.lng } : null"
+        :center="options?.default_center ?? { lat: -6.9175, lng: 107.6191 }"
+        :pick-mode="pickMode"
+        @pick="onMapPick"
+      />
+
+      <div class="flex flex-wrap items-center gap-2">
+        <span
+          class="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs"
+          :class="{
+            'border-emerald-500/40 text-emerald-600': realtimeStatus === 'connected',
+            'border-amber-500/40 text-amber-600': realtimeStatus === 'connecting',
+            'border-destructive/40 text-destructive': realtimeStatus === 'offline',
+          }"
+        >
+          <span class="size-2 rounded-full bg-current" />
+          Realtime: {{ realtimeLabel }}
+        </span>
+
+        <span v-if="order" class="text-xs text-muted-foreground">
+          Status: <span class="font-medium text-foreground">{{ order.status }}</span>
+          <template v-if="remainingMeters !== null">
+            · sisa {{ remainingMeters.toLocaleString('id-ID') }} m</template
+          >
+          <template v-if="order.driver"> · driver {{ order.driver.name }}</template>
+        </span>
+      </div>
+
+      <div v-if="canMove" class="flex flex-wrap items-center gap-2 rounded-lg border bg-card p-3">
+        <Button v-if="!running" size="sm" :disabled="busy" @click="startEngine">
+          <Play />
+          {{ traveled > 0 ? 'Lanjutkan pergerakan' : 'Mulai pergerakan' }}
+        </Button>
+        <Button v-else size="sm" variant="outline" @click="stopEngine">
+          <Pause />
+          Jeda
+        </Button>
+
+        <span class="text-xs text-muted-foreground">
+          Otomatis {{ SIMULATION_SPEED_MPS }} meter/detik, digerakkan di browser. Dianggap tiba
+          pada sisa ≤ {{ SIMULATION_ARRIVAL_METERS }} meter — di titik itu saja posisi dikirim
+          ke server (yang mengubah status order), bukan tiap detik.
+        </span>
+      </div>
+
+      <div class="space-y-2 rounded-lg border bg-card p-3">
+        <h2 class="text-sm font-semibold">Log simulasi</h2>
+        <ul class="max-h-56 space-y-1 overflow-y-auto text-xs">
+          <li v-if="logs.length === 0" class="text-muted-foreground">Belum ada aktivitas.</li>
+          <li
+            v-for="(entry, index) in logs"
+            :key="`${entry.at}-${index}`"
+            :class="
+              entry.kind === 'error'
+                ? 'text-destructive'
+                : entry.kind === 'action'
+                  ? 'text-foreground'
+                  : 'text-muted-foreground'
+            "
+          >
+            <span class="font-mono">{{ entry.at }}</span> · {{ entry.text }}
+          </li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- Panel langkah -->
+    <section class="space-y-4">
+      <p
+        v-if="errorMessage"
+        role="alert"
+        class="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+      >
+        {{ errorMessage }}
+      </p>
+
+      <ol class="space-y-1.5">
+        <li
+          v-for="step in SIMULATION_STEPS"
+          :key="step.id"
+          class="rounded-md border px-3 py-2 text-sm"
+          :class="{
+            'border-primary bg-primary/5': activeStep === step.id,
+            'border-dashed text-muted-foreground': isStepPending(step.id),
+          }"
+        >
+          <p class="font-medium">
+            {{ step.id }}. {{ step.title }}
+            <span v-if="step.id === 6 && stage === 'to_drop'" class="ml-1 text-xs text-primary"
+              >(siap)</span
+            >
+          </p>
+          <p class="text-xs text-muted-foreground">{{ step.description }}</p>
+        </li>
+      </ol>
+
+      <div class="space-y-3 rounded-lg border bg-card p-3">
+        <h2 class="text-sm font-semibold">Langkah berikutnya</h2>
+
+        <p v-if="loading" class="text-sm text-muted-foreground">
+          Memuat pilihan penumpang & driver…
+        </p>
+
+        <!-- Langkah 1: permintaan nyata dari aplikasi penumpang -->
+        <div v-else-if="!state" class="space-y-3">
+          <div class="space-y-2">
+            <div class="flex items-center justify-between gap-2">
+              <h3 class="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+                Permintaan dari aplikasi penumpang
+              </h3>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                :disabled="busy"
+                @click="loadRequests"
+              >
+                Muat ulang
+              </Button>
+            </div>
+
+            <p
+              v-if="requestsError"
+              role="alert"
+              class="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+            >
+              {{ requestsError }}
+            </p>
+
+            <p
+              v-else-if="requests.length === 0"
+              class="rounded-md border border-dashed px-3 py-5 text-center text-sm text-muted-foreground"
+            >
+              Belum ada permintaan yang menunggu. Pesan perjalanan dari
+              <strong>aplikasi penumpang</strong> di ponsel, lalu daftar ini terisi sendiri
+              lewat kanal realtime — tidak ada penyegaran berkala yang perlu ditunggu.
+            </p>
+
+            <ul v-else class="space-y-2">
+              <li
+                v-for="pendingRequest in requests"
+                :key="pendingRequest.id"
+                class="space-y-1.5 rounded-md border p-2.5 text-sm"
+              >
+                <div class="flex items-start justify-between gap-2">
+                  <div class="space-y-0.5">
+                    <p class="font-medium">
+                      <span class="font-mono text-xs">{{ pendingRequest.code }}</span>
+                      · {{ pendingRequest.customer.name }}
+                    </p>
+                    <p class="text-xs text-muted-foreground">
+                      {{ pendingRequest.pickup.address }} → {{ pendingRequest.drop.address }}
+                    </p>
+                    <p class="text-xs text-muted-foreground">
+                      {{ pendingRequest.service_type }} · {{ pendingRequest.payment_method }} ·
+                      {{ formatRupiah(pendingRequest.total) }} ·
+                      {{ (pendingRequest.distance_meters / 1000).toFixed(1) }} km ·
+                      {{ waitingLabel(pendingRequest.created_at) }}
+                    </p>
+                  </div>
+
+                  <Button
+                    type="button"
+                    size="sm"
+                    :disabled="busy"
+                    @click="attachRequest(pendingRequest.id)"
+                  >
+                    <Loader2 v-if="busy" class="animate-spin" />
+                    Gunakan
+                  </Button>
+                </div>
+              </li>
+            </ul>
+
+            <p class="text-xs text-muted-foreground">
+              Simulasi mengambil permintaan nyata dari aplikasi penumpang, jadi perjalanannya juga
+              terlihat di ponsel penumpang — termasuk driver yang bergerak di peta mereka.
+            </p>
+          </div>
+
+          <!-- Langkah 1 (cadangan): buat permintaan tanpa aplikasi penumpang -->
+          <details class="rounded-md border p-2">
+            <summary class="cursor-pointer text-xs font-medium">
+              Buat permintaan manual (dipakai kalau aplikasi penumpang tidak tersedia)
+            </summary>
+
+            <form class="mt-3 space-y-3" @submit.prevent="createOrder">
+              <div class="space-y-1">
+                <label for="sim-customer" class="text-xs font-medium">Penumpang</label>
+                <select
+                  id="sim-customer"
+                  v-model="form.customerId"
+                  required
+                  class="h-9 w-full rounded-md border bg-background px-2 text-sm"
+                >
+                  <option
+                    v-for="customer in options?.customers ?? []"
+                    :key="customer.id"
+                    :value="customer.id"
+                  >
+                    {{ customer.name }} · {{ customer.phone }} · saldo
+                    {{ formatRupiah(customer.balance) }}
+                  </option>
+                </select>
+              </div>
+
+              <div class="grid grid-cols-2 gap-2">
+                <div class="space-y-1">
+                  <label for="sim-service" class="text-xs font-medium">Layanan</label>
+                  <select
+                    id="sim-service"
+                    v-model="form.serviceType"
+                    class="h-9 w-full rounded-md border bg-background px-2 text-sm"
+                  >
+                    <option
+                      v-for="service in options?.service_types ?? []"
+                      :key="service"
+                      :value="service"
+                    >
+                      {{ service }}
+                    </option>
+                  </select>
+                </div>
+                <div class="space-y-1">
+                  <label for="sim-payment" class="text-xs font-medium">Metode bayar</label>
+                  <select
+                    id="sim-payment"
+                    v-model="form.paymentMethod"
+                    class="h-9 w-full rounded-md border bg-background px-2 text-sm"
+                  >
+                    <option
+                      v-for="method in options?.payment_methods ?? []"
+                      :key="method"
+                      :value="method"
+                    >
+                      {{ method }}
+                    </option>
+                  </select>
+                </div>
+              </div>
+
+              <fieldset class="space-y-2 rounded-md border p-2">
+                <legend class="px-1 text-xs font-medium">Titik jemput</legend>
+                <Input
+                  v-model="form.pickupAddress"
+                  placeholder="Alamat titik jemput"
+                  required
+                  minlength="3"
+                />
+                <div class="flex items-center gap-2">
+                  <Input
+                    v-model.number="form.pickupLat"
+                    type="number"
+                    step="0.000001"
+                    min="-90"
+                    max="90"
+                    aria-label="Lintang titik jemput"
+                  />
+                  <Input
+                    v-model.number="form.pickupLng"
+                    type="number"
+                    step="0.000001"
+                    min="-180"
+                    max="180"
+                    aria-label="Bujur titik jemput"
+                  />
+                  <Button type="button" variant="outline" size="sm" @click="pickMode = 'pickup'"
+                    >Dari peta</Button
+                  >
+                </div>
+              </fieldset>
+
+              <fieldset class="space-y-2 rounded-md border p-2">
+                <legend class="px-1 text-xs font-medium">Titik tujuan</legend>
+                <Input
+                  v-model="form.dropAddress"
+                  placeholder="Alamat titik tujuan"
+                  required
+                  minlength="3"
+                />
+                <div class="flex items-center gap-2">
+                  <Input
+                    v-model.number="form.dropLat"
+                    type="number"
+                    step="0.000001"
+                    min="-90"
+                    max="90"
+                    aria-label="Lintang titik tujuan"
+                  />
+                  <Input
+                    v-model.number="form.dropLng"
+                    type="number"
+                    step="0.000001"
+                    min="-180"
+                    max="180"
+                    aria-label="Bujur titik tujuan"
+                  />
+                  <Button type="button" variant="outline" size="sm" @click="pickMode = 'drop'"
+                    >Dari peta</Button
+                  >
+                </div>
+              </fieldset>
+
+              <Input
+                v-model="form.voucherCode"
+                placeholder="Kode voucher (opsional)"
+                maxlength="32"
+              />
+
+              <Button type="submit" :disabled="busy || !form.customerId">
+                <Loader2 v-if="busy" class="animate-spin" />
+                Buat permintaan penumpang
+              </Button>
+            </form>
+          </details>
+        </div>
+
+        <!-- Langkah 2 -->
+        <form v-else-if="stage === 'assign'" class="space-y-3" @submit.prevent="assignDriver">
+          <p class="text-sm text-muted-foreground">
+            Permintaan <span class="font-mono">{{ order?.code }}</span> dari
+            {{ order?.customer?.name ?? 'penumpang' }} siap. Pilih driver dan tentukan titik
+            awalnya, lalu ACC — penumpang akan melihat driver yang sama di aplikasinya.
+          </p>
+
+          <div class="space-y-1">
+            <label for="sim-driver" class="text-xs font-medium">Driver</label>
+            <select
+              id="sim-driver"
+              v-model="driverChoice.driverId"
+              required
+              class="h-9 w-full rounded-md border bg-background px-2 text-sm"
+              @change="
+                driverChoice.lat = selectedDriver?.last_lat ?? driverChoice.lat;
+                driverChoice.lng = selectedDriver?.last_lng ?? driverChoice.lng;
+              "
+            >
+              <option value="" disabled>Pilih driver</option>
+              <option v-for="driver in options?.drivers ?? []" :key="driver.id" :value="driver.id">
+                {{ driver.name }} · {{ driver.plate_number }} · saldo
+                {{ formatRupiah(driver.balance) }}
+              </option>
+            </select>
+          </div>
+
+          <div class="flex items-center gap-2">
+            <Input
+              v-model.number="driverChoice.lat"
+              type="number"
+              step="0.000001"
+              min="-90"
+              max="90"
+              aria-label="Lintang titik awal driver"
+            />
+            <Input
+              v-model.number="driverChoice.lng"
+              type="number"
+              step="0.000001"
+              min="-180"
+              max="180"
+              aria-label="Bujur titik awal driver"
+            />
+            <Button type="button" variant="outline" size="sm" @click="pickMode = 'driver'"
+              >Dari peta</Button
+            >
+          </div>
+
+          <p
+            v-if="selectedDriver && driverChoice.lat === 0 && driverChoice.lng === 0"
+            class="text-xs text-muted-foreground"
+          >
+            Driver ini belum punya posisi terakhir — klik “Dari peta” untuk menentukan titik
+            awalnya.
+          </p>
+
+          <Button type="submit" :disabled="busy || !driverChoice.driverId">
+            <Loader2 v-if="busy" class="animate-spin" />
+            ACC & tugaskan driver
+          </Button>
+        </form>
+
+        <!-- Langkah 4 & 6 -->
+        <div v-else class="space-y-3">
+          <Button
+            v-if="stage === 'pickup' || (stage === 'to_pickup' && legArrived)"
+            :disabled="busy"
+            @click="confirmPickup"
+          >
+            <Loader2 v-if="busy" class="animate-spin" />
+            Konfirmasi penjemputan
+          </Button>
+
+          <template v-if="stage === 'to_drop'">
+            <Button
+              v-if="legArrived || traveled > 0"
+              variant="default"
+              :disabled="busy || running"
+              @click="completeTrip"
+            >
+              <Loader2 v-if="busy" class="animate-spin" />
+              Selesaikan perjalanan &amp; hitung uang
+            </Button>
+            <p v-else class="text-sm text-muted-foreground">
+              Tekan “Mulai pergerakan” di peta untuk mengantar penumpang ke titik tujuan.
+            </p>
+          </template>
+
+          <p
+            v-if="stage === 'to_pickup' && !legArrived && !running"
+            class="text-sm text-muted-foreground"
+          >
+            Tekan “Mulai pergerakan” untuk menggerakkan driver ke titik jemput.
+          </p>
+
+          <div
+            v-if="stage === 'settled'"
+            class="space-y-2 rounded-md border border-emerald-500/40 bg-emerald-500/5 p-3 text-sm"
+          >
+            <p class="font-medium">Perjalanan selesai.</p>
+            <p v-if="state?.money">
+              Metode {{ state.money.payment_method }} · biaya layanan
+              {{ formatRupiah(state.money.platform_fee) }} ·
+              <template v-if="state.money.payment_method === 'connectpay'">
+                penumpang terpotong {{ formatRupiah(state.money.paid_amount) }}, driver menerima
+                {{ formatRupiah(state.money.driver_earning) }}.
+              </template>
+              <template v-else>
+                driver dipotong {{ formatRupiah(state.money.driver_charge) }}.
+              </template>
+            </p>
+            <p v-if="state?.money" class="text-xs text-muted-foreground">
+              Saldo penumpang {{ formatRupiah(state.money.customer_balance) }} · saldo driver
+              {{ formatRupiah(state.money.driver_balance) }}
+            </p>
+          </div>
+
+          <div
+            v-if="stage === 'cancelled'"
+            class="rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive"
+          >
+            Order dibatalkan. {{ order?.cancel?.reason ?? '' }}
+          </div>
+        </div>
+
+        <!-- Ringkasan uang -->
+        <div v-if="state?.money" class="space-y-2 border-t pt-3">
+          <h3 class="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+            Uang
+            {{ state.money.settlement_state === 'settled' ? '(sudah dibukukan)' : '(perkiraan)' }}
+          </h3>
+          <dl class="grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
+            <dt class="text-muted-foreground">Biaya layanan</dt>
+            <dd class="text-right tabular-nums">{{ formatRupiah(state.money.platform_fee) }}</dd>
+            <dt class="text-muted-foreground">Nilai transaksi</dt>
+            <dd class="text-right tabular-nums">{{ formatRupiah(state.money.paid_amount) }}</dd>
+            <dt class="text-muted-foreground">Driver menerima</dt>
+            <dd class="text-right tabular-nums">{{ formatRupiah(state.money.driver_earning) }}</dd>
+            <dt class="text-muted-foreground">Driver ditagih</dt>
+            <dd class="text-right tabular-nums">{{ formatRupiah(state.money.driver_charge) }}</dd>
+            <dt class="text-muted-foreground">Saldo penumpang</dt>
+            <dd class="text-right tabular-nums">
+              {{ formatRupiah(state.money.customer_balance) }}
+              <span
+                v-if="
+                  state.money.settlement_state === 'preview' &&
+                  state.money.payment_method === 'connectpay'
+                "
+                class="text-muted-foreground"
+              >
+                → {{ formatRupiah(state.money.customer_balance_after) }}
+              </span>
+            </dd>
+            <dt class="text-muted-foreground">Saldo driver</dt>
+            <dd class="text-right tabular-nums">
+              {{ formatRupiah(state.money.driver_balance) }}
+              <span v-if="state.money.settlement_state === 'preview'" class="text-muted-foreground">
+                → {{ formatRupiah(state.money.driver_balance_after) }}
+              </span>
+            </dd>
+          </dl>
+
+          <p
+            v-if="!state.money.sufficient"
+            class="rounded-md border border-destructive/40 bg-destructive/10 px-2 py-1.5 text-xs text-destructive"
+          >
+            Saldo driver tidak cukup untuk biaya layanan order tunai. Top up dulu — perjalanan tidak
+            bisa diselesaikan sebelum itu.
+          </p>
+
+          <form class="flex items-center gap-2" @submit.prevent="submitTopUp">
+            <select
+              v-model="topUp.target"
+              class="h-9 rounded-md border bg-background px-2 text-xs"
+              aria-label="Pemilik dompet"
+            >
+              <option value="driver">Driver</option>
+              <option value="customer">Penumpang</option>
+            </select>
+            <Input
+              v-model="topUp.amount"
+              class="h-9"
+              inputmode="numeric"
+              aria-label="Nominal top up"
+            />
+            <Button type="submit" size="sm" variant="outline" :disabled="busy">
+              <Wallet />
+              Top up
+            </Button>
+          </form>
+        </div>
+
+        <!-- Pembatalan -->
+        <form
+          v-if="state && stage !== 'settled' && stage !== 'cancelled'"
+          class="space-y-2 border-t pt-3"
+          @submit.prevent="cancelOrder"
+        >
+          <label for="sim-cancel" class="text-xs font-medium">Batalkan simulasi</label>
+          <Textarea
+            id="sim-cancel"
+            v-model="cancelReason"
+            rows="2"
+            minlength="5"
+            maxlength="280"
+            placeholder="Alasan pembatalan (minimal 5 karakter)"
+          />
+          <Button
+            type="submit"
+            size="sm"
+            variant="destructive"
+            :disabled="busy || cancelReason.trim().length < 5"
+          >
+            <Ban />
+            Batalkan order
+          </Button>
+        </form>
+
+        <Button
+          v-if="stage === 'settled' || stage === 'cancelled'"
+          type="button"
+          variant="outline"
+          class="w-full"
+          @click="resetSimulation"
+        >
+          <Plus />
+          Mulai simulasi baru
+        </Button>
+      </div>
+    </section>
+  </div>
+</template>

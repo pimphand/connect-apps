@@ -36,8 +36,9 @@ abstract class BookingRepository {
 
   /// Snapshot pelacakan: status, driver, posisi, geometri rute, dan progres ikon motor.
   ///
-  /// Panggilan pertama pakai `includeRoute: true`; polling lanjutan boleh
-  /// `false` supaya respons ringan (geometri sudah dipegang klien).
+  /// Dipanggil sekali setiap kanal tersambung, bukan berkala. Panggilan pertama pakai
+  /// `includeRoute: true`; panggilan berikutnya cukup `false` (geometri sudah dipegang
+  /// klien, dan hanya berubah saat leg-nya berganti).
   Future<ApiOrderTracking> trackOrder(String orderId, {bool includeRoute = true});
 
   Future<ApiRoute> getOrderRoute(String orderId, {RouteLeg? leg, bool includeRoute = true});

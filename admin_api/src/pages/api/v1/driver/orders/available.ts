@@ -11,12 +11,16 @@ import { listAvailableOrdersForDriver } from '@/server/order.service';
 export const prerender = false;
 
 /**
- * Order masuk di sekitar driver — dipoll aplikasi tiap 5 detik saat online.
+ * **Snapshot** order masuk di sekitar driver. Dipanggil saat aplikasi driver dibuka dan
+ * setiap kanal feed tersambung (termasuk setelah putus) — bukan berkala.
  *
- * Hanya `pending`/`searching_driver` tanpa driver, service_type motor
- * (`ojek`/`motor` — versi ini belum melayani mobil), diurutkan jarak ke titik
- * jemput dan dibatasi radius. Nomor telepon customer sengaja tidak dikirim
- * sebelum order diterima (lihat DriverOfferDTO).
+ * Setelah itu feed tawaran (`POST /driver/orders/channel-ticket`) yang mendorong
+ * `order.available`/`order.removed`, jadi aplikasi tidak perlu meminta daftar berulang kali.
+ *
+ * Isinya sama dengan kartu tawaran di kanal: hanya `pending`/`searching_driver` tanpa driver,
+ * service_type motor (`ojek`/`motor` — versi ini belum melayani mobil), diurutkan jarak ke
+ * titik jemput dan dibatasi radius. Nomor telepon customer sengaja tidak dikirim sebelum
+ * order diterima (lihat DriverOfferDTO).
  */
 export const GET: APIRoute = async ({ request, url }) => {
   const driver = await requireDriverRequest(request);

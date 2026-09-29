@@ -3,10 +3,11 @@ import 'package:flutter/material.dart';
 import '../realtime/realtime_service.dart';
 import '../theme/app_theme.dart';
 
-/// Menandai apakah layar sedang dibarui lewat kanal WebSocket atau polling.
+/// Menandai keadaan kanal WebSocket layar ini.
 ///
-/// Pengguna tidak perlu tahu detailnya, tapi indikator ini penting saat
-/// pengembangan: kalau selalu "Polling", socket-nya tidak pernah tersambung.
+/// Pengguna tidak perlu tahu detailnya, tapi indikator ini penting saat pengembangan: kalau
+/// selalu "Terputus", socket-nya tidak pernah tersambung. Tidak ada mode "polling" lagi —
+/// pembaruan hanya datang dari kanal.
 class RealtimeBadge extends StatelessWidget {
   const RealtimeBadge({super.key, required this.connection});
 
@@ -18,8 +19,8 @@ class RealtimeBadge extends StatelessWidget {
       RealtimeConnectionState.connected => ('Realtime', Icons.bolt),
       RealtimeConnectionState.connecting => ('Menyambung', Icons.sync),
       RealtimeConnectionState.reconnecting => ('Menyambung ulang', Icons.sync_problem),
-      RealtimeConnectionState.disconnected => ('Polling', Icons.schedule),
-      RealtimeConnectionState.idle => ('Polling', Icons.schedule),
+      RealtimeConnectionState.disconnected => ('Terputus', Icons.sync_disabled),
+      RealtimeConnectionState.idle => ('Belum tersambung', Icons.schedule),
     };
 
     return Container(

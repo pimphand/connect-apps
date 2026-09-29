@@ -162,7 +162,9 @@ void main() {
       expect(tracking.orderId, created.id);
       // Tanpa driver, geometri rute trip tetap bisa dikirim server.
       expect(tracking.route?.leg, RouteLeg.trip);
-      expect(tracking.nextPollSeconds, 5);
+      // Snapshot membawa deskripsi kanal; pembaruan setelah ini datang dari kanal, bukan
+      // dari permintaan berkala.
+      expect(tracking.channel?.protocolVersion, AppConfig.supportedChannelProtocolVersion);
 
       final ticket = await booking.getChannelTicket(created.id);
       expect(ticket.url, startsWith('ws'));

@@ -11,16 +11,19 @@ class MockMapService implements MapService {
       latitude: -6.2088,
       longitude: 106.8456,
       address: 'RS Agung, Jakarta',
+      label: 'Menteng, Jakarta Pusat',
     ),
     LocationResult(
       latitude: -6.2146,
       longitude: 106.8110,
       address: 'Kantor, Gedung Prima Lt. 8',
+      label: 'Setiabudi, Jakarta Selatan',
     ),
     LocationResult(
       latitude: -6.1754,
       longitude: 106.8272,
       address: 'Rumah, Jl. Melati No. 14',
+      label: 'Gambir, Jakarta Pusat',
     ),
   ];
 
@@ -47,6 +50,7 @@ class MockMapService implements MapService {
       latitude: latitude,
       longitude: longitude,
       address: 'Lokasi dipilih dari peta',
+      label: 'Lokasi saat ini',
     );
   }
 

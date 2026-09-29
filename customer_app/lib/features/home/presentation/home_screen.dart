@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../app/router/app_router.dart';
+import '../../../core/location/location_service.dart';
 import '../../../core/models/models.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/formatters.dart';
@@ -17,11 +18,20 @@ class HomeScreen extends ConsumerWidget {
     final services = ref.watch(homeServicesProvider);
     final savedLocations = ref.watch(savedLocationsProvider);
 
+    // Header memakai lokasi penumpang saat ini (GPS + reverse geocode), bukan
+    // nama kota yang dipatok di kode. `null` = izin ditolak/GPS mati.
+    final currentLocation = ref.watch(currentLocationProvider);
+
     return Scaffold(
       backgroundColor: AppColors.background,
       body: SafeArea(
         child: RefreshIndicator(
-          onRefresh: () => ref.refresh(homeProfileProvider.future),
+          onRefresh: () async {
+            // Lokasi ikut disegarkan saat pengguna menarik layar.
+            ref.invalidate(currentLocationProvider);
+            final profile = ref.refresh(homeProfileProvider.future);
+            await profile;
+          },
           child: CustomScrollView(
             physics: const AlwaysScrollableScrollPhysics(),
             slivers: [
@@ -30,7 +40,9 @@ class HomeScreen extends ConsumerWidget {
               child: _HomeHeader(
                 greeting: greetingFor(DateTime.now()),
                 name: profile.valueOrNull?.name,
-                location: 'Bandung',
+                location: currentLocation.isLoading
+                    ? 'Mencari lokasi…'
+                    : (currentLocation.valueOrNull?.label ?? 'Lokasi saat ini'),
                 onProfileTap: () => context.go(AppRoutes.settings),
               ),
             ),

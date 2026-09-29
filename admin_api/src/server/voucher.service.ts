@@ -90,41 +90,55 @@ export async function validateVoucherForUser(input: {
 }
 
 export interface AvailableVoucherDTO extends VoucherDTO {
-  discount: number;
+  /** Diskon rupiah untuk tarif yang dikirim; `null` kalau tarif belum diketahui. */
+  discount: number | null;
 }
 
+/**
+ * Voucher yang bisa dipakai penumpang ini.
+ *
+ * `fare` menentukan dua hal: penyaringan `min_fare` dan perkiraan `discount`.
+ * Dipanggil **tanpa** `fare` (layar Promo, pengguna belum memilih rute) berarti
+ * "tampilkan semua voucher yang bisa dipakai": filter minimum transaksi dilewati dan
+ * `discount` bernilai `null` supaya klien menampilkan manfaat voucher apa adanya
+ * (mis. "20%" atau "Potongan Rp 5.000"), bukan angka diskon yang dikira-kira.
+ */
 export async function listAvailableVouchers(input: {
   userId: string;
-  fare: number;
+  fare?: number | undefined;
   now?: Date;
   limit?: number;
 }): Promise<AvailableVoucherDTO[]> {
   const now = input.now ?? new Date();
   const limit = Math.min(input.limit ?? 20, 50);
+  const fare = input.fare;
+
+  const conditions: SQL[] = [
+    eq(vouchers.isActive, true),
+    lte(vouchers.startsAt, now),
+    gte(vouchers.endsAt, now),
+    gt(vouchers.quota, vouchers.usedCount),
+    sql`NOT EXISTS (
+      SELECT 1 FROM ${voucherRedemptions}
+      WHERE ${voucherRedemptions.voucherId} = ${vouchers.id}
+        AND ${voucherRedemptions.userId} = ${input.userId}
+    )`,
+  ];
+
+  // Tanpa tarif, voucher dengan minimum transaksi tetap ditampilkan — pengguna
+  // berhak tahu voucher itu ada, dan minimumnya tertulis di kartu voucher.
+  if (fare !== undefined) conditions.push(lte(vouchers.minFare, fare));
 
   const rows = await db
     .select()
     .from(vouchers)
-    .where(
-      and(
-        eq(vouchers.isActive, true),
-        lte(vouchers.startsAt, now),
-        gte(vouchers.endsAt, now),
-        lte(vouchers.minFare, input.fare),
-        gt(vouchers.quota, vouchers.usedCount),
-        sql`NOT EXISTS (
-          SELECT 1 FROM ${voucherRedemptions}
-          WHERE ${voucherRedemptions.voucherId} = ${vouchers.id}
-            AND ${voucherRedemptions.userId} = ${input.userId}
-        )`,
-      ),
-    )
+    .where(and(...conditions))
     .orderBy(desc(vouchers.createdAt))
     .limit(limit);
 
   return rows.map((row) => ({
     ...toVoucherDTO(row),
-    discount: computeVoucherDiscount(row, input.fare),
+    discount: fare === undefined ? null : computeVoucherDiscount(row, fare),
   }));
 }
 

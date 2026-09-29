@@ -163,16 +163,16 @@ pass "progres bertambah ${TRAVELED}m → ${TRAVELED2}m"
 
 say "6. Peta penumpang menerima rute + posisi motor yang sama"
 request GET "/api/v1/orders/$ORDER_ID/track" "$CUSTOMER_TOKEN"
-expect_status "polling track penumpang" 200
+expect_status "snapshot track penumpang" 200
 check_eq "leg penumpang saat penjemputan" "$(json '.data.route.leg')" "pickup"
 check_eq "geometri ikut dikirim" "$(json '.data.route.geometry.type')" "LineString"
 check_eq "ikon motor menempel di rute" "$(json '.data.progress.snapped.lat != null')" "true"
-check_eq "interval polling" "$(json '.data.next_poll_seconds')" "5"
+check_eq "kanal realtime disertakan" "$(json '.data.channel.protocol_version != null')" "true"
 check_eq "driver terlihat penumpang" "$(json '.data.driver.id != null')" "true"
 check_eq "rute penumpang = rute driver" "$(json '.data.route.computed_at')" "$COMPUTED_AT"
 
 request GET "/api/v1/orders/$ORDER_ID/track?include_route=false" "$CUSTOMER_TOKEN"
-expect_status "polling lanjutan tanpa geometri" 200
+expect_status "snapshot lanjutan tanpa geometri" 200
 check_eq "geometri tidak dikirim ulang" "$(json '.data.route.points')" "null"
 check_eq "progres tetap dikirim" "$(json '.data.progress.snapped.lat != null')" "true"
 
@@ -180,7 +180,9 @@ say "7. LANGKAH 3 — tombol \"sudah sampai\" → pengantaran (trip_started)"
 request POST "/api/v1/orders/$ORDER_ID/pickup-complete" "$DRIVER_TOKEN"
 expect_status "tombol sudah sampai" 200
 check_eq "status" "$(json '.data.status')" "trip_started"
-check_eq "status berikutnya" "$(json '.data.allowed_next_statuses | join(",")')" "completed"
+# Perjalanan yang sedang berjalan boleh ditutup driver, atau dihentikan **staf**
+# (pembatalan staf di tengah perjalanan — lihat TRANSITIONS.trip_started).
+check_eq "status berikutnya" "$(json '.data.allowed_next_statuses | join(",")')" "completed,cancelled"
 TRANSITIONS="$(json '[.data.timeline[].to_status] | join(",")')"
 case "$TRANSITIONS" in
   *driver_arriving*driver_arrived*trip_started*) pass "urutan transisi utuh: $TRANSITIONS" ;;

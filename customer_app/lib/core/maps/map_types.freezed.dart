@@ -15,7 +15,11 @@ T _$identity<T>(T value) => value;
 /// @nodoc
 mixin _$LocationResult {
 
- double get latitude; double get longitude; String get address;
+ double get latitude; double get longitude;/// Alamat lengkap (dipakai kolom titik jemput/tujuan).
+ String get address;/// Nama tempat singkat untuk header, mis. "Cikawao, Bandung".
+/// Null bila penyedia hanya memberi alamat lengkap tanpa rincian wilayah
+/// (atau saat reverse geocode gagal) — pemanggil yang menentukan fallback.
+ String? get label;
 /// Create a copy of LocationResult
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -27,20 +31,20 @@ $LocationResultCopyWith<LocationResult> get copyWith => _$LocationResultCopyWith
 @override
 bool operator ==(Object other) {
   final _this = this as LocationResult;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is LocationResult&&(identical(other.latitude, _this.latitude) || other.latitude == _this.latitude)&&(identical(other.longitude, _this.longitude) || other.longitude == _this.longitude)&&(identical(other.address, _this.address) || other.address == _this.address));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is LocationResult&&(identical(other.latitude, _this.latitude) || other.latitude == _this.latitude)&&(identical(other.longitude, _this.longitude) || other.longitude == _this.longitude)&&(identical(other.address, _this.address) || other.address == _this.address)&&(identical(other.label, _this.label) || other.label == _this.label));
 }
 
 
 @override
 int get hashCode {
   final _this = this as LocationResult;
-  return Object.hash(runtimeType,_this.latitude,_this.longitude,_this.address);
+  return Object.hash(runtimeType,_this.latitude,_this.longitude,_this.address,_this.label);
 }
 
 @override
 String toString() {
   final _this = this as LocationResult;
-  return 'LocationResult(latitude: ${_this.latitude}, longitude: ${_this.longitude}, address: ${_this.address})';
+  return 'LocationResult(latitude: ${_this.latitude}, longitude: ${_this.longitude}, address: ${_this.address}, label: ${_this.label})';
 }
 
 
@@ -51,7 +55,7 @@ abstract mixin class $LocationResultCopyWith<$Res>  {
   factory $LocationResultCopyWith(LocationResult value, $Res Function(LocationResult) _then) = _$LocationResultCopyWithImpl;
 @useResult
 $Res call({
- double latitude, double longitude, String address
+ double latitude, double longitude, String address, String? label
 });
 
 
@@ -68,12 +72,13 @@ class _$LocationResultCopyWithImpl<$Res>
 
 /// Create a copy of LocationResult
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? latitude = null,Object? longitude = null,Object? address = null,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? latitude = null,Object? longitude = null,Object? address = null,Object? label = freezed,}) {
   return _then(LocationResult(
 latitude: null == latitude ? _self.latitude : latitude // ignore: cast_nullable_to_non_nullable
 as double,longitude: null == longitude ? _self.longitude : longitude // ignore: cast_nullable_to_non_nullable
 as double,address: null == address ? _self.address : address // ignore: cast_nullable_to_non_nullable
-as String,
+as String,label: freezed == label ? _self.label : label // ignore: cast_nullable_to_non_nullable
+as String?,
   ));
 }
 
@@ -158,10 +163,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( double latitude,  double longitude,  String address)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( double latitude,  double longitude,  String address,  String? label)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _LocationResult() when $default != null:
-return $default(_that.latitude,_that.longitude,_that.address);case _:
+return $default(_that.latitude,_that.longitude,_that.address,_that.label);case _:
   return orElse();
 
 }
@@ -179,10 +184,10 @@ return $default(_that.latitude,_that.longitude,_that.address);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( double latitude,  double longitude,  String address)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( double latitude,  double longitude,  String address,  String? label)  $default,) {final _that = this;
 switch (_that) {
 case _LocationResult():
-return $default(_that.latitude,_that.longitude,_that.address);case _:
+return $default(_that.latitude,_that.longitude,_that.address,_that.label);case _:
   throw StateError('Unexpected subclass');
 
 }
@@ -199,10 +204,10 @@ return $default(_that.latitude,_that.longitude,_that.address);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( double latitude,  double longitude,  String address)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( double latitude,  double longitude,  String address,  String? label)?  $default,) {final _that = this;
 switch (_that) {
 case _LocationResult() when $default != null:
-return $default(_that.latitude,_that.longitude,_that.address);case _:
+return $default(_that.latitude,_that.longitude,_that.address,_that.label);case _:
   return null;
 
 }
@@ -214,12 +219,17 @@ return $default(_that.latitude,_that.longitude,_that.address);case _:
 
 
 class _LocationResult implements LocationResult {
-  const _LocationResult({required this.latitude, required this.longitude, required this.address});
+  const _LocationResult({required this.latitude, required this.longitude, required this.address, this.label});
   
 
 @override final  double latitude;
 @override final  double longitude;
+/// Alamat lengkap (dipakai kolom titik jemput/tujuan).
 @override final  String address;
+/// Nama tempat singkat untuk header, mis. "Cikawao, Bandung".
+/// Null bila penyedia hanya memberi alamat lengkap tanpa rincian wilayah
+/// (atau saat reverse geocode gagal) — pemanggil yang menentukan fallback.
+@override final  String? label;
 
 /// Create a copy of LocationResult
 /// with the given fields replaced by the non-null parameter values.
@@ -231,18 +241,18 @@ _$LocationResultCopyWith<_LocationResult> get copyWith => __$LocationResultCopyW
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _LocationResult&&(identical(other.latitude, latitude) || other.latitude == latitude)&&(identical(other.longitude, longitude) || other.longitude == longitude)&&(identical(other.address, address) || other.address == address));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _LocationResult&&(identical(other.latitude, latitude) || other.latitude == latitude)&&(identical(other.longitude, longitude) || other.longitude == longitude)&&(identical(other.address, address) || other.address == address)&&(identical(other.label, label) || other.label == label));
 }
 
 
 @override
 int get hashCode {
-    return Object.hash(runtimeType,latitude,longitude,address);
+    return Object.hash(runtimeType,latitude,longitude,address,label);
 }
 
 @override
 String toString() {
-    return 'LocationResult(latitude: $latitude, longitude: $longitude, address: $address)';
+    return 'LocationResult(latitude: $latitude, longitude: $longitude, address: $address, label: $label)';
 }
 
 
@@ -253,7 +263,7 @@ abstract mixin class _$LocationResultCopyWith<$Res> implements $LocationResultCo
   factory _$LocationResultCopyWith(_LocationResult value, $Res Function(_LocationResult) _then) = __$LocationResultCopyWithImpl;
 @override @useResult
 $Res call({
- double latitude, double longitude, String address
+ double latitude, double longitude, String address, String? label
 });
 
 
@@ -270,12 +280,13 @@ class __$LocationResultCopyWithImpl<$Res>
 
 /// Create a copy of LocationResult
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? latitude = null,Object? longitude = null,Object? address = null,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? latitude = null,Object? longitude = null,Object? address = null,Object? label = freezed,}) {
   return _then(_LocationResult(
 latitude: null == latitude ? _self.latitude : latitude // ignore: cast_nullable_to_non_nullable
 as double,longitude: null == longitude ? _self.longitude : longitude // ignore: cast_nullable_to_non_nullable
 as double,address: null == address ? _self.address : address // ignore: cast_nullable_to_non_nullable
-as String,
+as String,label: freezed == label ? _self.label : label // ignore: cast_nullable_to_non_nullable
+as String?,
   ));
 }
 

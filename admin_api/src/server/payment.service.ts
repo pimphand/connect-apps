@@ -8,6 +8,10 @@ import { businessError, conflict, notFound } from '@/lib/http/errors';
 import { assertRupiah } from '@/lib/money';
 import { buildPage, clampLimit, decodeCursor } from '@/lib/pagination';
 
+import {
+  chargeDriverPlatformFeeForCashOrder,
+  creditDriverEarningForConnectPayOrder,
+} from './driver-wallet.service';
 import { toPaymentDTO, toWalletLedgerDTO, type PaymentDTO, type WalletLedgerDTO } from './dto';
 import { cursorCondition } from './paging';
 
@@ -132,11 +136,23 @@ export async function createPaymentForOrder(input: {
   });
 }
 
-/** Order selesai: ConnectPay didebit di sini, bukan saat order dibuat. */
+/**
+ * Order selesai: **kedua sisi** uang diselesaikan di sini.
+ *
+ * - **ConnectPay**: saldo penumpang didebit (baru di sini, bukan saat order dibuat),
+ *   lalu penghasilan driver `total − biaya layanan` dikreditkan ke saldo driver.
+ * - **Tunai**: penumpang membayar langsung ke driver, jadi yang ditagih ke driver adalah
+ *   biaya layanan platform. Penagihan utamanya sudah dicek **sebelum** status diubah ke
+ *   `completed` (lihat `completeOrderByDriver` di order.service) supaya saldo kurang bisa
+ *   ditolak tanpa meninggalkan order selesai yang uangnya menggantung; panggilan di sini
+ *   membuat jalur lain tetap benar.
+ *
+ * Kedua mutasi driver idempoten (satu baris ledger per `(order, reason)`), jadi
+ * pemanggilan ulang — termasuk untuk order yang sudah `paid` — tidak menggandakan uang.
+ */
 export async function settleOrderPayment(orderId: string): Promise<void> {
   const [payment] = await db.select().from(payments).where(eq(payments.orderId, orderId)).limit(1);
   if (!payment) throw notFound('Pembayaran untuk order ini tidak ditemukan.');
-  if (payment.status === 'paid') return;
 
   const [order] = await db
     .select({ customerId: orders.customerId })
@@ -146,6 +162,16 @@ export async function settleOrderPayment(orderId: string): Promise<void> {
 
   if (!order) throw notFound('Order tidak ditemukan.');
 
+  if (payment.method === 'cash') {
+    await chargeDriverPlatformFeeForCashOrder(orderId);
+  }
+
+  if (payment.status === 'paid') {
+    // Sisi penumpang sudah beres; pastikan sisi driver ikut tuntas (idempoten).
+    if (payment.method === 'connectpay') await creditDriverEarningForConnectPayOrder(orderId);
+    return;
+  }
+
   if (payment.method === 'connectpay') {
     await debitWallet({
       userId: order.customerId,
@@ -153,6 +179,8 @@ export async function settleOrderPayment(orderId: string): Promise<void> {
       reason: 'order_payment',
       orderId,
     });
+
+    await creditDriverEarningForConnectPayOrder(orderId);
   }
 
   await db

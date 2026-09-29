@@ -3,9 +3,8 @@ import type { APIRoute } from 'astro';
 import { requirePrincipal } from '@/lib/auth/jwt';
 import { ok } from '@/lib/http/envelope';
 import { notFound } from '@/lib/http/errors';
-import { CHANNEL_TICKET_HEADER, issueChannelTicket } from '@/realtime/channel-ticket';
+import { mintChannelTicket } from '@/realtime/channels';
 import { orderChannelAccess } from '@/server/order.service';
-import { CHANNEL_HEARTBEAT_SECONDS, CHANNEL_PROTOCOL_VERSION } from '@/types/realtime';
 
 export const prerender = false;
 
@@ -17,8 +16,8 @@ export const prerender = false;
  * klien minta tiket → sambung ke kanal dengan tiket → tiket hangus sendiri.
  *
  * Alur klien: sambung → kalau socket ditutup `4401`/gagal, minta tiket baru → ulang
- * dengan backoff. Polling `GET /orders/{id}/track` tetap dipakai sebagai fallback
- * kapan pun socket tidak tersedia.
+ * dengan backoff. Snapshot `GET /orders/{id}/track` dipakai **saat menyambung** (sekali per
+ * sambungan), bukan berkala — kanal ini yang membawa semua pembaruan setelahnya.
  */
 export const POST: APIRoute = async ({ request, params, url }) => {
   const principal = await requirePrincipal(request);
@@ -34,16 +33,13 @@ export const POST: APIRoute = async ({ request, params, url }) => {
     throw notFound('Order tidak ditemukan.');
   }
 
-  const { ticket, expiresInSeconds } = await issueChannelTicket({ orderId, ...viewer });
-  const socketProtocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
-
-  return ok({
-    url: `${socketProtocol}//${url.host}/api/v1/orders/${orderId}/channel`,
-    ticket,
-    ticket_header: CHANNEL_TICKET_HEADER,
-    ticket_query_param: 'ticket',
-    expires_in_seconds: expiresInSeconds,
-    heartbeat_seconds: CHANNEL_HEARTBEAT_SECONDS,
-    protocol_version: CHANNEL_PROTOCOL_VERSION,
+  const ticket = await mintChannelTicket({
+    kind: 'order',
+    key: orderId,
+    role: viewer.role,
+    subjectId: viewer.subjectId,
+    requestUrl: url,
   });
+
+  return ok(ticket);
 };

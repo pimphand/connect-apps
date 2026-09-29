@@ -1,0 +1,36 @@
+---
+// Gaya Leaflet diimpor di sini, bukan di dalam komponen island: island `client:only`
+// tidak ikut dirender server, jadi cara paling pasti agar CSS-nya benar-benar terpasang
+// di halaman adalah memuatnya dari halaman itu sendiri.
+import 'leaflet/dist/leaflet.css';
+
+import PageHeader from '@/components/dashboard/PageHeader.astro';
+import SimulationRunner from '@/components/simulation/SimulationRunner.vue';
+import DashboardLayout from '@/layouts/DashboardLayout.astro';
+import { assertPermission } from '@/lib/auth/rbac';
+
+export const prerender = false;
+
+/**
+ * Halaman simulasi perjalanan.
+ *
+ * Sengaja **tidak** didaftarkan di sidebar (lihat src/lib/navigation.ts): ini halaman uji
+ * coba/operasional, bukan bagian alur kerja harian. Alamatnya tetap dijaga middleware
+ * karena `/simulasi` ada di STAFF_ONLY_PREFIXES, dan halamannya sendiri menuntut izin
+ * `simulation:run`.
+ */
+const staff = Astro.locals.staff;
+if (!staff) return Astro.redirect('/login');
+
+assertPermission(staff.role, 'simulation:run');
+---
+
+<DashboardLayout title="Simulasi perjalanan">
+  <PageHeader
+    title="Simulasi perjalanan"
+    description="Peragakan satu perjalanan penuh dari dashboard: ambil permintaan yang dikirim penumpang dari aplikasi mobile → ACC driver → driver bergerak otomatis 5 meter per detik → konfirmasi jemput → antar ke tujuan → uang dibukukan. Semua langkah memakai jalur produksi yang sama dengan aplikasi penumpang & driver, jadi penumpang melihat perjalanan ini di ponselnya, dan setiap aksi tercatat di audit log."
+    crumbs={[{ label: 'Dashboard', href: '/dashboard' }, { label: 'Simulasi' }]}
+  />
+
+  <SimulationRunner client:only="vue" />
+</DashboardLayout>

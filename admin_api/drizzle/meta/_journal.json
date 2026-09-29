@@ -22,6 +22,13 @@
       "when": 1790648713979,
       "tag": "0002_modern_lake",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1790665598920,
+      "tag": "0003_nebulous_doctor_octopus",
+      "breakpoints": true
     }
   ]
 }

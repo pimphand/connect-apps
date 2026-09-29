@@ -205,7 +205,7 @@ abstract class ApiRoute with _$ApiRoute {
 extension ApiRouteX on ApiRoute {
   /// Geometri rute untuk digambar di peta.
   ///
-  /// `points` null saat polling lanjutan memakai `include_route=false`; geometri
+  /// `points` null saat snapshot berikutnya memakai `include_route=false`; geometri
   /// yang sudah dimiliki klien harus dipertahankan (lihat `docs/realtime_channel.md`).
   List<ApiRoutePoint> get polyline {
     final direct = points;
@@ -286,7 +286,6 @@ abstract class ApiOrderTracking with _$ApiOrderTracking {
     ApiRoute? route,
     ApiRouteProgress? progress,
     ApiChannelInfo? channel,
-    @Default(5) int nextPollSeconds,
   }) = _ApiOrderTracking;
 
   factory ApiOrderTracking.fromJson(Map<String, dynamic> json) =>
@@ -322,8 +321,11 @@ abstract class ApiVoucher with _$ApiVoucher {
     DateTime? startsAt,
     DateTime? endsAt,
     @Default(true) bool isActive,
-    /// Perkiraan diskon untuk tarif saat ini (`GET /vouchers/available?fare=`).
-    @Default(0) int discount,
+    /// Diskon rupiah untuk tarif yang dikirim di `GET /vouchers/available?fare=`.
+    /// `null` kalau pemanggilan tanpa tarif (layar Promo) — server memang tidak
+    /// menghitung diskon sebelum tarifnya diketahui; tampilkan manfaat voucher
+    /// apa adanya lewat `formatVoucherBenefit`.
+    int? discount,
   }) = _ApiVoucher;
 
   factory ApiVoucher.fromJson(Map<String, dynamic> json) => _$ApiVoucherFromJson(json);

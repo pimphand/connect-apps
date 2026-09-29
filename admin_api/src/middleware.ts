@@ -21,7 +21,9 @@ import { isAppError, unauthorized } from '@/lib/http/errors';
 import { readCookie } from '@/lib/http/request';
 import { logger } from '@/lib/logging';
 
-const STAFF_ONLY_PREFIXES = ['/dashboard', '/api/dashboard', '/api/v1/admin'];
+// `/simulasi` bukan bagian dari menu dashboard (halaman uji coba, sengaja tidak dipasang
+// di sidebar) tetapi tetap halaman internal: sesi staf wajib ada di sini juga.
+const STAFF_ONLY_PREFIXES = ['/dashboard', '/api/dashboard', '/api/v1/admin', '/simulasi'];
 
 export const onRequest = defineMiddleware(async (context, next) => {
   const { pathname } = context.url;

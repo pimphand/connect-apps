@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -74,85 +76,136 @@ class _CancellationSheetState extends ConsumerState<CancellationSheet> {
     final tracking = ref.watch(orderTrackingProvider(widget.orderId));
     final submitting = tracking.cancelling;
 
-    return Container(
-      decoration: const BoxDecoration(
-        color: AppColors.surface,
-        borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.xxl)),
-      ),
-      padding: EdgeInsets.fromLTRB(
-        AppSpacing.lg,
-        AppSpacing.lg,
-        AppSpacing.lg,
-        MediaQuery.of(context).padding.bottom + AppSpacing.lg,
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Center(
-            child: Container(
-              width: 40,
-              height: 4,
-              margin: const EdgeInsets.only(bottom: AppSpacing.lg),
-              decoration: BoxDecoration(
-                color: AppColors.border,
-                borderRadius: BorderRadius.circular(2),
+    // Tinggi papan ketik. `showModalBottomSheet` mengunci sheet di dasar layar
+    // dan **tidak** mengangkat isinya saat papan ketik muncul — karena itu
+    // padding ini yang diperlukan supaya pilihan alasan dan tombol konfirmasi
+    // tidak tertutup papan ketik saat pengguna menulis alasan.
+    final media = MediaQuery.of(context);
+    final keyboardInset = media.viewInsets.bottom;
+
+    return Padding(
+      padding: EdgeInsets.only(bottom: keyboardInset),
+      child: Container(
+        // Saat papan ketik terbuka, tinggi sheet ikut menyusut dan isinya
+        // digulir (bukan dipotong), jadi tombol tetap bisa dijangkau.
+        constraints: BoxConstraints(
+          maxHeight: math.max(
+            0,
+            media.size.height - media.padding.top - keyboardInset - AppSpacing.xxl,
+          ),
+        ),
+        decoration: const BoxDecoration(
+          color: AppColors.surface,
+          borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.xxl)),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Center(
+              child: Container(
+                width: 40,
+                height: 4,
+                margin: const EdgeInsets.only(top: AppSpacing.lg, bottom: AppSpacing.lg),
+                decoration: BoxDecoration(
+                  color: AppColors.border,
+                  borderRadius: BorderRadius.circular(2),
+                ),
               ),
             ),
-          ),
 
-          const Text(
-            'Kenapa dibatalkan?',
-            style: TextStyle(
-              fontSize: 18,
-              fontWeight: FontWeight.w700,
-              color: AppColors.textPrimary,
-            ),
-          ),
-
-          const SizedBox(height: AppSpacing.lg),
-
-          ..._reasons.map(
-            (reason) => Padding(
-              padding: const EdgeInsets.only(bottom: AppSpacing.sm),
-              child: _ReasonOption(
-                reason: reason,
-                isSelected: _selectedReason == reason,
-                onTap: () => setState(() => _selectedReason = reason),
+            const Padding(
+              padding: EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+              child: Text(
+                'Kenapa dibatalkan?',
+                style: TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.textPrimary,
+                ),
               ),
             ),
-          ),
 
-          if (_selectedReason == 'Alasan lain') ...[
-            const SizedBox(height: AppSpacing.md),
-            TextField(
-              controller: _otherReasonController,
-              maxLines: 3,
-              maxLength: 280,
-              onChanged: (_) => setState(() {}),
-              decoration: const InputDecoration(
-                hintText: 'Tulis alasan pembatalan (min. 5 karakter)',
+            const SizedBox(height: AppSpacing.lg),
+
+            // Hanya daftar alasan yang digulir.
+            Flexible(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    ..._reasons.map(
+                      (reason) => Padding(
+                        padding: const EdgeInsets.only(bottom: AppSpacing.sm),
+                        child: _ReasonOption(
+                          reason: reason,
+                          isSelected: _selectedReason == reason,
+                          onTap: () => setState(() => _selectedReason = reason),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+
+            // Kolom alasan dan tombol konfirmasi sengaja berada di luar area
+            // gulir — keduanya harus selalu terlihat saat papan ketik terbuka
+            // (pengguna harus bisa membaca tulisan dan menekan konfirmasi tanpa
+            // menggulir dulu).
+            if (_selectedReason == 'Alasan lain')
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  AppSpacing.lg,
+                  AppSpacing.md,
+                  AppSpacing.lg,
+                  0,
+                ),
+                child: TextField(
+                  controller: _otherReasonController,
+                  autofocus: true,
+                  maxLines: 3,
+                  minLines: 2,
+                  maxLength: 280,
+                  onChanged: (_) => setState(() {}),
+                  decoration: const InputDecoration(
+                    hintText: 'Tulis alasan pembatalan (min. 5 karakter)',
+                  ),
+                ),
+              ),
+
+            if (tracking.errorMessage != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  AppSpacing.lg,
+                  AppSpacing.sm,
+                  AppSpacing.lg,
+                  0,
+                ),
+                child: Text(
+                  tracking.errorMessage!,
+                  style: const TextStyle(fontSize: 13, color: AppColors.error),
+                ),
+              ),
+
+            Padding(
+              padding: EdgeInsets.fromLTRB(
+                AppSpacing.lg,
+                AppSpacing.md,
+                AppSpacing.lg,
+                media.padding.bottom + AppSpacing.lg,
+              ),
+              child: AppButton(
+                label: 'Konfirmasi pembatalan',
+                variant: AppButtonVariant.danger,
+                loading: submitting,
+                onPressed: _reason == null || submitting ? null : _submit,
               ),
             ),
           ],
-
-          if (tracking.errorMessage != null) ...[
-            const SizedBox(height: AppSpacing.sm),
-            Text(
-              tracking.errorMessage!,
-              style: const TextStyle(fontSize: 13, color: AppColors.error),
-            ),
-          ],
-
-          const SizedBox(height: AppSpacing.lg),
-
-          AppButton(
-            label: 'Konfirmasi pembatalan',
-            variant: AppButtonVariant.danger,
-            loading: submitting,
-            onPressed: _reason == null || submitting ? null : _submit,
-          ),
-        ],
+        ),
       ),
     );
   }

@@ -24,14 +24,38 @@ const TRANSITIONS: Record<OrderStatus, readonly OrderStatus[]> = {
   driver_assigned: ['driver_arriving', 'cancelled'],
   driver_arriving: ['driver_arrived', 'cancelled'],
   driver_arrived: ['trip_started', 'cancelled'],
-  trip_started: ['completed'],
+  // Perjalanan yang sudah jalan tetap bisa dihentikan, tapi **hanya oleh staf**
+  // (lihat STAFF_CANCELLABLE_STATUSES) — penumpang tidak boleh membatalkan
+  // perjalanan yang sedang berlangsung dari aplikasi.
+  trip_started: ['completed', 'cancelled'],
   completed: [],
   cancelled: [],
 };
 
-export const CANCELLABLE_STATUSES: readonly OrderStatus[] = ORDER_STATUSES.filter((status) =>
-  TRANSITIONS[status].includes('cancelled'),
-);
+/**
+ * Status yang boleh dibatalkan **penumpang sendiri** dari aplikasi.
+ *
+ * Dipetakan apa adanya ke `can_cancel` di DTO, jadi `trip_started` sengaja tidak
+ * ikut walau transisinya sah: pembatalan di tengah perjalanan adalah keputusan
+ * operasional yang hanya boleh diambil staf.
+ */
+export const CANCELLABLE_STATUSES: readonly OrderStatus[] = [
+  'pending',
+  'searching_driver',
+  'driver_assigned',
+  'driver_arriving',
+  'driver_arrived',
+];
+
+/**
+ * Status yang boleh dibatalkan staf dari dashboard: semua tahap sebelum order
+ * selesai, termasuk perjalanan yang sedang berjalan (`trip_started`).
+ * Dipetakan ke `can_cancel_staff` di DTO — jangan dipakai untuk klien penumpang.
+ */
+export const STAFF_CANCELLABLE_STATUSES: readonly OrderStatus[] = [
+  ...CANCELLABLE_STATUSES,
+  'trip_started',
+];
 
 export function canTransition(from: OrderStatus, to: OrderStatus): boolean {
   return TRANSITIONS[from].includes(to);
@@ -47,6 +71,31 @@ export function isOrderStatus(value: unknown): value is OrderStatus {
 
 export const SERVICE_TYPES = ['ojek', 'motor', 'car'] as const;
 export type ServiceType = (typeof SERVICE_TYPES)[number];
+
+/**
+ * Layanan yang dilayani aplikasi driver versi ini hanya motor — order `car` tidak pernah
+ * ditawarkan ke driver motor. Dipakai dua jalur yang harus sepakat: snapshot
+ * `GET /driver/orders/available` dan feed tawaran (`publishOrderOfferAvailable`).
+ */
+export const OFFERABLE_SERVICE_TYPES = ['ojek', 'motor'] as const;
+
+/**
+ * Status yang berarti "menunggu diambil driver". Dipakai sebagai satu-satunya definisi
+ * "permintaan masuk": daftar staf, feed staf, dan feed tawaran driver membacanya dari sini.
+ */
+export const AVAILABLE_ORDER_STATUSES: readonly OrderStatus[] = ['pending', 'searching_driver'];
+
+/**
+ * Radius default penawaran order ke driver (meter). Klien boleh meminta radius lain saat
+ * mengambil snapshot (`?radius_meters=`); feed memakai angka ini karena event tidak punya
+ * parameter dari klien.
+ */
+export const DRIVER_OFFER_RADIUS_METERS = 5_000;
+
+/** Order bisa diambil driver: belum ada driver dan statusnya masih menunggu. */
+export function isAvailableOrder(status: OrderStatus, driverId: string | null): boolean {
+  return driverId === null && AVAILABLE_ORDER_STATUSES.includes(status);
+}
 
 export const PAYMENT_METHODS = ['cash', 'connectpay'] as const;
 export type PaymentMethodValue = (typeof PAYMENT_METHODS)[number];

@@ -80,9 +80,12 @@ Endpoint API untuk aplikasi mobile (minimum v1):
 - `POST /orders` — buat order (wajib header `Idempotency-Key`).
 - `GET /orders`, `GET /orders/:id`.
 - `POST /orders/:id/cancel` — batal dengan alasan; **status baru berubah setelah API sukses**.
-- `GET /orders/:id/track` — posisi driver (WSS; fallback polling).
+- `GET /orders/:id/track` — posisi driver (snapshot; pembaruan lewat kanal WSS).
 - `GET /orders/:id/history` — riwayat perjalanan customer.
 - `GET /vouchers/available?fare=`, `GET /payment-methods`.
+  `fare` **opsional**: tanpa `fare` (layar Promo, pengguna belum memilih rute) filter
+  `min_fare` dilewati dan `discount` bernilai `null` — diskon hanya dihitung kalau
+  tarifnya diketahui. Jangan mengira-ngira diskon dari `value` voucher persentase.
 - Driver: `POST /driver/availability`, `POST /orders/:id/accept`, `POST /orders/:id/arrive`,
   `POST /orders/:id/start`, `POST /orders/:id/complete`, `POST /driver/location`.
 
@@ -97,12 +100,26 @@ Endpoint API untuk aplikasi mobile (minimum v1):
 
 1. Order batal **hanya** setelah API mengembalikan sukses. Jangan optimistically update status.
 2. Urutan status order monoton: `pending → searching_driver → driver_assigned → driver_arriving →
-   driver_arrived → trip_started → completed`, dan `cancelled` hanya dari status sebelum
-   `trip_started`. Transisi di luar itu = `409`.
+   driver_arrived → trip_started → completed`. `cancelled` dari status sebelum `trip_started` boleh
+   dilakukan **penumpang pemilik** maupun staf; `trip_started → cancelled` hanya boleh oleh **staf**
+   dari dashboard (perjalanan dihentikan di tengah jalan, pembayaran yang masih `pending` ditandai
+   `failed`, tanpa biaya sebagian). Transisi di luar itu = `409`.
+   Dua daftar terpisah di `src/types/orders.ts`: `CANCELLABLE_STATUSES` (penumpang → medan DTO
+   `can_cancel`) dan `STAFF_CANCELLABLE_STATUSES` (staf → medan DTO `can_cancel_staff`). Jangan pakai
+   `can_cancel_staff` untuk klien penumpang.
 3. Tarif dihitung **hanya** di server. Client tidak pernah mengirim harga.
 4. Uang disimpan sebagai integer satuan terkecil IDR (rupiah utuh). Tidak ada `float`/`double`
    untuk uang, di layer mana pun, termasuk response JSON.
 5. Setiap mutasi order menulis satu baris `order_events` (append-only) — itu sumber timeline.
+6. **Uang berpindah saat order selesai, bukan saat order dibuat.** ConnectPay baru didebit di
+   `completed`; order tunai tidak menyentuh dompet penumpang sama sekali, melainkan menagih **biaya
+   layanan** ke saldo driver. Saldo driver tidak boleh minus: order tunai bersaldo kurang ditolak
+   (`DRIVER_BALANCE_INSUFFICIENT`) dan ordernya **tetap** `trip_started` sampai driver top up.
+7. **Biaya layanan dibaca dari konfigurasi tarif yang berlaku saat order dibuat**, bukan dari tarif
+   hari ini — mengubah tarif tidak boleh mengubah pembagian uang order lama.
+8. Status order tidak pernah ditulis langsung dari UI/halaman: satu-satunya jalur adalah
+   `transitionOrder()` (validasi transisi + `order_events` + siaran realtime + efek samping
+   pembayaran). Halaman simulasi pun memakainya.
 
 ---
 
@@ -422,6 +439,8 @@ Tabel lain (detail kolom mengikuti aturan yang sama):
 | `payments` | `order_id`, `method`, `amount`, `status` (`pending`/`paid`/`failed`/`refunded`), `provider_ref`, `paid_at` |
 | `wallets` | saldo ConnectPay customer: `user_id` unique, `balance` (bigint), `updated_at` |
 | `wallet_ledger` | append-only: `wallet_id`, `delta`, `reason`, `ref_order_id`, `balance_after` |
+| `driver_wallets` | saldo driver (terpisah dari `wallets` karena driver bukan `users`): `driver_id` unique, `balance` (bigint), `updated_at` |
+| `driver_ledger` | append-only: `driver_wallet_id`, `delta`, `reason` (`trip_earning`/`platform_fee`/`topup`/`adjustment`), `ref_order_id`, `balance_after`; **unique `(ref_order_id, reason)`** = kunci idempotensi penyelesaian |
 | `vouchers` | `code` unique, `type` (`fixed`/`percent`), `value`, `max_discount`, `min_fare`, `quota`, `used_count`, `starts_at`, `ends_at`, `is_active` |
 | `voucher_redemptions` | `voucher_id`, `user_id`, `order_id` unique, `discounted_amount` |
 | `fare_configs` | konfigurasi tarif berversi: `service_type`, `base_fare`, `per_km`, `min_fare`, `platform_fee`, `effective_from` |
@@ -430,7 +449,22 @@ Tabel lain (detail kolom mengikuti aturan yang sama):
 
 Aturan konsistensi uang: setiap perubahan `wallets.balance` **wajib** menulis satu baris
 `wallet_ledger` dengan `balance_after` di transaksi DB yang sama. Kalau `SUM(delta) != balance`,
-itu bug — sediakan query pengecekan di `scripts/check-wallet-integrity.ts`.
+itu bug — sediakan query pengecekan di `scripts/check-wallet-integrity.ts`. Aturan yang sama berlaku
+untuk `driver_wallets`/`driver_ledger`, dengan tambahan: **saldo driver tidak boleh minus**
+(pengurangan yang melebihi saldo ditolak, bukan menghasilkan saldo negatif), dan
+`(ref_order_id, reason)` unik sehingga penyelesaian yang terpanggil dua kali tidak pernah
+menggandakan uang.
+
+Pembagian uang saat order selesai (satu sumber: `driverSettlementPlan()` di
+`src/server/driver-wallet.service.ts`):
+
+| Metode bayar | Penumpang | Driver |
+| --- | --- | --- |
+| `connectpay` | saldo didebit saat order selesai | dikredit `total − biaya layanan` (`trip_earning`) |
+| `cash` | bayar langsung ke driver | ditagih biaya layanan (`platform_fee`); saldo kurang → order **tidak** diselesaikan |
+
+Biaya layanan tidak disimpan di `orders`; ia diambil dari `fare_configs` yang berlaku **pada saat
+order dibuat**, jadi angkanya tetap sama walau tarif diubah setelahnya.
 
 ### Migration
 
@@ -519,7 +553,7 @@ Catatan: 404 dipakai untuk resource milik orang lain supaya keberadaannya tidak 
 | GET | `/orders/:id` | bearer (owner/driver) | – |
 | POST | `/orders/:id/cancel` | bearer (owner) | wajib `Idempotency-Key` |
 | GET | `/orders/:id/track` | bearer | – |
-| GET | `/vouchers/available?fare=` | bearer | – |
+| GET | `/vouchers/available?fare=` | bearer | `fare` opsional |
 | GET | `/payment-methods` | bearer | – |
 | POST | `/driver/availability` | bearer driver | – |
 | POST | `/driver/location` | bearer driver | – |
@@ -538,6 +572,26 @@ Admin (cookie session, hanya dipanggil dari dashboard):
 | POST | `/admin/payments/:id/refund` | finance, admin |
 | GET/PATCH | `/admin/settings/fares` | admin |
 | GET | `/admin/audit-logs` | admin |
+| POST | `/admin/orders/:id/channel-ticket` | ops, finance, support, admin (`order:read`) |
+| GET | `/admin/simulation/options` | `simulation:run` (admin, ops) |
+| GET | `/admin/simulation/requests` | `simulation:run` |
+| POST | `/admin/simulation/requests/:id/attach` | `simulation:run` |
+| POST | `/admin/simulation/orders` | `simulation:run` (cadangan tanpa aplikasi penumpang) |
+| GET | `/admin/simulation/orders/:id` | `simulation:run` |
+| POST | `/admin/simulation/orders/:id/actions` | `simulation:run` |
+| POST | `/admin/simulation/topup` | `simulation:run` |
+
+Endpoint simulasi menjalankan satu perjalanan penuh untuk keperluan pengujian/demo **lewat jalur
+produksi yang sama** (`placeOrderForCustomer`, `assignDriverToOrder`, `transitionOrder`,
+`completePickupAndStartTrip`, `completeOrderByDriver`) — bukan salinan logika. **Langkah 1 selalu
+mengambil permintaan nyata yang dikirim penumpang dari aplikasi mobile**
+(`GET /admin/simulation/requests` → `POST …/attach`); permintaan yang sudah punya driver ditolak
+`ORDER_ALREADY_ASSIGNED` dan pengambilannya dicatat sebagai `order.simulate_attach`. Staf tidak
+membuat permintaan penumpang kecuali sebagai cadangan (`POST /admin/simulation/orders`). Aksi langkah 2–6
+memakai satu endpoint dengan `discriminatedUnion` (`assign_driver`, `move`, `pickup`, `complete`,
+`cancel`). `simulation:run` dipisahkan dari `order:*` karena halaman ini bertindak atas nama
+penumpang **dan** driver. Halaman `/simulasi` sengaja tidak masuk sidebar, tetapi tetap dijaga
+middleware (sesi staf) + izin `simulation:run`.
 
 ### Aturan endpoint
 
@@ -549,6 +603,18 @@ Admin (cookie session, hanya dipanggil dari dashboard):
 3. **Filter**: hanya field yang ada di whitelist Zod. Filter tanggal pakai rentang
    `from`/`to` (ISO 8601, inklusif-eksklusif) dan dihitung di `Asia/Jakarta` untuk input tanggal
    polos.
+3b. **Parameter query tidak boleh wajib di luar keperluan.** Query string adalah input opsional
+   menurut sifatnya: form HTML mengirim **semua** field termasuk yang kosong (`?service=&from=`),
+   dan klien mobile menghilangkan key yang nilainya null. Karena itu:
+   - schema query wajib menerima query kosong (`?`) — parameter yang tidak dikirim harus punya
+     `default` atau berarti "tanpa filter"; ada test yang menjaga ini untuk semua schema;
+   - nilai kosong (`?fare=`, `?lat=`) diperlakukan sebagai **tidak dikirim**, bukan `400` —
+     pakai `optionalQuery()` / `queryOrDefault()` di `src/schemas/orders.ts`;
+   - hati-hati `z.coerce.number()`: `''` menjadi `0`, sehingga `?lat=&lng=` dulu diam-diam dibaca
+     sebagai posisi 0,0. Normalisasi kosong **sebelum** coerce;
+   - kalau parameter benar-benar wajib, jelaskan alasannya di schema dan pastikan klien selalu
+     mengirimnya (mis. `fare` untuk `GET /vouchers/available` sengaja dibuat opsional karena menu
+     Promo tidak punya konteks tarif).
 4. **Rate limit**: auth 10 req/menit/IP (login gagal dihitung), `POST /orders` 20 req/menit/user,
    endpoint baca 120 req/menit/user. Implementasi: tabel/Redis, bukan variabel in-memory.
 5. **Realtime tracking**: WebSocket `/ws/v1/tracking?token=` mengirim

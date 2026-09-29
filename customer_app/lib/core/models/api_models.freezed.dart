@@ -4536,7 +4536,7 @@ as int,
 /// @nodoc
 mixin _$ApiOrderTracking {
 
- String get orderId;@OrderStatusConverter() OrderStatus get status; ApiDriverSummary? get driver; ApiDriverLocation? get driverLocation; ApiRoute? get route; ApiRouteProgress? get progress; ApiChannelInfo? get channel; int get nextPollSeconds;
+ String get orderId;@OrderStatusConverter() OrderStatus get status; ApiDriverSummary? get driver; ApiDriverLocation? get driverLocation; ApiRoute? get route; ApiRouteProgress? get progress; ApiChannelInfo? get channel;
 /// Create a copy of ApiOrderTracking
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -4550,20 +4550,20 @@ $ApiOrderTrackingCopyWith<ApiOrderTracking> get copyWith => _$ApiOrderTrackingCo
 @override
 bool operator ==(Object other) {
   final _this = this as ApiOrderTracking;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is ApiOrderTracking&&(identical(other.orderId, _this.orderId) || other.orderId == _this.orderId)&&(identical(other.status, _this.status) || other.status == _this.status)&&(identical(other.driver, _this.driver) || other.driver == _this.driver)&&(identical(other.driverLocation, _this.driverLocation) || other.driverLocation == _this.driverLocation)&&(identical(other.route, _this.route) || other.route == _this.route)&&(identical(other.progress, _this.progress) || other.progress == _this.progress)&&(identical(other.channel, _this.channel) || other.channel == _this.channel)&&(identical(other.nextPollSeconds, _this.nextPollSeconds) || other.nextPollSeconds == _this.nextPollSeconds));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is ApiOrderTracking&&(identical(other.orderId, _this.orderId) || other.orderId == _this.orderId)&&(identical(other.status, _this.status) || other.status == _this.status)&&(identical(other.driver, _this.driver) || other.driver == _this.driver)&&(identical(other.driverLocation, _this.driverLocation) || other.driverLocation == _this.driverLocation)&&(identical(other.route, _this.route) || other.route == _this.route)&&(identical(other.progress, _this.progress) || other.progress == _this.progress)&&(identical(other.channel, _this.channel) || other.channel == _this.channel));
 }
 
 @JsonKey(includeFromJson: false, includeToJson: false)
 @override
 int get hashCode {
   final _this = this as ApiOrderTracking;
-  return Object.hash(runtimeType,_this.orderId,_this.status,_this.driver,_this.driverLocation,_this.route,_this.progress,_this.channel,_this.nextPollSeconds);
+  return Object.hash(runtimeType,_this.orderId,_this.status,_this.driver,_this.driverLocation,_this.route,_this.progress,_this.channel);
 }
 
 @override
 String toString() {
   final _this = this as ApiOrderTracking;
-  return 'ApiOrderTracking(orderId: ${_this.orderId}, status: ${_this.status}, driver: ${_this.driver}, driverLocation: ${_this.driverLocation}, route: ${_this.route}, progress: ${_this.progress}, channel: ${_this.channel}, nextPollSeconds: ${_this.nextPollSeconds})';
+  return 'ApiOrderTracking(orderId: ${_this.orderId}, status: ${_this.status}, driver: ${_this.driver}, driverLocation: ${_this.driverLocation}, route: ${_this.route}, progress: ${_this.progress}, channel: ${_this.channel})';
 }
 
 
@@ -4574,7 +4574,7 @@ abstract mixin class $ApiOrderTrackingCopyWith<$Res>  {
   factory $ApiOrderTrackingCopyWith(ApiOrderTracking value, $Res Function(ApiOrderTracking) _then) = _$ApiOrderTrackingCopyWithImpl;
 @useResult
 $Res call({
- String orderId,@OrderStatusConverter() OrderStatus status, ApiDriverSummary? driver, ApiDriverLocation? driverLocation, ApiRoute? route, ApiRouteProgress? progress, ApiChannelInfo? channel, int nextPollSeconds
+ String orderId,@OrderStatusConverter() OrderStatus status, ApiDriverSummary? driver, ApiDriverLocation? driverLocation, ApiRoute? route, ApiRouteProgress? progress, ApiChannelInfo? channel
 });
 
 
@@ -4591,7 +4591,7 @@ class _$ApiOrderTrackingCopyWithImpl<$Res>
 
 /// Create a copy of ApiOrderTracking
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? orderId = null,Object? status = null,Object? driver = freezed,Object? driverLocation = freezed,Object? route = freezed,Object? progress = freezed,Object? channel = freezed,Object? nextPollSeconds = null,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? orderId = null,Object? status = null,Object? driver = freezed,Object? driverLocation = freezed,Object? route = freezed,Object? progress = freezed,Object? channel = freezed,}) {
   return _then(ApiOrderTracking(
 orderId: null == orderId ? _self.orderId : orderId // ignore: cast_nullable_to_non_nullable
 as String,status: null == status ? _self.status : status // ignore: cast_nullable_to_non_nullable
@@ -4600,8 +4600,7 @@ as ApiDriverSummary?,driverLocation: freezed == driverLocation ? _self.driverLoc
 as ApiDriverLocation?,route: freezed == route ? _self.route : route // ignore: cast_nullable_to_non_nullable
 as ApiRoute?,progress: freezed == progress ? _self.progress : progress // ignore: cast_nullable_to_non_nullable
 as ApiRouteProgress?,channel: freezed == channel ? _self.channel : channel // ignore: cast_nullable_to_non_nullable
-as ApiChannelInfo?,nextPollSeconds: null == nextPollSeconds ? _self.nextPollSeconds : nextPollSeconds // ignore: cast_nullable_to_non_nullable
-as int,
+as ApiChannelInfo?,
   ));
 }
 /// Create a copy of ApiOrderTracking
@@ -4746,10 +4745,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String orderId, @OrderStatusConverter()  OrderStatus status,  ApiDriverSummary? driver,  ApiDriverLocation? driverLocation,  ApiRoute? route,  ApiRouteProgress? progress,  ApiChannelInfo? channel,  int nextPollSeconds)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String orderId, @OrderStatusConverter()  OrderStatus status,  ApiDriverSummary? driver,  ApiDriverLocation? driverLocation,  ApiRoute? route,  ApiRouteProgress? progress,  ApiChannelInfo? channel)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _ApiOrderTracking() when $default != null:
-return $default(_that.orderId,_that.status,_that.driver,_that.driverLocation,_that.route,_that.progress,_that.channel,_that.nextPollSeconds);case _:
+return $default(_that.orderId,_that.status,_that.driver,_that.driverLocation,_that.route,_that.progress,_that.channel);case _:
   return orElse();
 
 }
@@ -4767,10 +4766,10 @@ return $default(_that.orderId,_that.status,_that.driver,_that.driverLocation,_th
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String orderId, @OrderStatusConverter()  OrderStatus status,  ApiDriverSummary? driver,  ApiDriverLocation? driverLocation,  ApiRoute? route,  ApiRouteProgress? progress,  ApiChannelInfo? channel,  int nextPollSeconds)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String orderId, @OrderStatusConverter()  OrderStatus status,  ApiDriverSummary? driver,  ApiDriverLocation? driverLocation,  ApiRoute? route,  ApiRouteProgress? progress,  ApiChannelInfo? channel)  $default,) {final _that = this;
 switch (_that) {
 case _ApiOrderTracking():
-return $default(_that.orderId,_that.status,_that.driver,_that.driverLocation,_that.route,_that.progress,_that.channel,_that.nextPollSeconds);case _:
+return $default(_that.orderId,_that.status,_that.driver,_that.driverLocation,_that.route,_that.progress,_that.channel);case _:
   throw StateError('Unexpected subclass');
 
 }
@@ -4787,10 +4786,10 @@ return $default(_that.orderId,_that.status,_that.driver,_that.driverLocation,_th
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String orderId, @OrderStatusConverter()  OrderStatus status,  ApiDriverSummary? driver,  ApiDriverLocation? driverLocation,  ApiRoute? route,  ApiRouteProgress? progress,  ApiChannelInfo? channel,  int nextPollSeconds)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String orderId, @OrderStatusConverter()  OrderStatus status,  ApiDriverSummary? driver,  ApiDriverLocation? driverLocation,  ApiRoute? route,  ApiRouteProgress? progress,  ApiChannelInfo? channel)?  $default,) {final _that = this;
 switch (_that) {
 case _ApiOrderTracking() when $default != null:
-return $default(_that.orderId,_that.status,_that.driver,_that.driverLocation,_that.route,_that.progress,_that.channel,_that.nextPollSeconds);case _:
+return $default(_that.orderId,_that.status,_that.driver,_that.driverLocation,_that.route,_that.progress,_that.channel);case _:
   return null;
 
 }
@@ -4802,7 +4801,7 @@ return $default(_that.orderId,_that.status,_that.driver,_that.driverLocation,_th
 @JsonSerializable()
 
 class _ApiOrderTracking implements ApiOrderTracking {
-  const _ApiOrderTracking({required this.orderId, @OrderStatusConverter() required this.status, this.driver, this.driverLocation, this.route, this.progress, this.channel, this.nextPollSeconds = 5});
+  const _ApiOrderTracking({required this.orderId, @OrderStatusConverter() required this.status, this.driver, this.driverLocation, this.route, this.progress, this.channel});
   factory _ApiOrderTracking.fromJson(Map<String, dynamic> json) => _$ApiOrderTrackingFromJson(json);
 
 @override final  String orderId;
@@ -4812,7 +4811,6 @@ class _ApiOrderTracking implements ApiOrderTracking {
 @override final  ApiRoute? route;
 @override final  ApiRouteProgress? progress;
 @override final  ApiChannelInfo? channel;
-@override@JsonKey() final  int nextPollSeconds;
 
 /// Create a copy of ApiOrderTracking
 /// with the given fields replaced by the non-null parameter values.
@@ -4827,18 +4825,18 @@ Map<String, dynamic> toJson() {
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _ApiOrderTracking&&(identical(other.orderId, orderId) || other.orderId == orderId)&&(identical(other.status, status) || other.status == status)&&(identical(other.driver, driver) || other.driver == driver)&&(identical(other.driverLocation, driverLocation) || other.driverLocation == driverLocation)&&(identical(other.route, route) || other.route == route)&&(identical(other.progress, progress) || other.progress == progress)&&(identical(other.channel, channel) || other.channel == channel)&&(identical(other.nextPollSeconds, nextPollSeconds) || other.nextPollSeconds == nextPollSeconds));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _ApiOrderTracking&&(identical(other.orderId, orderId) || other.orderId == orderId)&&(identical(other.status, status) || other.status == status)&&(identical(other.driver, driver) || other.driver == driver)&&(identical(other.driverLocation, driverLocation) || other.driverLocation == driverLocation)&&(identical(other.route, route) || other.route == route)&&(identical(other.progress, progress) || other.progress == progress)&&(identical(other.channel, channel) || other.channel == channel));
 }
 
 @JsonKey(includeFromJson: false, includeToJson: false)
 @override
 int get hashCode {
-    return Object.hash(runtimeType,orderId,status,driver,driverLocation,route,progress,channel,nextPollSeconds);
+    return Object.hash(runtimeType,orderId,status,driver,driverLocation,route,progress,channel);
 }
 
 @override
 String toString() {
-    return 'ApiOrderTracking(orderId: $orderId, status: $status, driver: $driver, driverLocation: $driverLocation, route: $route, progress: $progress, channel: $channel, nextPollSeconds: $nextPollSeconds)';
+    return 'ApiOrderTracking(orderId: $orderId, status: $status, driver: $driver, driverLocation: $driverLocation, route: $route, progress: $progress, channel: $channel)';
 }
 
 
@@ -4849,7 +4847,7 @@ abstract mixin class _$ApiOrderTrackingCopyWith<$Res> implements $ApiOrderTracki
   factory _$ApiOrderTrackingCopyWith(_ApiOrderTracking value, $Res Function(_ApiOrderTracking) _then) = __$ApiOrderTrackingCopyWithImpl;
 @override @useResult
 $Res call({
- String orderId,@OrderStatusConverter() OrderStatus status, ApiDriverSummary? driver, ApiDriverLocation? driverLocation, ApiRoute? route, ApiRouteProgress? progress, ApiChannelInfo? channel, int nextPollSeconds
+ String orderId,@OrderStatusConverter() OrderStatus status, ApiDriverSummary? driver, ApiDriverLocation? driverLocation, ApiRoute? route, ApiRouteProgress? progress, ApiChannelInfo? channel
 });
 
 
@@ -4866,7 +4864,7 @@ class __$ApiOrderTrackingCopyWithImpl<$Res>
 
 /// Create a copy of ApiOrderTracking
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? orderId = null,Object? status = null,Object? driver = freezed,Object? driverLocation = freezed,Object? route = freezed,Object? progress = freezed,Object? channel = freezed,Object? nextPollSeconds = null,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? orderId = null,Object? status = null,Object? driver = freezed,Object? driverLocation = freezed,Object? route = freezed,Object? progress = freezed,Object? channel = freezed,}) {
   return _then(_ApiOrderTracking(
 orderId: null == orderId ? _self.orderId : orderId // ignore: cast_nullable_to_non_nullable
 as String,status: null == status ? _self.status : status // ignore: cast_nullable_to_non_nullable
@@ -4875,8 +4873,7 @@ as ApiDriverSummary?,driverLocation: freezed == driverLocation ? _self.driverLoc
 as ApiDriverLocation?,route: freezed == route ? _self.route : route // ignore: cast_nullable_to_non_nullable
 as ApiRoute?,progress: freezed == progress ? _self.progress : progress // ignore: cast_nullable_to_non_nullable
 as ApiRouteProgress?,channel: freezed == channel ? _self.channel : channel // ignore: cast_nullable_to_non_nullable
-as ApiChannelInfo?,nextPollSeconds: null == nextPollSeconds ? _self.nextPollSeconds : nextPollSeconds // ignore: cast_nullable_to_non_nullable
-as int,
+as ApiChannelInfo?,
   ));
 }
 
@@ -5229,8 +5226,11 @@ as bool,
 /// @nodoc
 mixin _$ApiVoucher {
 
- String get id; String get code; String get description; String get type; int get value; int? get maxDiscount; int get minFare; int get quota; int get usedCount; DateTime? get startsAt; DateTime? get endsAt; bool get isActive;/// Perkiraan diskon untuk tarif saat ini (`GET /vouchers/available?fare=`).
- int get discount;
+ String get id; String get code; String get description; String get type; int get value; int? get maxDiscount; int get minFare; int get quota; int get usedCount; DateTime? get startsAt; DateTime? get endsAt; bool get isActive;/// Diskon rupiah untuk tarif yang dikirim di `GET /vouchers/available?fare=`.
+/// `null` kalau pemanggilan tanpa tarif (layar Promo) — server memang tidak
+/// menghitung diskon sebelum tarifnya diketahui; tampilkan manfaat voucher
+/// apa adanya lewat `formatVoucherBenefit`.
+ int? get discount;
 /// Create a copy of ApiVoucher
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -5268,7 +5268,7 @@ abstract mixin class $ApiVoucherCopyWith<$Res>  {
   factory $ApiVoucherCopyWith(ApiVoucher value, $Res Function(ApiVoucher) _then) = _$ApiVoucherCopyWithImpl;
 @useResult
 $Res call({
- String id, String code, String description, String type, int value, int? maxDiscount, int minFare, int quota, int usedCount, DateTime? startsAt, DateTime? endsAt, bool isActive, int discount
+ String id, String code, String description, String type, int value, int? maxDiscount, int minFare, int quota, int usedCount, DateTime? startsAt, DateTime? endsAt, bool isActive, int? discount
 });
 
 
@@ -5285,7 +5285,7 @@ class _$ApiVoucherCopyWithImpl<$Res>
 
 /// Create a copy of ApiVoucher
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? id = null,Object? code = null,Object? description = null,Object? type = null,Object? value = null,Object? maxDiscount = freezed,Object? minFare = null,Object? quota = null,Object? usedCount = null,Object? startsAt = freezed,Object? endsAt = freezed,Object? isActive = null,Object? discount = null,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? id = null,Object? code = null,Object? description = null,Object? type = null,Object? value = null,Object? maxDiscount = freezed,Object? minFare = null,Object? quota = null,Object? usedCount = null,Object? startsAt = freezed,Object? endsAt = freezed,Object? isActive = null,Object? discount = freezed,}) {
   return _then(ApiVoucher(
 id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
 as String,code: null == code ? _self.code : code // ignore: cast_nullable_to_non_nullable
@@ -5299,8 +5299,8 @@ as int,usedCount: null == usedCount ? _self.usedCount : usedCount // ignore: cas
 as int,startsAt: freezed == startsAt ? _self.startsAt : startsAt // ignore: cast_nullable_to_non_nullable
 as DateTime?,endsAt: freezed == endsAt ? _self.endsAt : endsAt // ignore: cast_nullable_to_non_nullable
 as DateTime?,isActive: null == isActive ? _self.isActive : isActive // ignore: cast_nullable_to_non_nullable
-as bool,discount: null == discount ? _self.discount : discount // ignore: cast_nullable_to_non_nullable
-as int,
+as bool,discount: freezed == discount ? _self.discount : discount // ignore: cast_nullable_to_non_nullable
+as int?,
   ));
 }
 
@@ -5385,7 +5385,7 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String id,  String code,  String description,  String type,  int value,  int? maxDiscount,  int minFare,  int quota,  int usedCount,  DateTime? startsAt,  DateTime? endsAt,  bool isActive,  int discount)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String id,  String code,  String description,  String type,  int value,  int? maxDiscount,  int minFare,  int quota,  int usedCount,  DateTime? startsAt,  DateTime? endsAt,  bool isActive,  int? discount)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _ApiVoucher() when $default != null:
 return $default(_that.id,_that.code,_that.description,_that.type,_that.value,_that.maxDiscount,_that.minFare,_that.quota,_that.usedCount,_that.startsAt,_that.endsAt,_that.isActive,_that.discount);case _:
@@ -5406,7 +5406,7 @@ return $default(_that.id,_that.code,_that.description,_that.type,_that.value,_th
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String id,  String code,  String description,  String type,  int value,  int? maxDiscount,  int minFare,  int quota,  int usedCount,  DateTime? startsAt,  DateTime? endsAt,  bool isActive,  int discount)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String id,  String code,  String description,  String type,  int value,  int? maxDiscount,  int minFare,  int quota,  int usedCount,  DateTime? startsAt,  DateTime? endsAt,  bool isActive,  int? discount)  $default,) {final _that = this;
 switch (_that) {
 case _ApiVoucher():
 return $default(_that.id,_that.code,_that.description,_that.type,_that.value,_that.maxDiscount,_that.minFare,_that.quota,_that.usedCount,_that.startsAt,_that.endsAt,_that.isActive,_that.discount);case _:
@@ -5426,7 +5426,7 @@ return $default(_that.id,_that.code,_that.description,_that.type,_that.value,_th
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String id,  String code,  String description,  String type,  int value,  int? maxDiscount,  int minFare,  int quota,  int usedCount,  DateTime? startsAt,  DateTime? endsAt,  bool isActive,  int discount)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String id,  String code,  String description,  String type,  int value,  int? maxDiscount,  int minFare,  int quota,  int usedCount,  DateTime? startsAt,  DateTime? endsAt,  bool isActive,  int? discount)?  $default,) {final _that = this;
 switch (_that) {
 case _ApiVoucher() when $default != null:
 return $default(_that.id,_that.code,_that.description,_that.type,_that.value,_that.maxDiscount,_that.minFare,_that.quota,_that.usedCount,_that.startsAt,_that.endsAt,_that.isActive,_that.discount);case _:
@@ -5441,7 +5441,7 @@ return $default(_that.id,_that.code,_that.description,_that.type,_that.value,_th
 @JsonSerializable()
 
 class _ApiVoucher implements ApiVoucher {
-  const _ApiVoucher({required this.id, required this.code, this.description = '', this.type = 'fixed', this.value = 0, this.maxDiscount, this.minFare = 0, this.quota = 0, this.usedCount = 0, this.startsAt, this.endsAt, this.isActive = true, this.discount = 0});
+  const _ApiVoucher({required this.id, required this.code, this.description = '', this.type = 'fixed', this.value = 0, this.maxDiscount, this.minFare = 0, this.quota = 0, this.usedCount = 0, this.startsAt, this.endsAt, this.isActive = true, this.discount});
   factory _ApiVoucher.fromJson(Map<String, dynamic> json) => _$ApiVoucherFromJson(json);
 
 @override final  String id;
@@ -5456,8 +5456,11 @@ class _ApiVoucher implements ApiVoucher {
 @override final  DateTime? startsAt;
 @override final  DateTime? endsAt;
 @override@JsonKey() final  bool isActive;
-/// Perkiraan diskon untuk tarif saat ini (`GET /vouchers/available?fare=`).
-@override@JsonKey() final  int discount;
+/// Diskon rupiah untuk tarif yang dikirim di `GET /vouchers/available?fare=`.
+/// `null` kalau pemanggilan tanpa tarif (layar Promo) — server memang tidak
+/// menghitung diskon sebelum tarifnya diketahui; tampilkan manfaat voucher
+/// apa adanya lewat `formatVoucherBenefit`.
+@override final  int? discount;
 
 /// Create a copy of ApiVoucher
 /// with the given fields replaced by the non-null parameter values.
@@ -5494,7 +5497,7 @@ abstract mixin class _$ApiVoucherCopyWith<$Res> implements $ApiVoucherCopyWith<$
   factory _$ApiVoucherCopyWith(_ApiVoucher value, $Res Function(_ApiVoucher) _then) = __$ApiVoucherCopyWithImpl;
 @override @useResult
 $Res call({
- String id, String code, String description, String type, int value, int? maxDiscount, int minFare, int quota, int usedCount, DateTime? startsAt, DateTime? endsAt, bool isActive, int discount
+ String id, String code, String description, String type, int value, int? maxDiscount, int minFare, int quota, int usedCount, DateTime? startsAt, DateTime? endsAt, bool isActive, int? discount
 });
 
 
@@ -5511,7 +5514,7 @@ class __$ApiVoucherCopyWithImpl<$Res>
 
 /// Create a copy of ApiVoucher
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? id = null,Object? code = null,Object? description = null,Object? type = null,Object? value = null,Object? maxDiscount = freezed,Object? minFare = null,Object? quota = null,Object? usedCount = null,Object? startsAt = freezed,Object? endsAt = freezed,Object? isActive = null,Object? discount = null,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? id = null,Object? code = null,Object? description = null,Object? type = null,Object? value = null,Object? maxDiscount = freezed,Object? minFare = null,Object? quota = null,Object? usedCount = null,Object? startsAt = freezed,Object? endsAt = freezed,Object? isActive = null,Object? discount = freezed,}) {
   return _then(_ApiVoucher(
 id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
 as String,code: null == code ? _self.code : code // ignore: cast_nullable_to_non_nullable
@@ -5525,8 +5528,8 @@ as int,usedCount: null == usedCount ? _self.usedCount : usedCount // ignore: cas
 as int,startsAt: freezed == startsAt ? _self.startsAt : startsAt // ignore: cast_nullable_to_non_nullable
 as DateTime?,endsAt: freezed == endsAt ? _self.endsAt : endsAt // ignore: cast_nullable_to_non_nullable
 as DateTime?,isActive: null == isActive ? _self.isActive : isActive // ignore: cast_nullable_to_non_nullable
-as bool,discount: null == discount ? _self.discount : discount // ignore: cast_nullable_to_non_nullable
-as int,
+as bool,discount: freezed == discount ? _self.discount : discount // ignore: cast_nullable_to_non_nullable
+as int?,
   ));
 }
 

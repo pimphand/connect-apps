@@ -39,8 +39,8 @@ class OrderTrackingState {
   /// Snapshot pelacakan terakhir (driver, posisi, progres).
   final ApiOrderTracking? tracking;
 
-  /// Geometri rute yang sedang digambar; dipertahankan saat polling memakai
-  /// `include_route=false` supaya garis tidak hilang.
+  /// Geometri rute yang sedang digambar; dipertahankan saat snapshot berikutnya
+  /// memakai `include_route=false` supaya garis tidak hilang.
   final List<ApiRoutePoint> polyline;
   final RouteLeg? leg;
 
@@ -71,8 +71,6 @@ class OrderTrackingState {
   int get etaSeconds => tracking?.progress?.etaSeconds ?? 0;
 
   int get remainingMeters => tracking?.progress?.remainingMeters ?? 0;
-
-  int get nextPollSeconds => tracking?.nextPollSeconds ?? 5;
 
   ApiDriverSummary? get driver => tracking?.driver ?? order?.driver;
 
@@ -115,11 +113,13 @@ class OrderTrackingState {
 
 /// Menggabungkan dua sumber data untuk satu order:
 ///
-/// 1. **Snapshot** `GET /orders/{id}/track` — satu-satunya sumber geometri rute.
-/// 2. **Kanal WebSocket** — pembaruan seketika (`order.status`, `driver.location`).
+/// 1. **Snapshot** `GET /orders/{id}/track` — satu-satunya sumber geometri rute, diambil
+///    sekali **setiap kali kanal tersambung** (termasuk setelah putus).
+/// 2. **Kanal WebSocket** — satu-satunya sumber pembaruan setelah itu (`order.status`,
+///    `driver.location`).
 ///
-/// Kalau socket tidak tersambung, polling `track` berjalan otomatis setiap
-/// `next_poll_seconds` supaya layar tidak pernah diam (aturan di
+/// Tidak ada polling di mana pun: kalau socket putus, layar menandai dirinya sedang menyambung
+/// ulang dan menunggu sambungan berikutnya — bukan meminta data berulang kali (aturan di
 /// `docs/realtime_channel.md`).
 class OrderTrackingController extends StateNotifier<OrderTrackingState> {
   OrderTrackingController(this._repository, this._realtime, this.orderId)
@@ -131,7 +131,6 @@ class OrderTrackingController extends StateNotifier<OrderTrackingState> {
 
   StreamSubscription<OrderChannelEvent>? _events;
   StreamSubscription<RealtimeConnectionState>? _connection;
-  Timer? _poll;
   bool _started = false;
 
   Future<void> start() async {
@@ -177,8 +176,6 @@ class OrderTrackingController extends StateNotifier<OrderTrackingState> {
         clearError: true,
         lastUpdated: DateTime.now(),
       );
-
-      _syncPolling();
     } on ApiException catch (error) {
       if (!mounted) return;
       state = state.copyWith(loading: false, errorMessage: error.message);
@@ -189,12 +186,12 @@ class OrderTrackingController extends StateNotifier<OrderTrackingState> {
     if (!mounted) return;
     state = state.copyWith(connection: connection);
 
-    // Kanal tidak menyimpan riwayat: setiap kali tersambung, ambil snapshot dulu.
+    // Kanal tidak menyimpan riwayat: setiap kali tersambung (termasuk setelah putus),
+    // samakan keadaan dengan satu snapshot. Inilah pengganti polling — sekali per sambungan,
+    // bukan berkala.
     if (connection == RealtimeConnectionState.connected) {
       unawaited(refresh(includeRoute: state.polyline.isEmpty));
     }
-
-    _syncPolling();
   }
 
   void _onEvent(OrderChannelEvent event) {
@@ -253,25 +250,6 @@ class OrderTrackingController extends StateNotifier<OrderTrackingState> {
     if (legChanged) unawaited(refresh(includeRoute: true));
   }
 
-  /// Polling hanya jalan saat socket tidak tersambung (fallback).
-  void _syncPolling() {
-    final shouldPoll = _started && state.connection != RealtimeConnectionState.connected;
-
-    if (!shouldPoll) {
-      _poll?.cancel();
-      _poll = null;
-      return;
-    }
-
-    if (_poll != null) return;
-
-    _poll = Timer.periodic(Duration(seconds: state.nextPollSeconds), (_) {
-      if (!mounted) return;
-      // Geometri sudah dipegang klien → respons cukup ringan.
-      unawaited(refresh());
-    });
-  }
-
   Future<bool> cancelOrder(String reason) async {
     if (state.cancelling) return false;
     state = state.copyWith(cancelling: true, clearError: true);
@@ -299,7 +277,6 @@ class OrderTrackingController extends StateNotifier<OrderTrackingState> {
 
   @override
   void dispose() {
-    _poll?.cancel();
     _events?.cancel();
     _connection?.cancel();
     // Layanan realtime milik controller ini (dibuat per layar) → aman untuk ditutup.

@@ -4,11 +4,13 @@ import { db } from '@/db/client';
 import { driverDocuments, drivers, orderEvents, orders } from '@/db/schema';
 import { businessError, conflict, notFound } from '@/lib/http/errors';
 import { buildPage, clampLimit, decodeCursor } from '@/lib/pagination';
+import { publishOrderEvent } from '@/realtime/publish';
 import type { OrderStatus } from '@/types/orders';
 
 import { recordAudit } from './audit.service';
 import { toDriverDTO, toDriverDocumentDTO, type DriverDetailDTO, type DriverDTO, type DriverRow } from './dto';
 import { cursorCondition } from './paging';
+import { buildDriverLocationEvent } from './route.service';
 
 const REQUIRED_DOCUMENTS: readonly ('ktp' | 'sim' | 'stnk')[] = ['ktp', 'sim', 'stnk'];
 
@@ -258,6 +260,36 @@ export async function updateDriverLocation(input: {
     .limit(5);
 
   return rows.map((row) => row.id);
+}
+
+/**
+ * Menyimpan posisi driver **dan** menyiarkannya ke kanal realtime order yang sedang
+ * ia jalani (best-effort: kegagalan siaran tidak membatalkan posisi yang sudah
+ * tersimpan). Dipakai endpoint lokasi aplikasi driver dan mesin simulasi dashboard
+ * supaya keduanya menghasilkan event yang identik — peta penumpang tidak bisa
+ * membedakan mana yang menggerakkan driver.
+ */
+export async function recordDriverLocation(input: {
+  driverId: string;
+  lat: number;
+  lng: number;
+}): Promise<string[]> {
+  const orderIds = await updateDriverLocation(input);
+  if (orderIds.length === 0) return orderIds;
+
+  const at = new Date().toISOString();
+
+  for (const orderId of orderIds) {
+    const event = await buildDriverLocationEvent({
+      orderId,
+      driverPosition: { lat: input.lat, lng: input.lng },
+      at,
+    });
+
+    if (event) await publishOrderEvent(event);
+  }
+
+  return orderIds;
 }
 
 /** Posisi driver untuk order aktif; null kalau driver belum pernah mengirim lokasi. */

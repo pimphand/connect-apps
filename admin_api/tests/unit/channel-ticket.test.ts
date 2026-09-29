@@ -1,13 +1,20 @@
 import { describe, expect, it } from 'vitest';
 
-import { CHANNEL_TICKET_TTL_SECONDS, issueChannelTicket, verifyChannelTicket } from '@/realtime/channel-ticket';
+import {
+  CHANNEL_TICKET_TTL_SECONDS,
+  decodeChannelTicket,
+  issueChannelTicket,
+  verifyChannelTicket,
+} from '@/realtime/channel-ticket';
 
 const ORDER_ID = '4f7d0f9e-1c2b-4a3d-9e5f-6a7b8c9d0e1f';
 const SUBJECT_ID = '9c1d2e3f-4a5b-6c7d-8e9f-0a1b2c3d4e5f';
 
-function issue(overrides: Partial<{ orderId: string; role: 'customer' | 'driver'; subjectId: string }> = {}) {
+function issue(
+  overrides: Partial<{ channelKey: string; role: 'customer' | 'driver' | 'staff'; subjectId: string }> = {},
+) {
   return issueChannelTicket({
-    orderId: ORDER_ID,
+    channelKey: ORDER_ID,
     role: 'customer',
     subjectId: SUBJECT_ID,
     ...overrides,
@@ -23,7 +30,7 @@ describe('tiket kanal realtime', () => {
     const claims = await verifyChannelTicket(ticket, ORDER_ID);
 
     expect(claims).not.toBeNull();
-    expect(claims?.orderId).toBe(ORDER_ID);
+    expect(claims?.channelKey).toBe(ORDER_ID);
     expect(claims?.role).toBe('customer');
     expect(claims?.subjectId).toBe(SUBJECT_ID);
   });
@@ -73,5 +80,22 @@ describe('tiket kanal realtime', () => {
     expect(await verifyChannelTicket('', ORDER_ID)).toBeNull();
     expect(await verifyChannelTicket('bukan-tiket', ORDER_ID)).toBeNull();
     expect(await verifyChannelTicket('a.b', ORDER_ID)).toBeNull();
+  });
+
+  it('membaca klaim tanpa membandingkan kunci kanal (dipakai kanal feed)', async () => {
+    const { ticket } = await issue({ channelKey: 'staff:requests', role: 'staff' });
+
+    const claims = await decodeChannelTicket(ticket);
+
+    expect(claims?.channelKey).toBe('staff:requests');
+    expect(claims?.role).toBe('staff');
+    // Kunci kanal tetap tidak dianggap sah untuk kanal order lain.
+    expect(await verifyChannelTicket(ticket, ORDER_ID)).toBeNull();
+  });
+
+  it('tetap menolak tanda tangan palsu walau kunci tidak dibandingkan', async () => {
+    const [payload] = (await issue()).ticket.split('.');
+
+    expect(await decodeChannelTicket(`${payload}.c2lnbmF0dXJl`)).toBeNull();
   });
 });

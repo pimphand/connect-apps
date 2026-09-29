@@ -1,5 +1,6 @@
 import type { OrderStatus } from './orders';
 import type { RouteLeg, RoutePoint, RouteProgress, RouteProvider } from './routes';
+import type { SimulationRequestDTO, SimulationRequestRemovalReason } from './simulation';
 
 /** Versi kontrak kanal realtime; klien menolak koneksi dengan versi yang tidak dikenal. */
 export const CHANNEL_PROTOCOL_VERSION = 1;
@@ -7,7 +8,19 @@ export const CHANNEL_PROTOCOL_VERSION = 1;
 /** Klien mengirim `{"type":"ping"}` setiap 30 detik agar koneksi tidak diputus edge Cloudflare. */
 export const CHANNEL_HEARTBEAT_SECONDS = 30;
 
-export type ChannelRole = 'customer' | 'driver';
+/**
+ * Peran penyimak kanal. `staff` dipakai dashboard (mis. halaman simulasi) — staf boleh
+ * menyimak order mana pun yang bisa ia lihat di dashboard, dan hanya bisa membaca
+ * (kanal ini tidak punya perintah tulis).
+ */
+export type ChannelRole = 'customer' | 'driver' | 'staff';
+
+/** Semua peran yang sah — dipakai validasi tiket dan pemetaan di klien. */
+export const CHANNEL_ROLES: readonly ChannelRole[] = ['customer', 'driver', 'staff'] as const;
+
+export function isChannelRole(value: unknown): value is ChannelRole {
+  return typeof value === 'string' && (CHANNEL_ROLES as readonly string[]).includes(value);
+}
 
 /**
  * Ringkasan rute tanpa geometri. Geometri (bisa ratusan titik) hanya dikirim sekali
@@ -55,6 +68,86 @@ export interface ChannelDriverLocationEvent {
   at: string;
 }
 
+/* --------------------------------- kanal feed --------------------------------- */
+
+/**
+ * Kanal **feed** berbeda dari kanal order: ia tidak melekat pada satu perjalanan,
+ * melainkan pada sebuah daftar. Dua feed yang ada:
+ *
+ * - `staff:requests` — permintaan penumpang tanpa driver. Dipakai halaman `/simulasi`
+ *   supaya permintaan baru muncul tanpa memanggil daftar berkala.
+ * - `driver:{id}:offers` — tawaran order di sekitar satu driver. Dipakai aplikasi driver
+ *   supaya ia tahu ada order baru tanpa memanggil `/driver/orders/available` berkala.
+ *
+ * Keduanya satu DO per kunci, persis seperti kanal order satu DO per order.
+ */
+export const STAFF_REQUESTS_CHANNEL_KEY = 'staff:requests';
+
+const DRIVER_OFFERS_PREFIX = 'driver:';
+const DRIVER_OFFERS_SUFFIX = ':offers';
+
+/** Kunci kanal tawaran milik satu driver. */
+export function driverOffersChannelKey(driverId: string): string {
+  return `${DRIVER_OFFERS_PREFIX}${driverId}${DRIVER_OFFERS_SUFFIX}`;
+}
+
+/** Permintaan penumpang baru yang bisa diambil staf. Membawa payload lengkapnya. */
+export interface ChannelRequestAvailableEvent {
+  type: 'request.available';
+  request: SimulationRequestDTO;
+  at: string;
+}
+
+/** Permintaan hilang dari daftar (diambil staf lain / dibatalkan / dapat driver). */
+export interface ChannelRequestRemovedEvent {
+  type: 'request.removed';
+  request_id: string;
+  reason: SimulationRequestRemovalReason;
+  at: string;
+}
+
+/**
+ * Isi kartu tawaran untuk aplikasi driver. Sengaja memuat seluruh yang dibutuhkan kartu
+ * (rute, tarif, jarak) supaya penerima event tidak perlu memanggil API lagi — nomor telepon
+ * penumpang tetap tidak ikut, sama seperti `DriverOfferDTO`.
+ */
+export interface ChannelOrderOffer {
+  order_id: string;
+  code: string;
+  service_type: string;
+  status: OrderStatus;
+  pickup: { address: string; lat: number; lng: number };
+  drop: { address: string; lat: number; lng: number };
+  distance_meters: number;
+  total: number;
+  payment_method: string;
+  customer_name: string;
+  /** Jarak driver → titik jemput saat event dibuat; null kalau posisi driver belum ada. */
+  distance_to_pickup_meters: number | null;
+  created_at: string;
+}
+
+/** Order baru di sekitar driver. */
+export interface ChannelOrderOfferAvailableEvent {
+  type: 'order.available';
+  offer: ChannelOrderOffer;
+  at: string;
+}
+
+/** Order di sekitar driver sudah tidak bisa diambil lagi. */
+export interface ChannelOrderOfferRemovedEvent {
+  type: 'order.removed';
+  order_id: string;
+  at: string;
+}
+
+/** Semua event yang hanya beredar di kanal feed. */
+export type ChannelFeedEvent =
+  | ChannelRequestAvailableEvent
+  | ChannelRequestRemovedEvent
+  | ChannelOrderOfferAvailableEvent
+  | ChannelOrderOfferRemovedEvent;
+
 /** Jawaban `{"type":"ping"}` dari klien. */
 export interface ChannelPongEvent {
   type: 'pong';
@@ -72,19 +165,19 @@ export type ChannelEvent =
   | ChannelReadyEvent
   | ChannelOrderStatusEvent
   | ChannelDriverLocationEvent
+  | ChannelFeedEvent
   | ChannelPongEvent
   | ChannelErrorEvent;
 
 /**
- * Event yang terikat ke satu order (karena itu punya `order_id`) — inilah yang
- * disiarkan lewat `src/realtime/publish.ts`; sisanya (ready/pong/error) hanya
- * dikirim Durable Object ke socket yang bersangkutan.
+ * Event yang terikat ke satu order **perjalanan** — inilah yang disiarkan lewat
+ * `publishOrderEvent()`; sisanya (ready/pong/error) hanya dikirim Durable Object ke
+ * socket yang bersangkutan.
+ *
+ * Sengaja berupa daftar tipe, bukan `'order_id' in event`: event feed juga membawa
+ * `order_id`, jadi pengecekan properti akan salah menebak.
  */
 export type OrderChannelEvent = ChannelOrderStatusEvent | ChannelDriverLocationEvent;
-
-export function isOrderChannelEvent(event: ChannelEvent): event is OrderChannelEvent {
-  return 'order_id' in event;
-}
 
 export type ChannelEventType = ChannelEvent['type'];
 

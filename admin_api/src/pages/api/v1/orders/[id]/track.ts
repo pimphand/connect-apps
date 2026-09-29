@@ -13,19 +13,19 @@ import { resolveOrderRoute, routeLegForStatus } from '@/server/route.service';
 export const prerender = false;
 
 /**
- * Fallback polling untuk pelacakan: klien memanggil endpoint ini tiap 5 detik
- * selama order berjalan. Kanal WebSocket belum tersedia di v1.
+ * **Snapshot** pelacakan. Dipanggil saat layar dibuka dan setiap kanal WebSocket
+ * tersambung (termasuk setelah putus) — bukan berkala.
+ *
+ * Kanal tidak menyimpan riwayat, jadi satu snapshot per sambungan itulah yang mendamaikan
+ * keadaan klien dengan server; setelah itu `order.status` dan `driver.location` dari kanal
+ * yang membawa semua pembaruan (lihat docs/realtime_channel.md).
  *
  * Respons memuat geometri rute + progres supaya peta penumpang dan driver identik:
  * sebelum penjemputan selesai `leg=pickup` (driver → titik jemput), setelah
  * `trip_started` `leg=trip` (titik jemput → tujuan). `progress.snapped` adalah
  * posisi motor yang sudah ditempelkan ke garis rute — dipakai untuk menggerakkan
- * ikon motor. Setelah panggilan pertama, klien boleh memakai `include_route=false`
- * supaya geometri tidak dikirim ulang tiap 5 detik.
- *
- * Respons juga membawa `channel` (kanal WebSocket realtime, lihat
- * docs/realtime_channel.md): klien yang bisa memegang socket memakai kanal itu
- * untuk pembaruan seketika, dan tetap memakai endpoint ini sebagai fallback.
+ * ikon motor. Geometri hanya dibutuhkan saat leg berganti, jadi klien berikutnya boleh
+ * memakai `include_route=false` dan mempertahankan geometri yang sudah dipegangnya.
  */
 export const GET: APIRoute = async ({ request, params, url }) => {
   const user = await requireCustomer(request);
@@ -59,6 +59,5 @@ export const GET: APIRoute = async ({ request, params, url }) => {
       protocol_version: CHANNEL_PROTOCOL_VERSION,
       heartbeat_seconds: CHANNEL_HEARTBEAT_SECONDS,
     },
-    next_poll_seconds: 5,
   });
 };

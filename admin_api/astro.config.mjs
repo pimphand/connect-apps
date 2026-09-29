@@ -25,19 +25,28 @@ export default defineConfig({
     // bila dikirim) ada di middleware, tetap aman untuk form dashboard di browser.
     checkOrigin: false,
     // CSP hanya origin sendiri; di Astro 7 fitur ini sudah stabil (pindah dari experimental.csp).
+    // Pengecualiannya disebut satu per satu di bawah, dan hanya untuk resource **gambar/gaya**:
+    // tidak ada skrip pihak ketiga yang diizinkan.
     csp: {
       directives: [
         "default-src 'self'",
         "connect-src 'self'",
-        "img-src 'self' data:",
+        // Tile peta Leaflet (halaman /simulasi) datang dari OpenStreetMap — `'self'` tidak
+        // mencakupnya, jadi ini yang membuat peta sempat kosong tanpa pesan di UI.
+        "img-src 'self' data: https://tile.openstreetmap.org",
+        // Berkas font dari Google Fonts (stylesheet-nya diizinkan di styleDirective).
+        "font-src 'self' https://fonts.gstatic.com",
         "object-src 'none'",
         "base-uri 'self'",
         "form-action 'self'",
         "frame-ancestors 'none'",
       ],
       scriptDirective: { resources: ["'self'"] },
-      // Komponen UI menulis style inline (posisi dialog/dropdown), jadi inline style diizinkan.
-      styleDirective: { resources: ["'self'", "'unsafe-inline'"] },
+      // Komponen UI menulis style inline (posisi dialog/dropdown), jadi inline style
+      // diizinkan; `@import` Google Fonts di globals.css juga butuh hostnya disebut.
+      styleDirective: {
+        resources: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
+      },
     },
   },
   // Proyek ini tidak memakai Astro sessions (session dashboard disimpan di Postgres),

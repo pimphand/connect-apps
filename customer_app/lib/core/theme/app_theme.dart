@@ -14,6 +14,10 @@ abstract final class AppColors {
   static const Color success = Color(0xFF00AA13);
   static const Color warning = Color(0xFFFFB300);
   static const Color error = Color(0xFFE53935);
+
+  /// Biru untuk penanda "posisi saat ini" di peta — konvensi peta yang sudah
+  /// dikenal pengguna, jadi sengaja bukan warna brand.
+  static const Color info = Color(0xFF1A73E8);
 }
 
 abstract final class AppSpacing {

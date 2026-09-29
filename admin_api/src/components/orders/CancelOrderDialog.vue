@@ -14,10 +14,15 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Textarea } from '@/components/ui/textarea';
 
-const props = defineProps<{
-  actionUrl: string;
-  orderCode: string;
-}>();
+const props = withDefaults(
+  defineProps<{
+    actionUrl: string;
+    orderCode: string;
+    /** true saat order berstatus `trip_started` — pengantaran sudah berjalan. */
+    inProgress?: boolean;
+  }>(),
+  { inProgress: false },
+);
 
 const reason = ref('');
 const isValid = computed(() => reason.value.trim().length >= 5);
@@ -37,6 +42,15 @@ const isValid = computed(() => reason.value.trim().length >= 5);
           audit log dan tidak bisa dihapus.
         </AlertDialogDescription>
       </AlertDialogHeader>
+
+      <p
+        v-if="props.inProgress"
+        class="rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive"
+      >
+        Pengantaran sedang berjalan. Membatalkan sekarang menghentikan perjalanan di tengah jalan:
+        driver berhenti menerima order ini dan pembayarannya ditandai gagal, tanpa biaya sebagian.
+        Pastikan urusan dengan penumpang dan driver sudah jelas sebelum melanjutkan.
+      </p>
 
       <form method="post" :action="props.actionUrl" class="space-y-4">
         <input type="hidden" name="action" value="cancel" />

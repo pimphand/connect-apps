@@ -135,7 +135,13 @@ class BookingController extends StateNotifier<BookingState> {
       final methods = await _repository.getPaymentMethods();
       state = state.copyWith(
         paymentMethods: methods,
-        status: BookingStatus.idle,
+        // Hanya turunkan status dari `loadingOptions`. Kalau tarif sudah selesai
+        // dihitung lebih dulu (mis. titik jemput dari GPS langsung dapat tujuan),
+        // status itu tidak boleh direset — kalau tidak, tombol "Pesan sekarang"
+        // ikut terkunci sampai ada aksi lain.
+        status: state.status == BookingStatus.loadingOptions
+            ? BookingStatus.idle
+            : state.status,
         selectedPaymentMethodId: methods.any((m) => m.id == state.selectedPaymentMethodId)
             ? state.selectedPaymentMethodId
             : (methods.firstWhere((m) => m.available, orElse: () => methods.first).id),

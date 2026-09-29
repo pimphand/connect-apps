@@ -10,19 +10,51 @@ const plainDateOrIso = z
     message: 'Format tanggal harus YYYY-MM-DD atau ISO 8601.',
   });
 
+/**
+ * Query string dari form filter dashboard selalu memuat **semua** field, termasuk
+ * yang tidak dipakai: `?status=searching_driver&service=&payment_method=&from=`.
+ * Bagi zod, string kosong bukan "tidak ada" — `z.enum(...).optional()` menolak `''`
+ * sehingga setiap kali tombol "Terapkan filter" ditekan dengan sebagian filter
+ * kosong, halaman membalas "Filter yang dikirim tidak valid".
+ *
+ * Helper ini menjembatani keduanya: string kosong (atau berisi spasi saja) dianggap
+ * tidak dikirim. Dipakai semua schema query daftar, bukan hanya order.
+ */
+export function optionalQuery<T extends z.ZodTypeAny>(schema: T) {
+  return z.preprocess(normalizeQuery, schema.optional());
+}
+
+/**
+ * Sama seperti [optionalQuery], tetapi untuk schema yang **sudah** menerima
+ * `undefined` karena punya `.default()` (mis. `limit`).
+ *
+ * Membungkus schema seperti itu dengan `.optional()` justru membatalkan default-nya
+ * (ZodOptional mem-`short-circuit` sebelum default dijalankan) sehingga nilainya
+ * menjadi `undefined` — bukan `5_000`.
+ */
+export function queryOrDefault<T extends z.ZodTypeAny>(schema: T) {
+  return z.preprocess(normalizeQuery, schema);
+}
+
+/** `''` (atau spasi saja) berarti parameter tidak dikirim, bukan nilai kosong. */
+function normalizeQuery(value: unknown): unknown {
+  return typeof value === 'string' && value.trim() === '' ? undefined : value;
+}
+
+
 export const cursorQuerySchema = z.object({
-  cursor: z.string().trim().min(1).optional(),
-  limit: z.coerce.number().int().min(1).max(100).optional(),
+  cursor: optionalQuery(z.string().trim().min(1)),
+  limit: optionalQuery(z.coerce.number().int().min(1).max(100)),
 });
 
 export const orderListQuerySchema = cursorQuerySchema.extend({
-  status: z.enum(ORDER_STATUSES).optional(),
-  service: z.enum(SERVICE_TYPES).optional(),
-  payment_method: z.enum(PAYMENT_METHODS).optional(),
-  customer_id: z.string().uuid().optional(),
-  driver_id: z.string().uuid().optional(),
-  from: plainDateOrIso.optional(),
-  to: plainDateOrIso.optional(),
+  status: optionalQuery(z.enum(ORDER_STATUSES)),
+  service: optionalQuery(z.enum(SERVICE_TYPES)),
+  payment_method: optionalQuery(z.enum(PAYMENT_METHODS)),
+  customer_id: optionalQuery(z.string().uuid()),
+  driver_id: optionalQuery(z.string().uuid()),
+  from: optionalQuery(plainDateOrIso),
+  to: optionalQuery(plainDateOrIso),
 });
 
 export const coordinateSchema = z.object({
@@ -66,15 +98,27 @@ export const orderNoteSchema = z.object({
     .max(1000, 'Catatan maksimal 1000 karakter.'),
 });
 
-/** Geometri rute hanya dikirim sekali; polling lanjutan memakai `include_route=false`. */
-const includeRouteQuery = z
-  .enum(['true', 'false'])
-  .optional()
-  .transform((value) => value !== 'false');
+/** Geometri rute hanya dikirim sekali; snapshot lanjutan memakai `include_route=false`. */
+/**
+ * `include_route` bawaan **true** (kirim geometri).
+ *
+ * Nilai kosong (`?include_route=`) diperlakukan sama seperti tidak dikirim — sebagian
+ * klien HTTP tetap menuliskan key tanpa nilai untuk parameter opsional, dan itu tidak
+ * boleh berakhir `400`. Karena itu `''` dinormalisasi **sebelum** schema dijalankan,
+ * bukan dengan membungkus `.optional()` di luar rantai transform (ZodOptional
+ * mem-`short-circuit` sehingga transform-nya tidak jalan dan nilainya jadi `undefined`).
+ */
+const includeRouteQuery = z.preprocess(
+  normalizeQuery,
+  z
+    .enum(['true', 'false'])
+    .optional()
+    .transform((value) => value !== 'false'),
+);
 
 export const orderRouteQuerySchema = z.object({
   // Tanpa `leg`, leg ditentukan dari status order (lihat routeLegForStatus).
-  leg: z.enum(ROUTE_LEGS).optional(),
+  leg: optionalQuery(z.enum(ROUTE_LEGS)),
   include_route: includeRouteQuery,
 });
 

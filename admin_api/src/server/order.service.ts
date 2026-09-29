@@ -22,7 +22,9 @@ import { businessError, conflict, notFound } from '@/lib/http/errors';
 import { enforceRateLimit } from '@/lib/http/rate-limit';
 import { buildPage, clampLimit, decodeCursor } from '@/lib/pagination';
 import {
+  OFFERABLE_SERVICE_TYPES,
   canTransition,
+  isAvailableOrder,
   type ActorType,
   type OrderStatus,
   type PaymentMethodValue,
@@ -30,6 +32,7 @@ import {
 } from '@/types/orders';
 
 import { recordAudit } from './audit.service';
+import { chargeDriverPlatformFeeForCashOrder } from './driver-wallet.service';
 import {
   toOrderDTO,
   toOrderEventDTO,
@@ -45,6 +48,12 @@ import { hashRequest, withIdempotency } from './idempotency.service';
 import { assertSufficientBalance, createPaymentForOrder, failOrderPayment, settleOrderPayment } from './payment.service';
 import { cursorCondition } from './paging';
 import { publishOrderEvent } from '@/realtime/publish';
+import {
+  publishOrderOfferAvailable,
+  publishOrderOfferRemoved,
+  publishRequestAvailable,
+  publishRequestRemoved,
+} from './request-feed.service';
 import { warmOrderRoute } from './route.service';
 import { releaseVoucherUsage, reserveVoucherUsage, validateVoucherForUser } from './voucher.service';
 
@@ -139,14 +148,29 @@ export async function createOrder(input: {
     endpoint: 'POST /api/v1/orders',
     actorId: input.userId,
     requestHash: hashRequest(input.input),
-    run: async () => ({ data: await placeOrder(input.userId, input.input), status: 201 }),
+    run: async () => ({ data: await placeOrderForCustomer(input.userId, input.input), status: 201 }),
   });
 
   return result.data;
 }
 
-async function placeOrder(userId: string, input: CreateOrderInput): Promise<OrderDTO> {
-  await enforceRateLimit({ bucket: `orders:create:${userId}`, limit: 20, windowSeconds: 60 });
+/**
+ * Membuat order atas nama satu penumpang.
+ *
+ * Dipakai dua jalur: klien penumpang (`rateLimit: true`, dibatasi supaya tombol tidak
+ * bisa dipakai untuk membanjiri server) dan halaman simulasi staf (`rateLimit: false` —
+ * pembatasnya adalah izin `simulation:run`, bukan kuota penumpang). Semua aturan lain
+ * tetap sama di kedua jalur: tarif dihitung server, voucher divalidasi, satu order aktif
+ * per penumpang, dan baris `payments` selalu dibuat.
+ */
+export async function placeOrderForCustomer(
+  userId: string,
+  input: CreateOrderInput,
+  options: { rateLimit?: boolean } = {},
+): Promise<OrderDTO> {
+  if (options.rateLimit ?? true) {
+    await enforceRateLimit({ bucket: `orders:create:${userId}`, limit: 20, windowSeconds: 60 });
+  }
 
   if (await getActiveOrderForCustomer(userId)) {
     throw conflict('ACTIVE_ORDER_EXISTS', 'Selesaikan atau batalkan order yang sedang berjalan dulu.');
@@ -237,6 +261,12 @@ async function placeOrder(userId: string, input: CreateOrderInput): Promise<Orde
   }
 
   await createPaymentForOrder({ orderId, method: input.paymentMethod, amount: estimate.total });
+
+  // Permintaan baru langsung terlihat tanpa ada yang perlu memanggil daftar berkala:
+  // staf di halaman simulasi (feed `staff:requests`) dan driver di sekitar titik jemput
+  // (feed tawaran masing-masing driver).
+  await publishRequestAvailable(orderId);
+  await publishOrderOfferAvailable(orderId);
 
   return getOrderDetail(orderId);
 }
@@ -376,9 +406,9 @@ export async function getCustomerOrderDetail(userId: string, orderId: string): P
 }
 
 /**
- * Data ringkas untuk polling pelacakan penumpang (setiap 5 detik): baris order
- * mentah (butuh kolom rute) + driver. Satu query join, tanpa timeline/notes
- * seperti `getCustomerOrderDetail` supaya polling tetap murah.
+ * Data ringkas untuk **snapshot** pelacakan (`GET /orders/{id}/track`): baris order mentah
+ * (butuh kolom rute) + driver. Satu query join, tanpa timeline/notes seperti
+ * `getCustomerOrderDetail` supaya tiap sambungan kanal tetap murah.
  */
 export async function getTrackedOrderForCustomer(
   userId: string,
@@ -400,7 +430,7 @@ export async function getTrackedOrderForCustomer(
  *   terbuka (belum punya driver) supaya rute penumpang bisa dipratinjau sebelum ACC.
  * Order di luar itu balas 404 supaya keberadaannya tidak bocor.
  */
-export type ChannelViewer = { role: 'customer' | 'driver'; subjectId: string };
+export type ChannelViewer = { role: 'customer' | 'driver' | 'staff'; subjectId: string };
 
 /**
  * Apakah pemanggil berhak menyimak kanal realtime order ini?
@@ -408,6 +438,9 @@ export type ChannelViewer = { role: 'customer' | 'driver'; subjectId: string };
  * Sengaja lebih ketat dari akses rute (§`orderForRouteViewer`): driver hanya boleh
  * menyimak order yang **sudah** ditugaskan padanya, karena kanal pratinjau sebelum
  * ACC tidak diperlukan (pratinjau rute cukup satu panggilan HTTP).
+ *
+ * Staf boleh menyimak order mana pun (dashboard memang menampilkan semua order);
+ * otorisasinya sendiri dijaga di endpoint tiket lewat izin `order:read`, bukan di sini.
  */
 export async function orderChannelAccess(orderId: string, viewer: ChannelViewer): Promise<boolean> {
   const [order] = await db
@@ -417,6 +450,7 @@ export async function orderChannelAccess(orderId: string, viewer: ChannelViewer)
     .limit(1);
 
   if (!order) return false;
+  if (viewer.role === 'staff') return true;
 
   if (viewer.role === 'customer') return order.customerId === viewer.subjectId;
 
@@ -564,9 +598,16 @@ export async function transitionOrder(
     createdAt: now,
   });
 
-  // Satu-satunya jalur perubahan status juga menjadi satu-satunya titik siaran:
-  // klien WebSocket tahu status baru tanpa menunggu polling.
+  // Satu-satunya jalur perubahan status juga menjadi satu-satunya titik siaran ke kanal
+  // order: klien yang tersambung tahu status barunya seketika, tanpa memanggil ulang.
   await publishOrderEvent({ type: 'order.status', order_id: orderId, status: to, at: now.toISOString() });
+
+  // Sekaligus hilangkan dari daftar permintaan/tawaran kalau order sudah tidak bisa diambil
+  // lagi (mis. dibatalkan): kartu yang sudah mati tidak boleh tetap bisa diklik.
+  if (isAvailableOrder(current.status, current.driverId) && !isAvailableOrder(to, row.driverId)) {
+    await publishRequestRemoved(orderId, to === 'cancelled' ? 'cancelled' : 'assigned');
+    await publishOrderOfferRemoved(orderId);
+  }
 
   if (to === 'completed') await settleOrderPayment(orderId);
   if (to === 'cancelled') await failOrderPayment(orderId);
@@ -642,6 +683,10 @@ export async function assignDriverToOrder(input: {
     status: 'driver_assigned',
     at: now.toISOString(),
   });
+
+  // Order ini sudah punya driver: keluarkan dari feed permintaan staf dan tawaran driver.
+  await publishRequestRemoved(order.id, 'assigned');
+  await publishOrderOfferRemoved(order.id);
 
   await recordAudit({
     staffUserId: input.staff.id,
@@ -797,8 +842,7 @@ export async function driverAcceptOrder(input: {
     createdAt: now,
   });
 
-  // Penumpang yang sedang memantau order langsung tahu driver sudah mengambilnya
-  // (mis. lewat kanal realtime), tanpa menunggu polling berikutnya.
+  // Penumpang yang sedang memantau order langsung tahu driver sudah mengambilnya.
   await publishOrderEvent({
     type: 'order.status',
     order_id: order.id,
@@ -806,12 +850,47 @@ export async function driverAcceptOrder(input: {
     at: now.toISOString(),
   });
 
+  // Order ini sudah punya driver: keluarkan dari feed permintaan staf dan tawaran driver
+  // (termasuk feed driver yang bersangkutan, yang tidak perlu lagi melihat tawarannya).
+  await publishRequestRemoved(order.id, 'assigned');
+  await publishOrderOfferRemoved(order.id);
+
   // Titik awal driver dibekukan di sini: rute driver → penumpang dipakai peta
   // penumpang apa adanya, jadi garisnya tidak berubah-ubah saat driver bergerak.
   await warmOrderRoute(
     { ...order, driverId: driver.id },
     'pickup',
     driver.lastLat !== null && driver.lastLng !== null ? { lat: driver.lastLat, lng: driver.lastLng } : null,
+  );
+
+  return getOrderDetail(order.id);
+}
+
+/**
+ * Driver menyelesaikan perjalanan (`trip_started → completed`).
+ *
+ * Kenapa bukan `transitionOrder` langsung: untuk order **tunai**, penumpang sudah
+ * membayar ke driver, sehingga biaya layanan platform harus ditagih ke saldo driver.
+ * Tagihan itu dikerjakan **sebelum** transisi supaya saldo yang kurang berhenti dengan
+ * `DRIVER_BALANCE_INSUFFICIENT` saat order masih `trip_started` — bukan setelah order
+ * selesai dan uangnya menggantung. Status lain sengaja dibiarkan jatuh ke
+ * `transitionOrder` agar pesan `ORDER_INVALID_STATUS`-nya tetap satu sumber.
+ */
+export async function completeOrderByDriver(input: {
+  driverId: string;
+  orderId: string;
+}): Promise<OrderDetailDTO> {
+  const order = await driverCanActOnOrder(input.orderId, input.driverId);
+
+  if (order.status === 'trip_started' && order.paymentMethod === 'cash') {
+    await chargeDriverPlatformFeeForCashOrder(order.id);
+  }
+
+  await transitionOrder(
+    order.id,
+    'completed',
+    { type: 'driver', id: input.driverId },
+    { note: 'Perjalanan selesai' },
   );
 
   return getOrderDetail(order.id);
@@ -859,11 +938,6 @@ export async function completePickupAndStartTrip(input: {
   return getOrderDetail(order.id);
 }
 
-/**
- * Layanan yang dilayani aplikasi driver versi ini hanya motor (lihat §5 dokumen
- * driver): order `car` tidak pernah ditawarkan ke driver motor.
- */
-export const OFFERABLE_SERVICE_TYPES = ['ojek', 'motor'] as const;
 /** Kandidat diambil lebih dulu lalu disaring radius di memori (skala kota, aman). */
 const OFFER_CANDIDATE_LIMIT = 50;
 

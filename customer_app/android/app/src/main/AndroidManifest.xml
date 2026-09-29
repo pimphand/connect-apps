@@ -1,4 +1,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Titik jemput default memakai posisi perangkat (plugin `geolocator`).
+         Tanpa izin ini Android menolak permintaan lokasi tanpa pernah menampilkan
+         dialog, sehingga peta selalu jatuh ke titik tengah bawaan. -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
+
     <application
         android:label="Connect"
         android:name="${applicationName}"

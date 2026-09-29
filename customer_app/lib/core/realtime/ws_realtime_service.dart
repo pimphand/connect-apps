@@ -18,8 +18,9 @@ import 'realtime_service.dart';
 /// 2. Kirim `{"type":"ping"}` setiap `heartbeat_seconds` agar tidak diputus edge.
 /// 3. Kanal **tidak** menyimpan riwayat → layar wajib mengambil snapshot `track`
 ///    dulu, baru menerapkan event.
-/// 4. Gagal menyambung bukan keadaan darurat: reconnect dengan backoff sambil
-///    polling `track` terus jalan (lihat `OrderTrackingController`).
+/// 4. Gagal menyambung bukan keadaan darurat: reconnect dengan backoff, dan begitu
+///    tersambung lagi layar mengambil satu snapshot `track` untuk menutup event yang
+///    terlewat (lihat `OrderTrackingController`) — tidak ada polling sama sekali.
 class WebSocketRealtimeService implements RealtimeService {
   WebSocketRealtimeService({
     required this.ticketLoader,

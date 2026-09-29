@@ -1,13 +1,10 @@
 import { z } from 'zod';
 
-import { cursorQuerySchema } from './orders';
+import { cursorQuerySchema, optionalQuery } from './orders';
 
 export const voucherListQuerySchema = cursorQuerySchema.extend({
-  active: z
-    .enum(['true', 'false'])
-    .transform((value) => value === 'true')
-    .optional(),
-  search: z.string().trim().min(2).max(32).optional(),
+  active: optionalQuery(z.enum(['true', 'false']).transform((value) => value === 'true')),
+  search: optionalQuery(z.string().trim().min(2).max(32)),
 });
 
 const rupiahAmount = z.coerce.number().int('Nilai harus bilangan bulat rupiah.').min(0);
@@ -56,8 +53,14 @@ export const updateVoucherSchema = z.object({
   is_active: booleanish.optional(),
 });
 
+/**
+ * `fare` **opsional**: layar Promo menanyakan voucher yang tersedia tanpa tarif
+ * tertentu (pengguna belum memilih titik jemput/tujuan). Tanpa `fare`, penyaringan
+ * minimum transaksi dilewati dan `discount` bernilai `null` — perkiraan diskon baru
+ * bisa dihitung setelah tarifnya diketahui.
+ */
 export const availableVouchersQuerySchema = z.object({
-  fare: z.coerce.number().int().min(0),
+  fare: optionalQuery(z.coerce.number().int().min(0)),
 });
 
 export type CreateVoucherInputSchema = z.infer<typeof createVoucherSchema>;

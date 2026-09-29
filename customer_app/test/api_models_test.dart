@@ -85,7 +85,6 @@ void main() {
         'protocol_version': 1,
         'heartbeat_seconds': 30,
       },
-      'next_poll_seconds': 5,
     };
 
     test('membaca status, driver, posisi, dan progres', () {
@@ -95,7 +94,6 @@ void main() {
       expect(tracking.driver?.name, 'Budi Santoso');
       expect(tracking.driver?.vehicleType, 'motor');
       expect(tracking.driverLocation?.lat, closeTo(-8.5989, 0.0001));
-      expect(tracking.nextPollSeconds, 5);
       expect(tracking.channel?.heartbeatSeconds, 30);
 
       final progress = tracking.progress!;

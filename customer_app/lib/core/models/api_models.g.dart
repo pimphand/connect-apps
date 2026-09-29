@@ -387,7 +387,6 @@ _ApiOrderTracking _$ApiOrderTrackingFromJson(Map<String, dynamic> json) =>
       channel: json['channel'] == null
           ? null
           : ApiChannelInfo.fromJson(json['channel'] as Map<String, dynamic>),
-      nextPollSeconds: (json['next_poll_seconds'] as num?)?.toInt() ?? 5,
     );
 
 Map<String, dynamic> _$ApiOrderTrackingToJson(_ApiOrderTracking instance) =>
@@ -399,7 +398,6 @@ Map<String, dynamic> _$ApiOrderTrackingToJson(_ApiOrderTracking instance) =>
       'route': ?instance.route?.toJson(),
       'progress': ?instance.progress?.toJson(),
       'channel': ?instance.channel?.toJson(),
-      'next_poll_seconds': instance.nextPollSeconds,
     };
 
 _ApiPaymentMethod _$ApiPaymentMethodFromJson(Map<String, dynamic> json) =>
@@ -437,7 +435,7 @@ _ApiVoucher _$ApiVoucherFromJson(Map<String, dynamic> json) => _ApiVoucher(
       ? null
       : DateTime.parse(json['ends_at'] as String),
   isActive: json['is_active'] as bool? ?? true,
-  discount: (json['discount'] as num?)?.toInt() ?? 0,
+  discount: (json['discount'] as num?)?.toInt(),
 );
 
 Map<String, dynamic> _$ApiVoucherToJson(_ApiVoucher instance) =>
@@ -454,7 +452,7 @@ Map<String, dynamic> _$ApiVoucherToJson(_ApiVoucher instance) =>
       'starts_at': ?instance.startsAt?.toIso8601String(),
       'ends_at': ?instance.endsAt?.toIso8601String(),
       'is_active': instance.isActive,
-      'discount': instance.discount,
+      'discount': ?instance.discount,
     };
 
 _ApiFareEstimate _$ApiFareEstimateFromJson(Map<String, dynamic> json) =>
