@@ -9,6 +9,12 @@ import {
   sessionCookieName,
   type StaffPrincipal,
 } from '@/lib/auth/session';
+import {
+  allowedCorsOrigin,
+  corsHeaders,
+  corsPreflightResponse,
+  isCorsPreflight,
+} from '@/lib/http/cors';
 import { createRequestId, runWithRequestId } from '@/lib/http/context';
 import { fail } from '@/lib/http/envelope';
 import { isAppError, unauthorized } from '@/lib/http/errors';
@@ -18,9 +24,25 @@ import { logger } from '@/lib/logging';
 const STAFF_ONLY_PREFIXES = ['/dashboard', '/api/dashboard', '/api/v1/admin'];
 
 export const onRequest = defineMiddleware(async (context, next) => {
-  // CSRF: browser selalu mengirim Origin pada POST, jadi request lintas origin ditolak.
-  // Klien native (aplikasi Flutter) tidak mengirim Origin dan tidak memicu CSRF.
-  if (isCrossSiteForbidden(context.request, context.url)) {
+  const { pathname } = context.url;
+  const isApiRequest = pathname.startsWith('/api/');
+
+  // CORS hanya di permukaan API: aplikasi penumpang/driver versi **web** perlu
+  // memanggil `/api/v1/*` lintas origin, sementara halaman dashboard tetap
+  // same-origin. Origin yang tidak terdaftar tidak mendapat header CORS sama sekali.
+  // Lihat src/lib/http/cors.ts untuk kebijakannya.
+  const corsOrigin = isApiRequest ? allowedCorsOrigin(context.request.headers.get('origin')) : null;
+
+  // Preflight harus dijawab di sini — router Astro tidak punya handler `OPTIONS`,
+  // jadi tanpa short-circuit browser menerima 404 dan menggagalkan request.
+  if (corsOrigin !== null && isCorsPreflight(context.request)) {
+    return corsPreflightResponse(corsOrigin);
+  }
+
+  // CSRF: browser selalu mengirim Origin pada POST, jadi request lintas origin ditolak
+  // kecuali origin-nya terdaftar di allowlist CORS. Klien native (aplikasi Flutter)
+  // tidak mengirim Origin dan tidak memicu CSRF.
+  if (isCrossSiteForbidden(context.request, context.url, corsOrigin)) {
     return new Response(`Cross-site ${context.request.method} requests are forbidden`, {
       status: 403,
       headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' },
@@ -29,8 +51,6 @@ export const onRequest = defineMiddleware(async (context, next) => {
 
   const requestId = context.request.headers.get('x-request-id') ?? createRequestId();
   const startedAt = Date.now();
-  const { pathname } = context.url;
-  const isApiRequest = pathname.startsWith('/api/');
 
   context.locals.requestId = requestId;
   context.locals.staff = null;
@@ -45,7 +65,7 @@ export const onRequest = defineMiddleware(async (context, next) => {
           const staff = await resolveStaffSession(context.request);
 
           if (!staff) {
-            if (isApiRequest) return withHeaders(fail(unauthorized()), requestId);
+            if (isApiRequest) return withHeaders(fail(unauthorized()), requestId, corsOrigin);
             return context.redirect(
               `/login?next=${encodeURIComponent(pathname + context.url.search)}`,
             );
@@ -57,7 +77,7 @@ export const onRequest = defineMiddleware(async (context, next) => {
         const response = await next();
         logRequest(context, response.status, startedAt);
 
-        return withHeaders(response, requestId);
+        return withHeaders(response, requestId, corsOrigin);
       } catch (error) {
         const duration = Date.now() - startedAt;
         const status = isAppError(error) ? error.status : 500;
@@ -84,7 +104,7 @@ export const onRequest = defineMiddleware(async (context, next) => {
           });
         }
 
-        if (isApiRequest) return withHeaders(fail(error), requestId);
+        if (isApiRequest) return withHeaders(fail(error), requestId, corsOrigin);
 
         return withHeaders(
           new Response(errorPage(status), {
@@ -92,6 +112,7 @@ export const onRequest = defineMiddleware(async (context, next) => {
             headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
           }),
           requestId,
+          corsOrigin,
         );
       }
     }),
@@ -108,13 +129,32 @@ async function resolveStaffSession(request: Request): Promise<StaffPrincipal | n
   return staff;
 }
 
-function withHeaders(response: Response, requestId: string): Response {
+function withHeaders(
+  response: Response,
+  requestId: string,
+  corsOrigin: string | null = null,
+): Response {
   const headers = new Headers(response.headers);
   headers.set('X-Request-Id', requestId);
   headers.set('X-Content-Type-Options', 'nosniff');
   headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
   headers.set('X-Frame-Options', 'DENY');
   headers.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+
+  if (corsOrigin !== null) {
+    for (const [name, value] of Object.entries(corsHeaders(corsOrigin))) {
+      // `Vary` digabung, bukan ditimpa: Astro bisa menambah nilainya sendiri.
+      if (name.toLowerCase() === 'vary' && headers.has('Vary')) {
+        const existing = headers.get('Vary') ?? '';
+        if (!existing.toLowerCase().includes('origin')) {
+          headers.set('Vary', `${existing}, Origin`);
+        }
+        continue;
+      }
+
+      headers.set(name, value);
+    }
+  }
 
   if (process.env.NODE_ENV === 'production') {
     headers.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
@@ -150,11 +190,18 @@ const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
  * mengirimnya — sedangkan browser selalu mengirim `Origin` pada POST sehingga
  * cross-site request forgery tetap terblokir untuk form dashboard.
  */
-function isCrossSiteForbidden(request: Request, url: URL): boolean {
+function isCrossSiteForbidden(
+  request: Request,
+  url: URL,
+  corsOrigin: string | null = null,
+): boolean {
   if (SAFE_METHODS.has(request.method)) return false;
 
   const origin = request.headers.get('origin');
   if (origin === null) return false;
+
+  // Origin terdaftar di allowlist CORS → lintas origin yang disengaja (aplikasi web).
+  if (corsOrigin !== null) return false;
 
   return origin !== url.origin;
 }

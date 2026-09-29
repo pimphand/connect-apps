@@ -14,6 +14,7 @@
 | P4 | Orders: list + filter + pagination + detail + timeline + aksi assign/cancel | ✅ Kode selesai | `/dashboard/orders`, `[id]` + `AssignDriverDialog`/`CancelOrderDialog`; semua aksi lewat `transitionOrder` → tulis `audit_logs` + `order_events` |
 | P5 | Drivers, Customers, Vouchers, Payments, Settings, Audit | ✅ Kode selesai | Halaman `/dashboard/{drivers,customers,vouchers,payments,audit,settings}` + endpoint `/api/dashboard/*`; RBAC via `guard.ts` |
 | P6 | API mobile (`/api/v1/*`) + JWT + idempotency + fare service | ✅ Kode selesai | Auth (register/login/refresh/logout/me), orders (CRUD+cancel/track/history/accept/arrive/start/complete), fare estimate, vouchers, payment-methods, driver availability/location, admin/*; `idempotency_keys` + `rate_limit_hits`; **kontrak CTX-5 belum diverifikasi end-to-end dari Flutter** |
+| P7b | CORS untuk klien web (aplikasi customer/driver versi browser) | ✅ Selesai | `src/lib/http/cors.ts` + middleware + pemeriksaan origin kanal WS; `scripts/check-cors.ts` **19 PASS** live; `tests/unit/cors.test.ts` (9 test) |
 | P7 | Hardening: rate limit, security headers, health check, runbook, PITR | 🟡 Sebagian | Rate limit (DB), security headers + request-id + JSON log (middleware), CSP (`experimental.csp`), `/api/health`, `scripts/check-wallet-integrity.ts`; **runbook & PITR (backup Neon) belum** |
 
 ## Checklist DoD
@@ -40,6 +41,16 @@
 | `bun run db:migrate` | ✅ sukses — driver `pg` ke Supabase Postgres (via `DATABASE_URL`) |
 | `bun run db:seed` | ✅ dijalankan 28 Sep 2026 ke Supabase (4 staff + 3 penumpang + 4 driver + 3 voucher + 5 order) |
 | `bun run test:e2e` (Playwright) | ⏸ test belum ditulis (butuh DB + server jalan) |
+
+## Catatan: CORS untuk klien web
+
+Aplikasi customer versi **web** (Flutter Web) tidak bisa memakai `/api/v1/*` tanpa header
+CORS. Kebijakannya ada di `src/lib/http/cors.ts` dan dipasang di `src/middleware.ts`:
+allowlist lewat `CORS_ALLOWED_ORIGINS` (bukan `*`), `localhost`/`127.0.0.1` port apa pun
+otomatis diizinkan, preflight `OPTIONS` dijawab `204` di middleware (router Astro tidak punya
+handler `OPTIONS`), dan origin asing tetap ditolak `403` sehingga proteksi CSRF tidak bocor.
+Kanal WebSocket diperiksa terpisah di `src/realtime/channel-route.ts` karena browser tidak
+menerapkan CORS pada WebSocket. Dokumentasi: `docs/cors_web_clients.md`.
 
 ## Temuan penting saat pengembangan
 

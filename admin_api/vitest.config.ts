@@ -17,6 +17,9 @@ export default defineConfig({
       PUBLIC_TZ: 'Asia/Jakarta',
       PUBLIC_APP_NAME: 'Connect',
       DEFAULT_CITY: 'BANDUNG',
+      // Origin web yang diizinkan (lihat tests/unit/cors.test.ts): satu rapi, satu
+      // sengaja ditulis dengan huruf besar untuk memverifikasi normalisasi casing.
+      CORS_ALLOWED_ORIGINS: 'https://app.connect.id,HTTPS://STAGING.CONNECT.ID',
     },
   },
   resolve: {

@@ -982,6 +982,18 @@ Gunakan secure storage untuk authentication token.
 
 Validasi response API sebelum memasukkan data ke state.
 
+### 33.1 Klien web (browser) & CORS
+
+Aplikasi versi web memanggil API lintas origin, jadi worker harus mengizinkan origin-nya.
+Kebijakan worker memakai **allowlist** (`CORS_ALLOWED_ORIGINS`) — bukan `*` — dan
+`localhost` (port apa pun) sudah otomatis diizinkan supaya `flutter run -d chrome`
+langsung jalan. Kanal WebSocket memeriksa `Origin` secara terpisah karena browser tidak
+menerapkan CORS pada WebSocket. Detail: `docs/cors_web_clients.md`.
+
+Implikasi untuk app: API memakai **Bearer token** (bukan cookie), jadi jangan sampai token
+masuk URL/query (kecuali tiket kanal yang berumur 60 detik) dan selalu simpan token di
+secure storage — bukan `shared_preferences`.
+
 ---
 
 ## 34. Offline / Network Handling
@@ -1258,9 +1270,10 @@ Sebelum coding:
 ## 39. Status implementasi klien
 
 Aplikasi `customer_app` **sudah tersambung ke API sungguhan** (worker
-`connect-admin`): auth + simpan/refresh token, estimasi tarif, pembuatan order
-idempoten, peta Leaflet dengan rute server + ikon motor berotasi, kanal WebSocket
-order dengan fallback polling, riwayat & detail, serta pembatalan.
+`connect-admin`): auth (masuk **dan daftar akun**) + simpan/refresh token, estimasi tarif,
+pembuatan order idempoten, peta Leaflet dengan rute server + ikon motor berotasi, kanal
+WebSocket order dengan fallback polling, riwayat & detail, serta pembatalan. Klien web juga
+sudah didukung (CORS allowlist di worker).
 
 Catatan status lengkap, keputusan teknis, hasil verifikasi (termasuk uji live ke
 worker), dan celah yang tersisa ada di `customer_app/PROGRESS.md`.

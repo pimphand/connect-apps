@@ -12,14 +12,16 @@
 | C0 | Pondasi UI (tema, routing go_router, widget dasar, bottom nav) | ✅ Selesai | 4 tab beranda/promo/aktivitas/pengaturan; `flutter analyze` bersih |
 | C1 | Layer jaringan: `ApiClient` (envelope, error Indonesia, refresh 401) + `TokenStore` | ✅ Selesai | `core/network/{api_client,api_exception,token_store,idempotency}.dart` |
 | C2 | Model kontrak API (snake_case via `build.yaml`, konverter enum) | ✅ Selesai | `core/models/api_models.dart` + generated; `test/api_models_test.dart` |
-| C3 | Auth penumpang: login, register, profil, logout, restore sesi | ✅ Selesai | `features/auth/**`, guard router, token di `flutter_secure_storage`; **login nyata ke worker ✅** |
+| C3 | Auth penumpang: login, profil, logout, restore sesi | ✅ Selesai | `features/auth/**`, guard router, token di `flutter_secure_storage`; **login nyata ke worker ✅** |
+| C3b | Layar **daftar akun** (validasi sejajar skema Zod server) | ✅ Selesai | `features/auth/presentation/register_screen.dart` + rute `/register` + tautan dari layar masuk; `test/register_screen_test.dart` (3 test) |
 | C4 | Peta Leaflet: tile OSM, polyline rute, marker jemput/tujuan, ikon motor berotasi | ✅ Selesai | `core/maps/{ride_map,map_markers}.dart` (`flutter_map` 8.3.2) |
 | C5 | Booking: pilih titik (peta/Nominatim/lokasi sekarang), estimasi tarif API, metode bayar, voucher, buat order idempoten | ✅ Selesai | `features/booking/**`; `POST /fare/estimate` → `POST /orders` (Idempotency-Key) |
 | C6 | Pencarian driver + pelacakan realtime | ✅ Selesai | `features/order/**`, `features/driver_tracking/**`; kanal WebSocket + fallback polling `track` |
 | C7 | Aktivitas: riwayat + detail + linimasa + pembatalan | ✅ Selesai | `features/activity/**`, `features/cancellation/**` |
 | C8 | Promo (voucher) & pengaturan (profil, saldo, keluar) | ✅ Selesai | `features/promo/**`, `features/settings/**` |
 | C8b | Bersihkan dependency peta lama | ✅ Selesai | `google_maps_flutter` **dihapus** (tidak terpakai lagi); peta 100% Leaflet/OSM |
-| C9 | Pengujian + dokumentasi | ✅ Selesai | `flutter analyze` 0 isu; `flutter test` **18 lulus**; uji live **3 lulus** |
+| C9 | Pengujian + dokumentasi | ✅ Selesai | `flutter analyze` 0 isu; `flutter test` **21 lulus**; uji live **4 lulus** |
+| C10 | Klien web bisa memakai API (CORS di worker) | ✅ Selesai | `docs/cors_web_clients.md`; worker versi `417d12d3`; `scripts/check-cors.ts` **19 PASS** |
 
 ## Alur yang sudah tersambung ke API
 
@@ -75,8 +77,9 @@
 | `dart run build_runner build` | ✅ `api_models.freezed.dart` + `api_models.g.dart` (field snake_case) |
 | `flutter analyze` | ✅ **No issues found** |
 | `flutter build web` | ✅ sukses (`build/web`) — seluruh app + dependency peta baru terkompilasi |
-| `flutter test` | ✅ **18 lulus**, 3 dilewati (uji live, butuh opt-in) |
-| `CONNECT_LIVE_API=1 flutter test test/live_api_smoke_test.dart` | ✅ **3 lulus** terhadap worker produksi — login `ayu@example.com`, `GET /me`, metode bayar, voucher, estimasi tarif, buat order (`ORD-…`, status `pending`), `track` (leg `trip`, `next_poll_seconds=5`), tiket kanal (`wss://…`, protokol 1), lalu **membatalkan order uji** dan membaca riwayat dengan paginasi |
+| `flutter test` | ✅ **21 lulus**, 3 dilewati (uji live, butuh opt-in) |
+| `CONNECT_LIVE_API=1 flutter test test/live_api_smoke_test.dart` | ✅ **4 lulus** terhadap worker produksi — login `ayu@example.com`, `GET /me`, metode bayar, voucher, estimasi tarif, buat order (`ORD-…`, status `pending`), `track` (leg `trip`, `next_poll_seconds=5`), tiket kanal (`wss://…`, protokol 1), **daftar akun baru + penolakan email duplikat**, lalu **membatalkan order uji** dan membaca riwayat dengan paginasi |
+| `BASE_URL=… bun run scripts/check-cors.ts` (di `admin_api`) | ✅ **19 PASS** — preflight lengkap, origin asing tanpa header CORS, `POST` lintas origin diizinkan hanya untuk allowlist, `403` untuk origin asing, kanal WebSocket menolak origin asing & menerima `localhost` |
 
 ## Temuan penting
 
@@ -94,27 +97,37 @@
    `track`. Parser klien dibuat defensif agar perubahan wire tidak menjatuhkan app.
 5. **`OrderDriverDTO` tidak punya rating.** UI menampilkan nama, nomor telepon, jenis
    kendaraan, dan plat — tanpa angka rating palsu.
-6. **Web (browser) belum bisa memakai API ini**: worker belum mengirim header CORS,
-   sehingga request dari origin `http://localhost:*`/web app akan diblokir browser.
-   Target yang sudah benar hari ini: Android, iOS, macOS, Linux, Windows
-   (klien native tidak mengirim `Origin`, jadi lolos aturan CSRF di `middleware.ts`).
-7. **Satu order aktif per penumpang.** `POST /orders` menolak dengan
+6. **Klien web sekarang didukung.** Worker mengirim header CORS untuk allowlist
+   (`CORS_ALLOWED_ORIGINS`) dan selalu mengizinkan `localhost`, jadi
+   `flutter run -d chrome --dart-define=API_BASE_URL=…` langsung jalan. Kanal WebSocket
+   memeriksa `Origin` terpisah karena browser tidak menerapkan CORS pada WebSocket.
+   Rincian: `docs/cors_web_clients.md`.
+7. **Kartu saldo di beranda diperbaiki**: kolom teks kini `Expanded` dan label aksi
+   lebarnya dipatok, sehingga tidak ada lagi `RenderFlex overflow` di layar sempit
+   (diuji pada lebar logis 360 px).
+8. **Validasi layar daftar menyalin skema Zod server** (nama ≥3, email, pola nomor
+   Indonesia, sandi ≥8) dan nomor dinormalkan dulu (spasi/tanda hubung dibuang),
+   supaya pengguna tidak menunggu perjalanan jaringan hanya untuk salah ketik.
+9. **Satu order aktif per penumpang.** `POST /orders` menolak dengan
    `ACTIVE_ORDER_EXISTS` (409); app menampilkan pesan "Masih ada pesanan berjalan…".
 
 ## Celah / langkah berikutnya
 
-1. **CORS di worker** kalau target web mau dipakai (`Access-Control-Allow-Origin`
-   + preflight untuk `POST` dengan `Idempotency-Key`).
+1. ~~CORS di worker~~ ✅ selesai — detail & konfigurasi di `docs/cors_web_clients.md`.
+   Untuk web yang sudah di-deploy, daftarkan originnya di `CORS_ALLOWED_ORIGINS`
+   (localhost sudah otomatis diizinkan).
 2. **Hubungi & Chat** masih placeholder — belum ada endpoint telepon/chat di API.
 3. **Lokasi tersimpan** masih hard-coded di perangkat (`home_data.dart`); belum ada
    endpoint favorit/`saved places` di backend.
-4. **Uji live tersambung ke `connect-admin` (data dev)** dan menulis satu order uji
-   yang langsung dibatalkan. Kalau mau titik uji terpisah, sediakan URL worker
-   staging lewat `--dart-define=API_BASE_URL=…`.
+4. **Uji live tersambung ke `connect-admin` (data dev)**. Efek samping yang sudah
+   diperhitungkan: satu order uji yang langsung dibatalkan, dan satu akun uji
+   (`uji.<timestamp>@example.com`) per kali menjalankan uji pendaftaran — belum ada
+   endpoint hapus akun, dan `db:seed` akan mereset keduanya. Kalau mau titik uji
+   terpisah, sediakan URL worker staging lewat `--dart-define=API_BASE_URL=…`.
 5. **Belum ada test widget untuk peta** (RideMap menarik tile OSM dari jaringan; perlu
    `tileProvider` palsu sebelum bisa diuji di CI).
-6. **Belum ada layar daftar akun (register) di UI** — repository &
-   `AuthController.register()` sudah siap dan teruji terhadap API, tinggal layarnya.
+6. **Layar daftar akun** sudah ada (`/register`). Belum ada verifikasi email/OTP —
+   server belum menyediakannya; akun langsung aktif setelah daftar.
 7. **Pemulihan order aktif setelah app ditutup** (aturan §37.17 dokumen spesifikasi)
    belum otomatis: riwayat menampilkan order berjalan, tetapi app belum melompat
    sendiri ke layar pelacakan saat dibuka kembali.

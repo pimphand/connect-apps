@@ -7,6 +7,7 @@ import '../../features/activity/presentation/activity_screen.dart';
 import '../../features/activity/presentation/order_detail_screen.dart';
 import '../../features/auth/data/auth_controller.dart';
 import '../../features/auth/presentation/login_screen.dart';
+import '../../features/auth/presentation/register_screen.dart';
 import '../../features/booking/presentation/booking_screen.dart';
 import '../../features/driver_tracking/presentation/driver_tracking_screen.dart';
 import '../../features/home/presentation/home_screen.dart';
@@ -19,6 +20,7 @@ import 'main_navigation_shell.dart';
 abstract final class AppRoutes {
   static const splash = '/';
   static const login = '/login';
+  static const register = '/register';
   static const home = '/home';
   static const booking = '/booking';
   static String order(String id) => '/order/$id';
@@ -81,10 +83,15 @@ GoRouter _buildRouter(_AuthListenable auth) {
 
       final signedIn = status is AuthSignedIn;
       if (!signedIn) {
-        return location == AppRoutes.login ? null : AppRoutes.login;
+        // Pengguna yang belum masuk boleh berada di layar masuk **atau** daftar.
+        final isAuthRoute =
+            location == AppRoutes.login || location == AppRoutes.register;
+        return isAuthRoute ? null : AppRoutes.login;
       }
 
-      if (location == AppRoutes.login || location == AppRoutes.splash) {
+      if (location == AppRoutes.login ||
+          location == AppRoutes.register ||
+          location == AppRoutes.splash) {
         return AppRoutes.home;
       }
 
@@ -98,6 +105,10 @@ GoRouter _buildRouter(_AuthListenable auth) {
       GoRoute(
         path: AppRoutes.login,
         builder: (context, state) => const LoginScreen(),
+      ),
+      GoRoute(
+        path: AppRoutes.register,
+        builder: (context, state) => const RegisterScreen(),
       ),
 
       // Shell route for bottom navigation

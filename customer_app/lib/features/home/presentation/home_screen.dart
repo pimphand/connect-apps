@@ -371,72 +371,83 @@ class ConnectPayCard extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 12),
-          // Label + Saldo
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              const Text(
-                'CONNECTPAY',
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 2,
-                  color: Color(0xFF9E9E9E),
-                ),
-              ),
-              const SizedBox(height: 4),
-              if (loading)
-                const SizedBox(
-                  width: 18,
-                  height: 18,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                )
-              else
-                Text(
-                  balance == null ? '—' : formatRupiah(balance!),
-                  style: const TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w800,
-                    color: Colors.black87,
+          // Label + Saldo.
+          // `Expanded` supaya kolom ini yang menyusut di layar sempit — kalau tidak,
+          // baris kartu meluber (RenderFlex overflow) di ponsel kecil.
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                const Text(
+                  'CONNECTPAY',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 2,
+                    color: Color(0xFF9E9E9E),
                   ),
                 ),
-              if (errorMessage != null)
-                GestureDetector(
-                  onTap: onRetry,
-                  child: Text(
-                    errorMessage!,
-                    style: const TextStyle(fontSize: 11, color: AppColors.error),
+                const SizedBox(height: 4),
+                if (loading)
+                  const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                else
+                  Text(
+                    balance == null ? '—' : formatRupiah(balance!),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w800,
+                      color: Colors.black87,
+                    ),
                   ),
-                ),
-            ],
+                if (errorMessage != null)
+                  GestureDetector(
+                    onTap: onRetry,
+                    child: Text(
+                      errorMessage!,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 11, color: AppColors.error),
+                    ),
+                  ),
+              ],
+            ),
           ),
-          const Spacer(),
-          // Action buttons
+          const SizedBox(width: 8),
+          // Action buttons — lebarnya dipatok supaya tetap rapi di layar sempit.
           Row(
-            children: [
+            mainAxisSize: MainAxisSize.min,
+            children: const [
               ActionButton(
                 icon: Icons.qr_code_scanner,
                 label: 'Bayar',
-                bgColor: const Color(0xFFF3F3F3),
-                iconColor: const Color(0xFF9E9E9E),
-                onTap: () {},
+                bgColor: Color(0xFFF3F3F3),
+                iconColor: Color(0xFF9E9E9E),
+                onTap: _noop,
               ),
-              const SizedBox(width: 18),
+              SizedBox(width: 10),
               ActionButton(
                 icon: Icons.add,
                 label: 'Isi saldo',
-                bgColor: const Color(0xFF00C853),
+                bgColor: Color(0xFF00C853),
                 iconColor: Colors.white,
-                onTap: () {},
+                onTap: _noop,
               ),
-              const SizedBox(width: 18),
+              SizedBox(width: 10),
               ActionButton(
                 icon: Icons.more_horiz,
                 label: 'Lainnya',
-                bgColor: const Color(0xFFF3F3F3),
-                iconColor: const Color(0xFF9E9E9E),
-                onTap: () {},
+                bgColor: Color(0xFFF3F3F3),
+                iconColor: Color(0xFF9E9E9E),
+                onTap: _noop,
               ),
             ],
           ),
@@ -479,12 +490,18 @@ class ActionButton extends StatelessWidget {
             child: Icon(icon, color: iconColor, size: 18),
           ),
           const SizedBox(height: 4),
-          Text(
-            label,
-            style: const TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w500,
-              color: Color(0xFF9E9E9E),
+          SizedBox(
+            width: 46,
+            child: Text(
+              label,
+              maxLines: 1,
+              textAlign: TextAlign.center,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w500,
+                color: Color(0xFF9E9E9E),
+              ),
             ),
           ),
         ],
@@ -738,3 +755,8 @@ class _SavedLocations extends StatelessWidget {
     );
   }
 }
+
+/// Placeholder untuk aksi kartu saldo. Top-up/pindai QR belum punya endpoint di
+/// API (tercatat di `PROGRESS.md`), dan referensi fungsi top-level ini `const`
+/// sehingga `ActionButton` tetap bisa dibuat const.
+void _noop() {}

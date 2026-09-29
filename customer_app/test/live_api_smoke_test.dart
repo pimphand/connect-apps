@@ -20,6 +20,7 @@ import 'package:connect/app/config/app_config.dart';
 import 'package:connect/core/models/api_models.dart';
 import 'package:connect/core/models/models.dart';
 import 'package:connect/core/network/api_client.dart';
+import 'package:connect/core/network/api_exception.dart';
 import 'package:connect/core/network/idempotency.dart';
 import 'package:connect/core/network/token_store.dart';
 import 'package:connect/core/repositories/auth_repository.dart';
@@ -175,6 +176,36 @@ void main() {
         idempotencyKey: newIdempotencyKey('cancel-smoke'),
       );
       expect(cancelled.status, OrderStatus.cancelled);
+    });
+
+    test('pendaftaran akun baru langsung mengembalikan sesi', () async {
+      // Email & nomor dibuat unik per jalan supaya bisa dijalankan berulang.
+      final stamp = DateTime.now().millisecondsSinceEpoch;
+      final email = 'uji.$stamp@example.com';
+      final phone = '0812${(stamp % 100000000).toString().padLeft(8, '0')}';
+
+      final session = await auth.register(
+        name: 'Penumpang Uji',
+        email: email,
+        phone: phone,
+        password: 'Rahasia#2026',
+      );
+
+      expect(session.user.email, email);
+      expect(session.user.name, 'Penumpang Uji');
+      expect(session.accessToken, isNotEmpty);
+      expect(session.refreshToken, isNotEmpty);
+
+      // Email yang sama harus ditolak pada percobaan berikutnya.
+      await expectLater(
+        auth.register(
+          name: 'Penumpang Uji',
+          email: email,
+          phone: phone,
+          password: 'Rahasia#2026',
+        ),
+        throwsA(isA<ApiException>()),
+      );
     });
 
     test('riwayat pesanan bisa dibaca dan dipaginasi', () async {

@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
+import '../../../app/router/app_router.dart';
 import '../../../core/network/api_exception.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/widgets.dart';
@@ -176,7 +178,16 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                   onPressed: _submitting ? null : _submit,
                 ),
 
-                const SizedBox(height: AppSpacing.xxl),
+                const SizedBox(height: AppSpacing.md),
+
+                Center(
+                  child: TextButton(
+                    onPressed: _submitting ? null : () => context.go(AppRoutes.register),
+                    child: const Text('Belum punya akun? Daftar'),
+                  ),
+                ),
+
+                const SizedBox(height: AppSpacing.lg),
 
                 // Akun seed backend — mempercepat pengujian tanpa mengetik manual.
                 Container(

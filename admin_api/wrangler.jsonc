@@ -19,7 +19,12 @@
     "DEFAULT_CITY": "BANDUNG",
     "JWT_ISSUER": "connect-api",
     "SESSION_COOKIE_NAME": "connect_admin_session",
-    "SESSION_TTL_HOURS": "12"
+    "SESSION_TTL_HOURS": "12",
+    // Origin aplikasi web (browser) yang boleh memanggil /api/v1/*, dipisah koma.
+    // localhost/127.0.0.1 selalu diizinkan, jadi `flutter run -d chrome` tidak butuh
+    // entri apa pun di sini. Isi saat aplikasi web sudah di-deploy, mis.
+    // "https://app.connect.id". Kebijakannya ada di src/lib/http/cors.ts.
+    "CORS_ALLOWED_ORIGINS": ""
   },
   // Koneksi ke Supabase Postgres lewat Hyperdrive (connection pooling).
   "hyperdrive": [{

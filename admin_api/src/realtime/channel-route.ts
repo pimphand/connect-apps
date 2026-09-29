@@ -1,4 +1,5 @@
 import { runWithDatabase, type DatabaseRuntimeEnv } from '@/db/client';
+import { allowedCorsOrigin } from '@/lib/http/cors';
 import { orderChannelAccess } from '@/server/order.service';
 
 import { CHANNEL_TICKET_HEADER, verifyChannelTicket } from './channel-ticket';
@@ -6,7 +7,9 @@ import type { OrderChannelNamespace } from './publish';
 
 const CHANNEL_PATH = /^\/api\/v1\/orders\/([^/]+)\/channel$/;
 
-export type ChannelRuntimeEnv = DatabaseRuntimeEnv & { ORDER_CHANNEL?: OrderChannelNamespace | undefined };
+export type ChannelRuntimeEnv = DatabaseRuntimeEnv & {
+  ORDER_CHANNEL?: OrderChannelNamespace | undefined;
+};
 
 /**
  * Kanal WebSocket order ditangani **worker entry** (`src/worker.ts`), bukan rute
@@ -27,6 +30,15 @@ export async function handleChannelRequest(
 ): Promise<Response> {
   if (request.headers.get('upgrade')?.toLowerCase() !== 'websocket') {
     return problem(426, 'UPGRADE_REQUIRED', 'Endpoint ini hanya melayani koneksi WebSocket.');
+  }
+
+  // Kanal ini tidak lewat middleware Astro (upgrade harus diteruskan mentah), jadi
+  // kebijakan origin diperiksa di sini juga — browser tidak menerapkan CORS pada
+  // WebSocket, dan tanpa pemeriksaan ini halaman mana pun bisa mencoba menyambung.
+  // Klien native tidak mengirim `Origin` dan tetap lolos seperti sebelumnya.
+  const origin = request.headers.get('origin');
+  if (origin !== null && allowedCorsOrigin(origin) === null) {
+    return problem(403, 'ORIGIN_NOT_ALLOWED', 'Origin ini tidak diizinkan membuka kanal realtime.');
   }
 
   const url = new URL(request.url);

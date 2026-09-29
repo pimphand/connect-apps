@@ -34,6 +34,9 @@ const EnvSchema = z.object({
   PUBLIC_TZ: z.string().min(1).default('Asia/Jakarta'),
   DEFAULT_CITY: z.string().min(1).default('BANDUNG'),
   WS_TOKEN_SECRET: z.string().optional(),
+  // Daftar origin aplikasi web yang boleh memanggil /api/v1/* (dipisah koma).
+  // Kosong = hanya klien native + localhost yang diizinkan (lihat src/lib/http/cors.ts).
+  CORS_ALLOWED_ORIGINS: z.string().optional(),
 });
 
 export type Env = z.infer<typeof EnvSchema>;
