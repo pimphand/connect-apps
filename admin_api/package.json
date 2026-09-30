@@ -75,5 +75,8 @@
     "esbuild",
     "sharp",
     "vue-demi"
-  ]
+  ],
+  "patchedDependencies": {
+    "@vue/runtime-core@3.5.43": "patches/@vue%2Fruntime-core@3.5.43.patch"
+  }
 }

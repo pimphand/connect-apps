@@ -1,0 +1,48 @@
+diff --git a/dist/runtime-core.cjs.js b/dist/runtime-core.cjs.js
+index 3ba562002eadaa5a682c9deae4fb040daf1d2acf..f9668406e96663a873225baae9adb71f9b279a60 100644
+--- a/dist/runtime-core.cjs.js
++++ b/dist/runtime-core.cjs.js
+@@ -3301,7 +3301,10 @@ function createSlots(slots, dynamicSlots) {
+ 
+ function renderSlot(slots, name, props, fallback, noSlotted, branchKey) {
+   if (props == null) props = {};
+-  if (currentRenderingInstance.ce || currentRenderingInstance.parent && isAsyncWrapper(currentRenderingInstance.parent) && currentRenderingInstance.parent.ce) {
++  // PATCH LOKAL (lihat docs/upstream_vue_render_slot_null.md): currentRenderingInstance bisa
++  // null saat SSR menjalankan komponen yang tidak punya ssrRender (reka-ui Primitive). Tanpa
++  // penjaga ini renderSlot melempar TypeError di tengah render dan respons 200 berakhir 0 byte.
++  if (currentRenderingInstance && (currentRenderingInstance.ce || currentRenderingInstance.parent && isAsyncWrapper(currentRenderingInstance.parent) && currentRenderingInstance.parent.ce)) {
+     const slotProps = branchKey != null && props.key == null ? shared.extend({}, props, { key: branchKey }) : props;
+     const hasProps = Object.keys(slotProps).length > 0;
+     if (name !== "default") slotProps.name = name;
+diff --git a/dist/runtime-core.cjs.prod.js b/dist/runtime-core.cjs.prod.js
+index 57ddad3e5791b5a401064e97653673369fe967a9..8adb39abdc374da7676cce6a65c8f47114ddf767 100644
+--- a/dist/runtime-core.cjs.prod.js
++++ b/dist/runtime-core.cjs.prod.js
+@@ -2580,7 +2580,10 @@ function createSlots(slots, dynamicSlots) {
+ 
+ function renderSlot(slots, name, props, fallback, noSlotted, branchKey) {
+   if (props == null) props = {};
+-  if (currentRenderingInstance.ce || currentRenderingInstance.parent && isAsyncWrapper(currentRenderingInstance.parent) && currentRenderingInstance.parent.ce) {
++  // PATCH LOKAL (lihat docs/upstream_vue_render_slot_null.md): currentRenderingInstance bisa
++  // null saat SSR menjalankan komponen yang tidak punya ssrRender (reka-ui Primitive). Tanpa
++  // penjaga ini renderSlot melempar TypeError di tengah render dan respons 200 berakhir 0 byte.
++  if (currentRenderingInstance && (currentRenderingInstance.ce || currentRenderingInstance.parent && isAsyncWrapper(currentRenderingInstance.parent) && currentRenderingInstance.parent.ce)) {
+     const slotProps = branchKey != null && props.key == null ? shared.extend({}, props, { key: branchKey }) : props;
+     const hasProps = Object.keys(slotProps).length > 0;
+     if (name !== "default") slotProps.name = name;
+diff --git a/dist/runtime-core.esm-bundler.js b/dist/runtime-core.esm-bundler.js
+index ffb717f050aef2a4c9bd92e42460b270e063cb70..268dfff92185ead9f1d78a7354125990e47e1eed 100644
+--- a/dist/runtime-core.esm-bundler.js
++++ b/dist/runtime-core.esm-bundler.js
+@@ -3320,7 +3320,10 @@ function createSlots(slots, dynamicSlots) {
+ 
+ function renderSlot(slots, name, props, fallback, noSlotted, branchKey) {
+   if (props == null) props = {};
+-  if (currentRenderingInstance.ce || currentRenderingInstance.parent && isAsyncWrapper(currentRenderingInstance.parent) && currentRenderingInstance.parent.ce) {
++  // PATCH LOKAL (lihat docs/upstream_vue_render_slot_null.md): currentRenderingInstance bisa
++  // null saat SSR menjalankan komponen yang tidak punya ssrRender (reka-ui Primitive). Tanpa
++  // penjaga ini renderSlot melempar TypeError di tengah render dan respons 200 berakhir 0 byte.
++  if (currentRenderingInstance && (currentRenderingInstance.ce || currentRenderingInstance.parent && isAsyncWrapper(currentRenderingInstance.parent) && currentRenderingInstance.parent.ce)) {
+     const slotProps = branchKey != null && props.key == null ? extend({}, props, { key: branchKey }) : props;
+     const hasProps = Object.keys(slotProps).length > 0;
+     if (name !== "default") slotProps.name = name;

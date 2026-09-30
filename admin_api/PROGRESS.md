@@ -1142,9 +1142,46 @@ kurang hanya penjaga di Vue, dan penjaga itu tidak pernah terpakai di build prod
 sejak awal jalan), sehingga cacat ini murni milik jalur `astro dev`.
 
 `vue` 3.5.43 adalah versi terbaru yang diterbitkan, jadi perbaikan ini belum ada di rilis mana
-pun. **Semua tambalan sudah dipulihkan** dan `node_modules` kembali seperti semula, karena
-mengubah isi dependensi harus jadi keputusan pemilik proyek (bun mendukung `bun patch` supaya
-perbaikan ini ikut ter-commit dan diterapkan saat install).
+pun. Dokumen laporan upstream tetap berlaku (`docs/upstream_vue_render_slot_null.md`, repro
+bisa dipakai untuk laporan ke Vue), tetapi **keputusannya berubah: tambalan dipasang permanen
+lewat `bun patch`**, bukan dipulihkan lagi — tanpa itu `astro dev` tetap memulangkan halaman
+kosong setiap kali dependensi diinstal ulang.
+
+### Tambalan permanen (diterapkan)
+
+Penjaga `if (currentRenderingInstance && …)` kini menetap di tiga berkas dist `@vue/runtime-core`
+3.5.43 (`runtime-core.esm-bundler.js`, `runtime-core.cjs.js`, `runtime-core.cjs.prod.js`)
+lewat `bun patch`, sehingga ikut ter-commit dan otomatis terpasang saat `bun install`:
+
+| Berkas | Isi |
+| --- | --- |
+| `patches/@vue%2Fruntime-core@3.5.43.patch` | tambalannya (ditandai komentar `PATCH LOKAL`) |
+| `package.json` → `patchedDependencies` | pendaftaran agar bun memakainya saat install |
+| `bun.lock` → `patchedDependencies` | pasangan lockfile supaya install deterministik |
+
+**WAJIB `rm -rf node_modules/.vite` setiap kali tambalan dipasang/diubah.** Vite menyimpan
+duplikat `runtime-core.esm-bundler.js` di cache-nya (satu dengan `?v=…`, satu tanpa); kalau
+cache lama tidak dibuang, tambalan tidak terpakai dan `currentRenderingInstance` tetap terbagi
+dua — pelajaran dari percobaan pertama yang sia-sia (lihat "Akar masalahnya (terbukti)" di
+atas, dan duplikasi `?v=` yang menyebabkan warning `SSR-optimized slot function detected`).
+
+Verifikasi sesudah tambalan: `/dashboard` **101 907 B** (bukan 0), `bun run check` 0 temuan,
+`eslint` bersih, `bun run test` **224/224**, `bun run build` OK.
+
+### Dua gejala turunan yang ikut ditangani (30 Sep 2026)
+
+1. **Warning hidrasi tiap halaman dashboard.** `[Vue warn]: Hydration node mismatch …
+   at <TooltipProvider> … at <SidebarProvider> … at <DashboardShell>` muncul karena shell
+   di-SSR-kan tetapi subtree-nya kosong di server (isi halaman selalu lewat
+   `<template data-astro-template>`), jadi hidrasi membandingkan "fragment kosong" dengan
+   `<div>` klien. Diperbaiki dengan `client:only="vue"` pada `DashboardShell` di
+   `DashboardLayout.astro` — perilaku terlihat sama (konten memang baru muncul setelah JS
+   jalan), nol peringatan. Uji Playwright mencatat **0 pesan** hydration/warn.
+2. **Notifikasi antrean dihapus** dari `src/pages/dashboard/index.astro` atas permintaan:
+   blok `<p role="alert">Ada {N} order belum dapat driver, tertua {N} menit. Buka daftar order</p>`
+   (percabang `queueNeedsAttention`) hilang seluruhnya dari HTML; StatCard "Order menunggu
+   driver" beserta hint `Antrean tertua N menit` tetap ada karena memakai data yang sama.
+   Tak ada test yang menyentuh blok yang dihapus.
 
 ### Jalan sementara yang terbukti
 
@@ -1152,9 +1189,10 @@ perbaikan ini ikut ter-commit dan diterapkan saat install).
 dipakai untuk verifikasi P14. Ini juga sebabnya jalur ini tidak terlihat sebelumnya: verifikasi
 proyek ini memang selalu lewat build + wrangler dev, bukan `astro dev`.
 
-Pekerjaan lanjutan: terapkan penjaga itu lewat `bun patch` (supaya ikut ter-commit dan otomatis
-terpasang), atau laporkan ke upstream Vue dengan repro di atas — saat itu `astro dev` bisa
-dipakai lagi tanpa tambalan lokal.
+Pekerjaan lanjutan: **selesai** — penjaga sudah diterapkan lewat `bun patch` (bagian "Tambalan
+permanen" di atas). `astro dev` dipakai lagi untuk verifikasi harian; laporan upstream ke Vue
+lewat `docs/upstream_vue_render_slot_null.md` tetap mungkin (repro masih valid pada 3.5.43)
+sebagai perbaikan jangka panjang setelah rilis memuat penjaga.
 
 ## P16. Dialog "Batalkan order" tertutup peta (30 Sep 2026)
 
