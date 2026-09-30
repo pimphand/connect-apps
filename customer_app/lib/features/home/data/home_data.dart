@@ -42,14 +42,16 @@ final homeProfileProvider = FutureProvider.autoDispose<ApiCustomerProfile>((ref)
   return ref.watch(authRepositoryProvider).me();
 });
 
-/// Layanan yang bisa dipesan.
+/// Layanan yang ditawarkan di beranda.
 ///
-/// Hanya `ojek` dan `motor` yang ditawarkan ke driver
-/// (`OFFERABLE_SERVICE_TYPES` di backend), jadi `car` ditandai belum tersedia
-/// supaya pengguna tidak membuat order yang tidak akan pernah diambil driver.
+/// `ojek` sengaja tidak lagi ditampilkan: kartunya dihapus dari beranda supaya
+/// pilihan motor tidak dobel. Backend tetap mengenal `ojek` (dipakai order lama
+/// dan tarif yang sudah tersimpan), jadi menghapusnya di sini tidak merusak data
+/// mana pun. `car` ditandai belum tersedia karena tidak pernah ditawarkan ke
+/// driver (`OFFERABLE_SERVICE_TYPES` hanya `ojek` dan `motor`), supaya pengguna
+/// tidak membuat order yang tidak akan pernah terambil.
 final homeServicesProvider = Provider<List<ServiceType>>((ref) {
   return const [
-    ServiceType(id: 'ojek', name: 'Ojek', description: 'Motor, 1 orang', available: true),
     ServiceType(id: 'motor', name: 'Motor', description: 'Motor, tarif lebih lega', available: true),
     ServiceType(id: 'car', name: 'Mobil', description: 'Sampai 4 orang', available: false),
   ];

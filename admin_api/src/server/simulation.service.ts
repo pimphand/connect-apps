@@ -23,6 +23,13 @@ import {
 import type { RoutePoint } from '@/types/routes';
 
 import { recordAudit } from './audit.service';
+import {
+  getOrderMessageImage,
+  listOrderMessages,
+  sendOrderImageMessage,
+  sendOrderMessage,
+  type ChatMessagePage,
+} from './chat.service';
 import { listCustomers } from './customer.service';
 import { recordDriverLocation } from './driver.service';
 import {
@@ -48,6 +55,7 @@ import {
 import { creditWallet, getWalletBalance } from './payment.service';
 import { resolveOrderRoute, routeLegForStatus, warmOrderRoute } from './route.service';
 import type { OrderDetailDTO, OrderRouteDTO, OrderRow, RouteProgressDTO } from './dto';
+import type { ChatMessageDTO } from '@/types/chat';
 
 /**
  * Halaman `/simulasi`: menjalankan perjalanan lengkap dari dashboard.
@@ -677,6 +685,145 @@ export async function cancelSimulation(input: {
   });
 
   return getSimulationState(input.orderId);
+}
+
+/**
+ * Chat penumpang ↔ driver dari halaman `/simulasi` (langkah 3–6).
+ *
+ * Pesannya dikirim **atas nama driver yang ditugaskan**, bukan atas nama staf: halaman ini
+ * memang berperan sebagai driver — ia yang menggerakkan posisi, mengonfirmasi penjemputan,
+ * dan menyelesaikan perjalanan — dan percakapan order cuma punya dua pemilik, penumpang dan
+ * driver (`docs/chat_api.md` §1). Menjadikan staf pihak ketiga berarti menambah peran di
+ * enum `order_messages`, perubahan skema yang belum dibutuhkan. Efek yang diinginkan justru
+ * ini: penumpang melihat pesan dari **nama drivernya**, seperti dari aplikasi driver asli.
+ *
+ * Karena itu aturannya pun tidak disalin di sini: `listOrderMessages`/`sendOrderMessage`
+ * yang sama dipakai endpoint penumpang/driver, termasuk "Get menandai dibaca" (memancarkan
+ * `chat.read` sebagai `driver`), syarat `ORDER_DRIVER_NOT_ASSIGNED`, dan penutupan
+ * percakapan setelah perjalanan selesai (`CHAT_CLOSED`).
+ */
+async function simulationChatDriverId(orderId: string): Promise<string> {
+  const order = await loadSimulationOrder(orderId);
+
+  if (!order.driverId) {
+    throw conflict(
+      'ORDER_DRIVER_NOT_ASSIGNED',
+      'Chat tersedia setelah driver di-ACC untuk order ini.',
+    );
+  }
+
+  return order.driverId;
+}
+
+export async function listSimulationMessages(input: {
+  orderId: string;
+  cursor?: string | undefined;
+  after?: string | undefined;
+  limit?: string | number | undefined;
+}): Promise<ChatMessagePage> {
+  const driverId = await simulationChatDriverId(input.orderId);
+
+  return listOrderMessages({
+    orderId: input.orderId,
+    viewer: { role: 'driver', id: driverId },
+    cursor: input.cursor,
+    after: input.after,
+    limit: input.limit,
+  });
+}
+
+export async function sendSimulationMessage(input: {
+  orderId: string;
+  staffId: string;
+  body: string;
+  ip: string | null;
+}): Promise<ChatMessageDTO> {
+  const driverId = await simulationChatDriverId(input.orderId);
+
+  const message = await sendOrderMessage({
+    orderId: input.orderId,
+    viewer: { role: 'driver', id: driverId },
+    body: input.body,
+  });
+
+  // Isi pesannya sudah tersimpan di `order_messages`; audit di sini mencatat siapa yang
+  // menulis **atas nama siapa**, sama seperti jejak aksi simulasi yang lain.
+  await recordAudit({
+    staffUserId: input.staffId,
+    action: 'order.simulate_message',
+    entityType: 'order',
+    entityId: input.orderId,
+    after: {
+      sender_role: 'driver',
+      driver_id: driverId,
+      message_id: message.id,
+      body_length: input.body.length,
+    },
+    ip: input.ip,
+  });
+
+  return message;
+}
+
+/**
+ * Kunci objek gambar satu pesan untuk halaman `/simulasi`.
+ *
+ * Dipakai endpoint gambar saat yang memintanya halaman dashboard (sesi cookie), bukan
+ * aplikasi penumpang/driver (bearer token). Yang menentukan identitasnya tetap driver yang
+ * ditugaskan pada order itu — sama dengan cara `/simulasi` membaca pesannya.
+ */
+export async function getSimulationMessageImage(input: {
+  orderId: string;
+  messageId: string;
+}): Promise<{ key: string; mime: string }> {
+  const driverId = await simulationChatDriverId(input.orderId);
+
+  return getOrderMessageImage({
+    orderId: input.orderId,
+    viewer: { role: 'driver', id: driverId },
+    messageId: input.messageId,
+  });
+}
+
+/**
+ * Mengirim gambar dari halaman `/simulasi` — cerminan `sendSimulationMessage`.
+ *
+ * Tetap ditulis atas nama **driver yang ditugaskan**, bukan atas nama staf: penumpang harus
+ * melihat lawan bicara yang benar di layar chatnya. Yang membedakan jalur ini dari
+ * `POST /orders/{id}/messages/image` hanyalah cara identitasnya didapat (sesi staf, bukan
+ * bearer token) dan jejak auditnya.
+ */
+export async function sendSimulationImage(input: {
+  orderId: string;
+  staffId: string;
+  bytes: Uint8Array;
+  ip: string | null;
+}): Promise<ChatMessageDTO> {
+  const driverId = await simulationChatDriverId(input.orderId);
+
+  const message = await sendOrderImageMessage({
+    orderId: input.orderId,
+    viewer: { role: 'driver', id: driverId },
+    bytes: input.bytes,
+  });
+
+  await recordAudit({
+    staffUserId: input.staffId,
+    action: 'order.simulate_message',
+    entityType: 'order',
+    entityId: input.orderId,
+    after: {
+      kind: 'image',
+      sender_role: 'driver',
+      driver_id: driverId,
+      message_id: message.id,
+      image_bytes: message.image?.bytes ?? 0,
+      image_mime: message.image?.mime ?? null,
+    },
+    ip: input.ip,
+  });
+
+  return message;
 }
 
 /** Top up manual: supaya driver bisa menanggung biaya layanan, atau penumpang bisa bayar ConnectPay. */

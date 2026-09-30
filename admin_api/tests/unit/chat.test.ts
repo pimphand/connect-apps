@@ -89,6 +89,12 @@ describe('DTO pesan chat', () => {
       senderRole: 'customer',
       senderId: SENDER_ID,
       body: 'Tolong tunggu 2 menit ya',
+      // Pesan teks: kolom gambar kosong. Pesan bergambar diuji di chat-image.test.ts.
+      imageKey: null,
+      imageMime: null,
+      imageWidth: null,
+      imageHeight: null,
+      imageBytes: null,
       readAt: null,
       createdAt: new Date('2026-09-29T02:00:00.000Z'),
       ...overrides,
@@ -105,6 +111,7 @@ describe('DTO pesan chat', () => {
       sender_id: SENDER_ID,
       sender_name: 'Ayu Lestari',
       body: 'Tolong tunggu 2 menit ya',
+      image: null,
       read_at: null,
       created_at: '2026-09-29T02:00:00.000Z',
     });

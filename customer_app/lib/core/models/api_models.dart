@@ -295,6 +295,28 @@ abstract class ApiChannelTicket with _$ApiChannelTicket {
 /// `sender_role` dipakai untuk menentukan pesan sendiri vs pesan lawan bicara; `read_at`
 /// terisi saat lawan bicara membuka layar chatnya ("dibaca").
 @freezed
+/// Lampiran gambar pada satu pesan chat.
+///
+/// `url` dihitung server, dan bentuknya bisa berbeda tergantung lingkungan: di produksi ia
+/// menunjuk langsung ke bucket publik (dilayani CDN), sedangkan saat dev server mengembalikan
+/// jalur relatif `/api/v1/...` karena objeknya baru ada di R2 lokal. Karena itu pemakaiannya
+/// tidak boleh langsung `Image.network(url)` — ada `chatImageRequest` di
+/// `features/chat/data/chat_data.dart` yang menyelesaikan dua bentuk itu.
+@freezed
+abstract class ApiChatImage with _$ApiChatImage {
+  const factory ApiChatImage({
+    required String url,
+    @Default('') String mime,
+    @Default(0) int width,
+    @Default(0) int height,
+    @Default(0) int bytes,
+  }) = _ApiChatImage;
+
+  factory ApiChatImage.fromJson(Map<String, dynamic> json) =>
+      _$ApiChatImageFromJson(json);
+}
+
+@freezed
 abstract class ApiChatMessage with _$ApiChatMessage {
   const factory ApiChatMessage({
     required String id,
@@ -302,7 +324,10 @@ abstract class ApiChatMessage with _$ApiChatMessage {
     @ChatSenderRoleConverter() required ChatSenderRole senderRole,
     @Default('') String senderId,
     @Default('') String senderName,
+    /// Isi teks; **kosong** untuk pesan gambar.
     required String body,
+    /// Terisi hanya pada pesan gambar — lihat [ApiChatImage].
+    ApiChatImage? image,
     DateTime? readAt,
     required DateTime createdAt,
   }) = _ApiChatMessage;

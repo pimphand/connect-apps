@@ -13,15 +13,20 @@
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:connect/core/data/mock_booking_repository.dart';
+import 'package:connect/core/media/chat_image.dart';
 import 'package:connect/core/models/api_models.dart';
 import 'package:connect/core/models/models.dart';
 import 'package:connect/core/network/api_client.dart';
+import 'package:connect/core/network/token_store.dart';
 import 'package:connect/core/realtime/realtime_service.dart';
 import 'package:connect/core/realtime/ws_realtime_service.dart';
 import 'package:connect/core/repositories/booking_repository.dart';
@@ -122,6 +127,70 @@ class _ChatRepository extends MockBookingRepository {
     stored = [...stored, message];
     return message;
   }
+
+  /// Gambar yang benar-benar sampai ke repository: bukti bahwa kompresi di perangkat yang
+  /// dikirim, bukan berkas mentahnya.
+  final imageUploads = <({int bytes, String mime, String filename})>[];
+
+  /// Kalau diisi, unggahan menggantung sampai completer-nya ditutup — dipakai untuk
+  /// memeriksa keadaan **selama** unggahan berjalan.
+  Completer<void>? imageGate;
+
+  @override
+  Future<ApiChatMessage> sendOrderImageMessage(
+    String orderId, {
+    required List<int> bytes,
+    required String filename,
+    required String contentType,
+  }) async {
+    await imageGate?.future;
+
+    imageUploads.add((bytes: bytes.length, mime: contentType, filename: filename));
+
+    final message = ApiChatMessage(
+      id: 'image-${imageUploads.length}',
+      orderId: orderId,
+      senderRole: ChatSenderRole.customer,
+      senderId: 'customer-1',
+      senderName: 'Ayu Lestari',
+      body: '',
+      image: ApiChatImage(
+        url: 'https://cdn.contoh.test/gambar.webp',
+        mime: contentType,
+        width: 800,
+        height: 600,
+        bytes: bytes.length,
+      ),
+      createdAt: DateTime.now(),
+    );
+
+    stored = [...stored, message];
+    return message;
+  }
+}
+
+/// PNG 1×1 transparan.
+///
+/// Dipakai untuk membuktikan gelembung gambar benar-benar menggambar gambar — dan hanya
+/// bisa lewat gambar yang sah, karena byte sembarang akan gagal dikodekan dan melempar
+/// galat di tengah test.
+const _onePixelPngBase64 =
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8AAAwAB/AF+7Sd9AAAAAElFTkSuQmCC';
+
+PickedChatImage _pickedImage([int size = 4]) =>
+    PickedChatImage(bytes: Uint8List.fromList(List<int>.filled(size, 7)), mimeType: 'image/webp', filename: 'chat.webp');
+
+ApiChatMessage _imageMessage({String url = 'https://cdn.contoh.test/gambar.webp'}) {
+  return ApiChatMessage(
+    id: 'img-1',
+    orderId: 'o-1',
+    senderRole: ChatSenderRole.driver,
+    senderId: 'driver-1',
+    senderName: 'Budi Santoso',
+    body: '',
+    image: ApiChatImage(url: url, mime: 'image/png', width: 1, height: 1, bytes: 68),
+    createdAt: DateTime(2026, 9, 29, 10, 1),
+  );
 }
 
 ApiChatMessage _message({
@@ -163,6 +232,33 @@ ApiOrder _order({OrderStatus status = OrderStatus.driverAssigned, bool withDrive
     total: 18000,
     canCancel: true,
   );
+}
+
+/// Klien API tanpa jaringan sama sekali — cukup untuk memeriksa bagaimana URL gambar
+/// diselesaikan, karena bagian itu murni dan tidak mengirim request.
+ApiClient _clientWithToken(String? token) => ApiClient(
+  Dio(),
+  tokenStore: TokenStore(
+    const FlutterSecureStorage(),
+    accessToken: token,
+    persist: false,
+  ),
+);
+
+ProviderContainer _container(BookingRepository repository, RealtimeService realtime) {
+  final container = ProviderContainer(
+    overrides: [
+      bookingRepositoryProvider.overrideWithValue(repository),
+      realtimeServiceFactoryProvider.overrideWithValue(() => realtime),
+    ],
+  );
+
+  // `chatProvider` bersifat `autoDispose`: tanpa penyimak ia dibuang begitu satu pembacaan
+  // selesai, sehingga pembacaan berikutnya memulai percakapan dari nol dan keadaan yang
+  // sedang diuji (mis. pratinjau saat unggahan berjalan) hilang tanpa jejak.
+  container.listen(chatProvider('o-1'), (_, _) {});
+
+  return container;
 }
 
 Future<void> _pumpChat(
@@ -365,6 +461,136 @@ void main() {
 
       const berjalan = ChatState(status: OrderStatus.driverArriving);
       expect(berjalan.closedReason, isNull);
+    });
+  });
+
+  group('gambar chat', () {
+    test('URL absolut dari server dipakai apa adanya', () {
+      final request = resolveChatImage(
+        _clientWithToken('token-uji'),
+        'https://pub-contoh.r2.dev/chat/a/b.webp',
+      );
+
+      expect(request.url, 'https://pub-contoh.r2.dev/chat/a/b.webp');
+      // Bucket publik tidak butuh otorisasi, dan mengirim token ke host lain hanya
+      // menambah tempat yang bisa membocorkannya.
+      expect(request.headers, isNull);
+    });
+
+    test('jalur relatif diselesaikan ke API lengkap dengan bearer token', () {
+      final request = resolveChatImage(
+        _clientWithToken('token-uji'),
+        '/api/v1/orders/o-1/messages/m-1/image',
+      );
+
+      // Bentuk ini yang dipakai saat dev: objeknya ada di R2 lokal, jadi gambarnya harus
+      // diminta lewat API — dan itu butuh token yang sama dengan request lain.
+      expect(request.url, startsWith('http'));
+      expect(request.url, endsWith('/api/v1/orders/o-1/messages/m-1/image'));
+      expect(request.headers?['Authorization'], 'Bearer token-uji');
+    });
+
+    test('tanpa token tidak ada header otorisasi', () {
+      final request = resolveChatImage(
+        _clientWithToken(null),
+        '/api/v1/orders/o-1/messages/m-1/image',
+      );
+
+      expect(request.url, startsWith('http'));
+      expect(request.headers, isNull);
+    });
+
+    test('data: URI dibaca sebagai byte, bukan diperlakukan sebagai URL', () {
+      final bytes = chatImageInlineBytes('data:image/png;base64,$_onePixelPngBase64');
+
+      expect(bytes, isNotNull);
+      expect(bytes, isNotEmpty);
+      expect(chatImageInlineBytes('https://cdn.contoh.test/gambar.webp'), isNull);
+      expect(chatImageInlineBytes('data:image/png;base64,bukan%%base64'), isNull);
+    });
+
+    test('gambar dikirim lewat repository dan menggantikan pratinjau', () async {
+      final repository = _ChatRepository(order: _order());
+      final container = _container(repository, _FakeRealtime());
+      addTearDown(container.dispose);
+
+      final controller = container.read(chatProvider('o-1').notifier);
+      await controller.retry();
+
+      expect(await controller.sendImage(_pickedImage(12)), isTrue);
+
+      expect(repository.imageUploads.single.bytes, 12);
+      expect(repository.imageUploads.single.mime, 'image/webp');
+
+      final state = container.read(chatProvider('o-1'));
+      expect(state.pendingImage, isNull);
+      expect(state.messages.last.image, isNotNull);
+    });
+
+    test('pratinjau tampil selama unggahan berjalan, lalu dilepas', () async {
+      final repository = _ChatRepository(order: _order())..imageGate = Completer<void>();
+      final container = _container(repository, _FakeRealtime());
+      addTearDown(container.dispose);
+
+      final controller = container.read(chatProvider('o-1').notifier);
+      await controller.retry();
+
+      // Sengaja tidak ditunggu: yang diperiksa justru keadaan di tengah unggahan.
+      final pending = controller.sendImage(_pickedImage(9));
+      await Future<void>.delayed(Duration.zero);
+
+      expect(container.read(chatProvider('o-1')).pendingImage, isNotNull);
+      expect(container.read(chatProvider('o-1')).sending, isTrue);
+
+      repository.imageGate!.complete();
+      await pending;
+
+      expect(container.read(chatProvider('o-1')).pendingImage, isNull);
+      expect(container.read(chatProvider('o-1')).sending, isFalse);
+    });
+
+    test('tanpa lawan bicara gambar tidak ikut dikirim', () async {
+      final repository = _ChatRepository(
+        order: _order(status: OrderStatus.searchingDriver, withDriver: false),
+      );
+      final container = _container(repository, _FakeRealtime());
+      addTearDown(container.dispose);
+
+      final controller = container.read(chatProvider('o-1').notifier);
+      await controller.retry();
+
+      expect(await controller.sendImage(_pickedImage()), isFalse);
+      expect(repository.imageUploads, isEmpty);
+    });
+
+    testWidgets('tombol lampiran menawarkan galeri dan kamera', (tester) async {
+      await _pumpChat(
+        tester,
+        repository: _ChatRepository(order: _order()),
+        realtime: _FakeRealtime(),
+      );
+
+      await tester.tap(find.byTooltip('Kirim gambar'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Pilih dari galeri'), findsOneWidget);
+      expect(find.text('Ambil foto'), findsOneWidget);
+    });
+
+    testWidgets('pesan bergambar digambar sebagai gambar, bukan gelembung kosong', (
+      tester,
+    ) async {
+      await _pumpChat(
+        tester,
+        repository: _ChatRepository(
+          order: _order(),
+          stored: [_imageMessage(url: 'data:image/png;base64,$_onePixelPngBase64')],
+        ),
+        realtime: _FakeRealtime(),
+      );
+
+      expect(find.byType(Image), findsOneWidget);
+      expect(find.text('Gambar tidak bisa dimuat'), findsNothing);
     });
   });
 

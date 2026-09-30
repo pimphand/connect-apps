@@ -14,7 +14,7 @@ import type {
   vouchers,
   walletLedger,
 } from '@/db/schema';
-import type { ChatMessageDTO } from '@/types/chat';
+import type { ChatMessageDTO, ChatMessageImageDTO } from '@/types/chat';
 import type { OrderStatus } from '@/types/orders';
 import { CANCELLABLE_STATUSES, STAFF_CANCELLABLE_STATUSES, nextStatuses } from '@/types/orders';
 import { routeLegLabel, type RouteLeg, type RoutePoint, type RouteProgress, type RouteProvider, type StoredOrderRoute } from '@/types/routes';
@@ -103,8 +103,16 @@ export interface OrderDetailDTO extends OrderDTO {
 /**
  * Satu pesan chat untuk dikirim ke klien. `senderName` disuplai pemanggil karena nama
  * pemilik percakapan sudah dibaca sekali bersama order-nya (lihat chat.service.ts).
+ *
+ * `image` juga disuplai pemanggil, bukan dihitung di sini: URL-nya bergantung pada
+ * konfigurasi bucket (lihat `toChatImageDTO`), dan file DTO ini sengaja tetap murni —
+ * tidak menyentuh database, env, maupun binding Cloudflare.
  */
-export function toChatMessageDTO(message: OrderMessageRow, senderName: string): ChatMessageDTO {
+export function toChatMessageDTO(
+  message: OrderMessageRow,
+  senderName: string,
+  image: ChatMessageImageDTO | null = null,
+): ChatMessageDTO {
   return {
     id: message.id,
     order_id: message.orderId,
@@ -112,6 +120,7 @@ export function toChatMessageDTO(message: OrderMessageRow, senderName: string): 
     sender_id: message.senderId,
     sender_name: senderName,
     body: message.body,
+    image,
     read_at: message.readAt ? message.readAt.toISOString() : null,
     created_at: message.createdAt.toISOString(),
   };

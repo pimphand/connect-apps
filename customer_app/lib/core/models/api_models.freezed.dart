@@ -4534,9 +4534,293 @@ as int,
 
 
 /// @nodoc
+mixin _$ApiChatImage {
+
+ String get url; String get mime; int get width; int get height; int get bytes;
+/// Create a copy of ApiChatImage
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$ApiChatImageCopyWith<ApiChatImage> get copyWith => _$ApiChatImageCopyWithImpl<ApiChatImage>(this as ApiChatImage, _$identity);
+
+  /// Serializes this ApiChatImage to a JSON map.
+  Map<String, dynamic> toJson();
+
+
+@override
+bool operator ==(Object other) {
+  final _this = this as ApiChatImage;
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is ApiChatImage&&(identical(other.url, _this.url) || other.url == _this.url)&&(identical(other.mime, _this.mime) || other.mime == _this.mime)&&(identical(other.width, _this.width) || other.width == _this.width)&&(identical(other.height, _this.height) || other.height == _this.height)&&(identical(other.bytes, _this.bytes) || other.bytes == _this.bytes));
+}
+
+@JsonKey(includeFromJson: false, includeToJson: false)
+@override
+int get hashCode {
+  final _this = this as ApiChatImage;
+  return Object.hash(runtimeType,_this.url,_this.mime,_this.width,_this.height,_this.bytes);
+}
+
+@override
+String toString() {
+  final _this = this as ApiChatImage;
+  return 'ApiChatImage(url: ${_this.url}, mime: ${_this.mime}, width: ${_this.width}, height: ${_this.height}, bytes: ${_this.bytes})';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $ApiChatImageCopyWith<$Res>  {
+  factory $ApiChatImageCopyWith(ApiChatImage value, $Res Function(ApiChatImage) _then) = _$ApiChatImageCopyWithImpl;
+@useResult
+$Res call({
+ String url, String mime, int width, int height, int bytes
+});
+
+
+
+
+}
+/// @nodoc
+class _$ApiChatImageCopyWithImpl<$Res>
+    implements $ApiChatImageCopyWith<$Res> {
+  _$ApiChatImageCopyWithImpl(this._self, this._then);
+
+  final ApiChatImage _self;
+  final $Res Function(ApiChatImage) _then;
+
+/// Create a copy of ApiChatImage
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') @override $Res call({Object? url = null,Object? mime = null,Object? width = null,Object? height = null,Object? bytes = null,}) {
+  return _then(ApiChatImage(
+url: null == url ? _self.url : url // ignore: cast_nullable_to_non_nullable
+as String,mime: null == mime ? _self.mime : mime // ignore: cast_nullable_to_non_nullable
+as String,width: null == width ? _self.width : width // ignore: cast_nullable_to_non_nullable
+as int,height: null == height ? _self.height : height // ignore: cast_nullable_to_non_nullable
+as int,bytes: null == bytes ? _self.bytes : bytes // ignore: cast_nullable_to_non_nullable
+as int,
+  ));
+}
+
+}
+
+
+/// Adds pattern-matching-related methods to [ApiChatImage].
+extension ApiChatImagePatterns on ApiChatImage {
+/// A variant of `map` that fallback to returning `orElse`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>(TResult Function( _ApiChatImage value)?  $default,{required TResult orElse(),}){
+final _that = this;
+switch (_that) {
+case _ApiChatImage() when $default != null:
+return $default(_that);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// Callbacks receives the raw object, upcasted.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case final Subclass2 value:
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult map<TResult extends Object?>(TResult Function( _ApiChatImage value)  $default,){
+final _that = this;
+switch (_that) {
+case _ApiChatImage():
+return $default(_that);case _:
+  throw StateError('Unexpected subclass');
+
+}
+}
+/// A variant of `map` that fallback to returning `null`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>(TResult? Function( _ApiChatImage value)?  $default,){
+final _that = this;
+switch (_that) {
+case _ApiChatImage() when $default != null:
+return $default(_that);case _:
+  return null;
+
+}
+}
+/// A variant of `when` that fallback to an `orElse` callback.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String url,  String mime,  int width,  int height,  int bytes)?  $default,{required TResult orElse(),}) {final _that = this;
+switch (_that) {
+case _ApiChatImage() when $default != null:
+return $default(_that.url,_that.mime,_that.width,_that.height,_that.bytes);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// As opposed to `map`, this offers destructuring.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case Subclass2(:final field2):
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String url,  String mime,  int width,  int height,  int bytes)  $default,) {final _that = this;
+switch (_that) {
+case _ApiChatImage():
+return $default(_that.url,_that.mime,_that.width,_that.height,_that.bytes);case _:
+  throw StateError('Unexpected subclass');
+
+}
+}
+/// A variant of `when` that fallback to returning `null`
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String url,  String mime,  int width,  int height,  int bytes)?  $default,) {final _that = this;
+switch (_that) {
+case _ApiChatImage() when $default != null:
+return $default(_that.url,_that.mime,_that.width,_that.height,_that.bytes);case _:
+  return null;
+
+}
+}
+
+}
+
+/// @nodoc
+@JsonSerializable()
+
+class _ApiChatImage implements ApiChatImage {
+  const _ApiChatImage({required this.url, this.mime = '', this.width = 0, this.height = 0, this.bytes = 0});
+  factory _ApiChatImage.fromJson(Map<String, dynamic> json) => _$ApiChatImageFromJson(json);
+
+@override final  String url;
+@override@JsonKey() final  String mime;
+@override@JsonKey() final  int width;
+@override@JsonKey() final  int height;
+@override@JsonKey() final  int bytes;
+
+/// Create a copy of ApiChatImage
+/// with the given fields replaced by the non-null parameter values.
+@override @JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+_$ApiChatImageCopyWith<_ApiChatImage> get copyWith => __$ApiChatImageCopyWithImpl<_ApiChatImage>(this, _$identity);
+
+@override
+Map<String, dynamic> toJson() {
+  return _$ApiChatImageToJson(this, );
+}
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _ApiChatImage&&(identical(other.url, url) || other.url == url)&&(identical(other.mime, mime) || other.mime == mime)&&(identical(other.width, width) || other.width == width)&&(identical(other.height, height) || other.height == height)&&(identical(other.bytes, bytes) || other.bytes == bytes));
+}
+
+@JsonKey(includeFromJson: false, includeToJson: false)
+@override
+int get hashCode {
+    return Object.hash(runtimeType,url,mime,width,height,bytes);
+}
+
+@override
+String toString() {
+    return 'ApiChatImage(url: $url, mime: $mime, width: $width, height: $height, bytes: $bytes)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class _$ApiChatImageCopyWith<$Res> implements $ApiChatImageCopyWith<$Res> {
+  factory _$ApiChatImageCopyWith(_ApiChatImage value, $Res Function(_ApiChatImage) _then) = __$ApiChatImageCopyWithImpl;
+@override @useResult
+$Res call({
+ String url, String mime, int width, int height, int bytes
+});
+
+
+
+
+}
+/// @nodoc
+class __$ApiChatImageCopyWithImpl<$Res>
+    implements _$ApiChatImageCopyWith<$Res> {
+  __$ApiChatImageCopyWithImpl(this._self, this._then);
+
+  final _ApiChatImage _self;
+  final $Res Function(_ApiChatImage) _then;
+
+/// Create a copy of ApiChatImage
+/// with the given fields replaced by the non-null parameter values.
+@override @pragma('vm:prefer-inline') $Res call({Object? url = null,Object? mime = null,Object? width = null,Object? height = null,Object? bytes = null,}) {
+  return _then(_ApiChatImage(
+url: null == url ? _self.url : url // ignore: cast_nullable_to_non_nullable
+as String,mime: null == mime ? _self.mime : mime // ignore: cast_nullable_to_non_nullable
+as String,width: null == width ? _self.width : width // ignore: cast_nullable_to_non_nullable
+as int,height: null == height ? _self.height : height // ignore: cast_nullable_to_non_nullable
+as int,bytes: null == bytes ? _self.bytes : bytes // ignore: cast_nullable_to_non_nullable
+as int,
+  ));
+}
+
+
+}
+
+
+/// @nodoc
 mixin _$ApiChatMessage {
 
- String get id; String get orderId;@ChatSenderRoleConverter() ChatSenderRole get senderRole; String get senderId; String get senderName; String get body; DateTime? get readAt; DateTime get createdAt;
+ String get id; String get orderId;@ChatSenderRoleConverter() ChatSenderRole get senderRole; String get senderId; String get senderName;/// Isi teks; **kosong** untuk pesan gambar.
+ String get body;/// Terisi hanya pada pesan gambar — lihat [ApiChatImage].
+ ApiChatImage? get image; DateTime? get readAt; DateTime get createdAt;
 /// Create a copy of ApiChatMessage
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -4550,20 +4834,20 @@ $ApiChatMessageCopyWith<ApiChatMessage> get copyWith => _$ApiChatMessageCopyWith
 @override
 bool operator ==(Object other) {
   final _this = this as ApiChatMessage;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is ApiChatMessage&&(identical(other.id, _this.id) || other.id == _this.id)&&(identical(other.orderId, _this.orderId) || other.orderId == _this.orderId)&&(identical(other.senderRole, _this.senderRole) || other.senderRole == _this.senderRole)&&(identical(other.senderId, _this.senderId) || other.senderId == _this.senderId)&&(identical(other.senderName, _this.senderName) || other.senderName == _this.senderName)&&(identical(other.body, _this.body) || other.body == _this.body)&&(identical(other.readAt, _this.readAt) || other.readAt == _this.readAt)&&(identical(other.createdAt, _this.createdAt) || other.createdAt == _this.createdAt));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is ApiChatMessage&&(identical(other.id, _this.id) || other.id == _this.id)&&(identical(other.orderId, _this.orderId) || other.orderId == _this.orderId)&&(identical(other.senderRole, _this.senderRole) || other.senderRole == _this.senderRole)&&(identical(other.senderId, _this.senderId) || other.senderId == _this.senderId)&&(identical(other.senderName, _this.senderName) || other.senderName == _this.senderName)&&(identical(other.body, _this.body) || other.body == _this.body)&&(identical(other.image, _this.image) || other.image == _this.image)&&(identical(other.readAt, _this.readAt) || other.readAt == _this.readAt)&&(identical(other.createdAt, _this.createdAt) || other.createdAt == _this.createdAt));
 }
 
 @JsonKey(includeFromJson: false, includeToJson: false)
 @override
 int get hashCode {
   final _this = this as ApiChatMessage;
-  return Object.hash(runtimeType,_this.id,_this.orderId,_this.senderRole,_this.senderId,_this.senderName,_this.body,_this.readAt,_this.createdAt);
+  return Object.hash(runtimeType,_this.id,_this.orderId,_this.senderRole,_this.senderId,_this.senderName,_this.body,_this.image,_this.readAt,_this.createdAt);
 }
 
 @override
 String toString() {
   final _this = this as ApiChatMessage;
-  return 'ApiChatMessage(id: ${_this.id}, orderId: ${_this.orderId}, senderRole: ${_this.senderRole}, senderId: ${_this.senderId}, senderName: ${_this.senderName}, body: ${_this.body}, readAt: ${_this.readAt}, createdAt: ${_this.createdAt})';
+  return 'ApiChatMessage(id: ${_this.id}, orderId: ${_this.orderId}, senderRole: ${_this.senderRole}, senderId: ${_this.senderId}, senderName: ${_this.senderName}, body: ${_this.body}, image: ${_this.image}, readAt: ${_this.readAt}, createdAt: ${_this.createdAt})';
 }
 
 
@@ -4574,11 +4858,11 @@ abstract mixin class $ApiChatMessageCopyWith<$Res>  {
   factory $ApiChatMessageCopyWith(ApiChatMessage value, $Res Function(ApiChatMessage) _then) = _$ApiChatMessageCopyWithImpl;
 @useResult
 $Res call({
- String id, String orderId,@ChatSenderRoleConverter() ChatSenderRole senderRole, String senderId, String senderName, String body, DateTime? readAt, DateTime createdAt
+ String id, String orderId,@ChatSenderRoleConverter() ChatSenderRole senderRole, String senderId, String senderName, String body, ApiChatImage? image, DateTime? readAt, DateTime createdAt
 });
 
 
-
+$ApiChatImageCopyWith<$Res>? get image;
 
 }
 /// @nodoc
@@ -4591,7 +4875,7 @@ class _$ApiChatMessageCopyWithImpl<$Res>
 
 /// Create a copy of ApiChatMessage
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? id = null,Object? orderId = null,Object? senderRole = null,Object? senderId = null,Object? senderName = null,Object? body = null,Object? readAt = freezed,Object? createdAt = null,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? id = null,Object? orderId = null,Object? senderRole = null,Object? senderId = null,Object? senderName = null,Object? body = null,Object? image = freezed,Object? readAt = freezed,Object? createdAt = null,}) {
   return _then(ApiChatMessage(
 id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
 as String,orderId: null == orderId ? _self.orderId : orderId // ignore: cast_nullable_to_non_nullable
@@ -4599,12 +4883,25 @@ as String,senderRole: null == senderRole ? _self.senderRole : senderRole // igno
 as ChatSenderRole,senderId: null == senderId ? _self.senderId : senderId // ignore: cast_nullable_to_non_nullable
 as String,senderName: null == senderName ? _self.senderName : senderName // ignore: cast_nullable_to_non_nullable
 as String,body: null == body ? _self.body : body // ignore: cast_nullable_to_non_nullable
-as String,readAt: freezed == readAt ? _self.readAt : readAt // ignore: cast_nullable_to_non_nullable
+as String,image: freezed == image ? _self.image : image // ignore: cast_nullable_to_non_nullable
+as ApiChatImage?,readAt: freezed == readAt ? _self.readAt : readAt // ignore: cast_nullable_to_non_nullable
 as DateTime?,createdAt: null == createdAt ? _self.createdAt : createdAt // ignore: cast_nullable_to_non_nullable
 as DateTime,
   ));
 }
+/// Create a copy of ApiChatMessage
+/// with the given fields replaced by the non-null parameter values.
+@override
+@pragma('vm:prefer-inline')
+$ApiChatImageCopyWith<$Res>? get image {
+    if (_self.image == null) {
+    return null;
+  }
 
+  return $ApiChatImageCopyWith<$Res>(_self.image!, (value) {
+    return _then(_self.copyWith(image: value));
+  });
+}
 }
 
 
@@ -4686,10 +4983,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String id,  String orderId, @ChatSenderRoleConverter()  ChatSenderRole senderRole,  String senderId,  String senderName,  String body,  DateTime? readAt,  DateTime createdAt)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String id,  String orderId, @ChatSenderRoleConverter()  ChatSenderRole senderRole,  String senderId,  String senderName,  String body,  ApiChatImage? image,  DateTime? readAt,  DateTime createdAt)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _ApiChatMessage() when $default != null:
-return $default(_that.id,_that.orderId,_that.senderRole,_that.senderId,_that.senderName,_that.body,_that.readAt,_that.createdAt);case _:
+return $default(_that.id,_that.orderId,_that.senderRole,_that.senderId,_that.senderName,_that.body,_that.image,_that.readAt,_that.createdAt);case _:
   return orElse();
 
 }
@@ -4707,10 +5004,10 @@ return $default(_that.id,_that.orderId,_that.senderRole,_that.senderId,_that.sen
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String id,  String orderId, @ChatSenderRoleConverter()  ChatSenderRole senderRole,  String senderId,  String senderName,  String body,  DateTime? readAt,  DateTime createdAt)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String id,  String orderId, @ChatSenderRoleConverter()  ChatSenderRole senderRole,  String senderId,  String senderName,  String body,  ApiChatImage? image,  DateTime? readAt,  DateTime createdAt)  $default,) {final _that = this;
 switch (_that) {
 case _ApiChatMessage():
-return $default(_that.id,_that.orderId,_that.senderRole,_that.senderId,_that.senderName,_that.body,_that.readAt,_that.createdAt);case _:
+return $default(_that.id,_that.orderId,_that.senderRole,_that.senderId,_that.senderName,_that.body,_that.image,_that.readAt,_that.createdAt);case _:
   throw StateError('Unexpected subclass');
 
 }
@@ -4727,10 +5024,10 @@ return $default(_that.id,_that.orderId,_that.senderRole,_that.senderId,_that.sen
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String id,  String orderId, @ChatSenderRoleConverter()  ChatSenderRole senderRole,  String senderId,  String senderName,  String body,  DateTime? readAt,  DateTime createdAt)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String id,  String orderId, @ChatSenderRoleConverter()  ChatSenderRole senderRole,  String senderId,  String senderName,  String body,  ApiChatImage? image,  DateTime? readAt,  DateTime createdAt)?  $default,) {final _that = this;
 switch (_that) {
 case _ApiChatMessage() when $default != null:
-return $default(_that.id,_that.orderId,_that.senderRole,_that.senderId,_that.senderName,_that.body,_that.readAt,_that.createdAt);case _:
+return $default(_that.id,_that.orderId,_that.senderRole,_that.senderId,_that.senderName,_that.body,_that.image,_that.readAt,_that.createdAt);case _:
   return null;
 
 }
@@ -4742,7 +5039,7 @@ return $default(_that.id,_that.orderId,_that.senderRole,_that.senderId,_that.sen
 @JsonSerializable()
 
 class _ApiChatMessage implements ApiChatMessage {
-  const _ApiChatMessage({required this.id, required this.orderId, @ChatSenderRoleConverter() required this.senderRole, this.senderId = '', this.senderName = '', required this.body, this.readAt, required this.createdAt});
+  const _ApiChatMessage({required this.id, required this.orderId, @ChatSenderRoleConverter() required this.senderRole, this.senderId = '', this.senderName = '', required this.body, this.image, this.readAt, required this.createdAt});
   factory _ApiChatMessage.fromJson(Map<String, dynamic> json) => _$ApiChatMessageFromJson(json);
 
 @override final  String id;
@@ -4750,7 +5047,10 @@ class _ApiChatMessage implements ApiChatMessage {
 @override@ChatSenderRoleConverter() final  ChatSenderRole senderRole;
 @override@JsonKey() final  String senderId;
 @override@JsonKey() final  String senderName;
+/// Isi teks; **kosong** untuk pesan gambar.
 @override final  String body;
+/// Terisi hanya pada pesan gambar — lihat [ApiChatImage].
+@override final  ApiChatImage? image;
 @override final  DateTime? readAt;
 @override final  DateTime createdAt;
 
@@ -4767,18 +5067,18 @@ Map<String, dynamic> toJson() {
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _ApiChatMessage&&(identical(other.id, id) || other.id == id)&&(identical(other.orderId, orderId) || other.orderId == orderId)&&(identical(other.senderRole, senderRole) || other.senderRole == senderRole)&&(identical(other.senderId, senderId) || other.senderId == senderId)&&(identical(other.senderName, senderName) || other.senderName == senderName)&&(identical(other.body, body) || other.body == body)&&(identical(other.readAt, readAt) || other.readAt == readAt)&&(identical(other.createdAt, createdAt) || other.createdAt == createdAt));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _ApiChatMessage&&(identical(other.id, id) || other.id == id)&&(identical(other.orderId, orderId) || other.orderId == orderId)&&(identical(other.senderRole, senderRole) || other.senderRole == senderRole)&&(identical(other.senderId, senderId) || other.senderId == senderId)&&(identical(other.senderName, senderName) || other.senderName == senderName)&&(identical(other.body, body) || other.body == body)&&(identical(other.image, image) || other.image == image)&&(identical(other.readAt, readAt) || other.readAt == readAt)&&(identical(other.createdAt, createdAt) || other.createdAt == createdAt));
 }
 
 @JsonKey(includeFromJson: false, includeToJson: false)
 @override
 int get hashCode {
-    return Object.hash(runtimeType,id,orderId,senderRole,senderId,senderName,body,readAt,createdAt);
+    return Object.hash(runtimeType,id,orderId,senderRole,senderId,senderName,body,image,readAt,createdAt);
 }
 
 @override
 String toString() {
-    return 'ApiChatMessage(id: $id, orderId: $orderId, senderRole: $senderRole, senderId: $senderId, senderName: $senderName, body: $body, readAt: $readAt, createdAt: $createdAt)';
+    return 'ApiChatMessage(id: $id, orderId: $orderId, senderRole: $senderRole, senderId: $senderId, senderName: $senderName, body: $body, image: $image, readAt: $readAt, createdAt: $createdAt)';
 }
 
 
@@ -4789,11 +5089,11 @@ abstract mixin class _$ApiChatMessageCopyWith<$Res> implements $ApiChatMessageCo
   factory _$ApiChatMessageCopyWith(_ApiChatMessage value, $Res Function(_ApiChatMessage) _then) = __$ApiChatMessageCopyWithImpl;
 @override @useResult
 $Res call({
- String id, String orderId,@ChatSenderRoleConverter() ChatSenderRole senderRole, String senderId, String senderName, String body, DateTime? readAt, DateTime createdAt
+ String id, String orderId,@ChatSenderRoleConverter() ChatSenderRole senderRole, String senderId, String senderName, String body, ApiChatImage? image, DateTime? readAt, DateTime createdAt
 });
 
 
-
+@override $ApiChatImageCopyWith<$Res>? get image;
 
 }
 /// @nodoc
@@ -4806,7 +5106,7 @@ class __$ApiChatMessageCopyWithImpl<$Res>
 
 /// Create a copy of ApiChatMessage
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? id = null,Object? orderId = null,Object? senderRole = null,Object? senderId = null,Object? senderName = null,Object? body = null,Object? readAt = freezed,Object? createdAt = null,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? id = null,Object? orderId = null,Object? senderRole = null,Object? senderId = null,Object? senderName = null,Object? body = null,Object? image = freezed,Object? readAt = freezed,Object? createdAt = null,}) {
   return _then(_ApiChatMessage(
 id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
 as String,orderId: null == orderId ? _self.orderId : orderId // ignore: cast_nullable_to_non_nullable
@@ -4814,13 +5114,26 @@ as String,senderRole: null == senderRole ? _self.senderRole : senderRole // igno
 as ChatSenderRole,senderId: null == senderId ? _self.senderId : senderId // ignore: cast_nullable_to_non_nullable
 as String,senderName: null == senderName ? _self.senderName : senderName // ignore: cast_nullable_to_non_nullable
 as String,body: null == body ? _self.body : body // ignore: cast_nullable_to_non_nullable
-as String,readAt: freezed == readAt ? _self.readAt : readAt // ignore: cast_nullable_to_non_nullable
+as String,image: freezed == image ? _self.image : image // ignore: cast_nullable_to_non_nullable
+as ApiChatImage?,readAt: freezed == readAt ? _self.readAt : readAt // ignore: cast_nullable_to_non_nullable
 as DateTime?,createdAt: null == createdAt ? _self.createdAt : createdAt // ignore: cast_nullable_to_non_nullable
 as DateTime,
   ));
 }
 
+/// Create a copy of ApiChatMessage
+/// with the given fields replaced by the non-null parameter values.
+@override
+@pragma('vm:prefer-inline')
+$ApiChatImageCopyWith<$Res>? get image {
+    if (_self.image == null) {
+    return null;
+  }
 
+  return $ApiChatImageCopyWith<$Res>(_self.image!, (value) {
+    return _then(_self.copyWith(image: value));
+  });
+}
 }
 
 

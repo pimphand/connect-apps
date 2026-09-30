@@ -40,61 +40,29 @@ class DriverTrackingScreen extends ConsumerWidget {
               vehicle: state.vehicle,
               vehicleBearing: state.bearing,
               showVehiclePulse: true,
+              // Saat pengantaran, rutenya sudah tetap: tanpa mode ikuti motor, kamera
+              // berhenti bergerak dan ikon motor berjalan keluar layar.
+              followVehicle: leg == RouteLeg.trip,
               // Beri ruang untuk kartu bawah supaya motor tidak tertutup.
               fitPadding: const EdgeInsets.fromLTRB(64, 150, 64, 340),
             ),
           ),
 
-          // Bar leg rute + status koneksi
+          // Judul leg rute. Tombol kembali ada **di dalam** bar ini (lihat [MapHeader]) —
+          // sebelumnya ia lapisan terpisah yang menimpa judul.
           Positioned(
-            top: MediaQuery.of(context).padding.top,
+            top: 0,
             left: 0,
             right: 0,
-            child: Container(
-              padding: const EdgeInsets.symmetric(
-                horizontal: AppSpacing.lg,
-                vertical: AppSpacing.md,
+            child: MapHeader(
+              title: routeLegLabel(leg),
+              subtitle: order?.code ?? orderId,
+              leading: Icon(
+                leg == RouteLeg.pickup ? Icons.my_location : Icons.place,
+                color: Colors.white,
+                size: 18,
               ),
-              color: AppColors.primaryDark,
-              child: Row(
-                children: [
-                  Icon(
-                    leg == RouteLeg.pickup ? Icons.my_location : Icons.place,
-                    color: Colors.white,
-                    size: 18,
-                  ),
-                  const SizedBox(width: AppSpacing.md),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          routeLegLabel(leg),
-                          style: const TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w700,
-                            color: Colors.white,
-                          ),
-                        ),
-                        Text(
-                          order?.code ?? orderId,
-                          style: const TextStyle(fontSize: 11, color: Colors.white70),
-                        ),
-                      ],
-                    ),
-                  ),
-                  RealtimeBadge(connection: state.connection),
-                ],
-              ),
-            ),
-          ),
-
-          Positioned(
-            top: MediaQuery.of(context).padding.top + AppSpacing.md,
-            left: AppSpacing.lg,
-            child: MapFloatingButton(
-              icon: Icons.arrow_back,
-              onPressed: () => context.go(AppRoutes.home),
+              onBack: () => context.go(AppRoutes.home),
             ),
           ),
 
@@ -339,7 +307,9 @@ class _TrackingBottomCard extends ConsumerWidget {
               ],
             ),
 
-          if (!finished && (order?.canCancel ?? false)) ...[
+          // `state.canCancel`, bukan `order?.canCancel` mentah: flag dari snapshot lama
+          // masih `true` setelah pengantaran dimulai (lihat [customerCanCancel]).
+          if (state.canCancel) ...[
             const SizedBox(height: AppSpacing.sm),
             TextButton(
               onPressed: () => showModalBottomSheet<void>(

@@ -315,4 +315,48 @@ void main() {
     expect(repository.routeFetches, 1);
     expect(started.controller.state.connection, RealtimeConnectionState.connected);
   });
+
+  test('pengantaran dimulai → pembatalan penumpang ditutup', () async {
+    final started = await _started(
+      _TrackingRepository(
+        snapshot: _snapshot(
+          status: OrderStatus.driverArrived,
+          leg: RouteLeg.pickup,
+          position: const ApiRoutePoint(lat: -8.5936, lng: 116.1548),
+        ),
+      ),
+    );
+    addTearDown(() {
+      started.controller.dispose();
+      return started.realtime.dispose();
+    });
+
+    // Snapshot `GET /orders/{id}` memuat `can_cancel: true` dan **tidak** diambil ulang
+    // saat status berubah lewat kanal — inilah yang dulu membuat tombol "Batalkan pesanan"
+    // tetap tampil selama pengantaran.
+    expect(started.controller.state.order?.canCancel, isTrue);
+    expect(started.controller.state.canCancel, isTrue);
+
+    // Server sudah memulai pengantaran sebelum event ini terkirim: snapshot berikutnya
+    // (dipicu ganti leg) juga sudah berstatus `trip_started`.
+    final repository = started.repository;
+    repository.snapshot = _snapshot(
+      status: OrderStatus.tripStarted,
+      leg: RouteLeg.trip,
+      position: const ApiRoutePoint(lat: -8.594, lng: 116.16),
+    );
+
+    started.realtime.emit(
+      const ChannelOrderStatusEvent(orderId: 'o-1', status: OrderStatus.tripStarted),
+    );
+    await _settle();
+    await _settle();
+
+    // Status 5 "Konfirmasi menuju tujuan": penumpang tidak bisa lagi membatalkan sendiri
+    // (server membalas 409 lewat `can_cancel`, tombolnya pun hilang).
+    expect(started.controller.state.status, OrderStatus.tripStarted);
+    expect(started.controller.state.canCancel, isFalse);
+    expect(customerCanCancel(OrderStatus.tripStarted), isFalse);
+    expect(customerCanCancel(OrderStatus.driverArrived), isTrue);
+  });
 }

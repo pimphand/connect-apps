@@ -22,6 +22,7 @@ import { businessError, conflict, notFound } from '@/lib/http/errors';
 import { enforceRateLimit } from '@/lib/http/rate-limit';
 import { buildPage, clampLimit, decodeCursor } from '@/lib/pagination';
 import {
+  CANCELLABLE_STATUSES,
   OFFERABLE_SERVICE_TYPES,
   canTransition,
   isAvailableOrder,
@@ -32,6 +33,7 @@ import {
 } from '@/types/orders';
 
 import { recordAudit } from './audit.service';
+import { sendDriverGreetingMessage } from './driver-greeting.service';
 import { chargeDriverPlatformFeeForCashOrder } from './driver-wallet.service';
 import {
   toOrderDTO,
@@ -560,6 +562,18 @@ async function loadNotes(orderId: string) {
 export interface TransitionOptions {
   note?: string | undefined;
   cancelReason?: string | undefined;
+  /**
+   * Status asal yang boleh berubah lewat panggilan ini. Kosong = seluruh transisi yang sah.
+   *
+   * Dipakai jalur yang aturannya lebih sempit daripada state machine umum — pembatalan oleh
+   * penumpang, misalnya: `trip_started → cancelled` sah untuk staf tetapi **tidak** untuk
+   * penumpang (`CANCELLABLE_STATUSES`). Tanpa batas ini, pembatalan yang sudah lolos
+   * pemeriksaan `can_cancel` lalu kalah balapan dengan konfirmasi penjemputan tetap menulis
+   * `cancelled`: statusnya dibaca ulang di sini, dan transisinya sendiri memang sah. Dengan
+   * batas ini, update-nya ikut gagal (`409 ORDER_STATUS_CHANGED`) — aturan penumpang jadi
+   * berlaku atomik, bukan hanya di pemeriksaan awal.
+   */
+  allowFrom?: readonly OrderStatus[] | undefined;
 }
 
 /**
@@ -593,7 +607,13 @@ export async function transitionOrder(
         ? { cancelReason: options.cancelReason ?? null, cancelledBy: actor.type, cancelledAt: now }
         : {}),
     })
-    .where(and(eq(orders.id, orderId), eq(orders.status, current.status)))
+    .where(
+      and(
+        eq(orders.id, orderId),
+        eq(orders.status, current.status),
+        options.allowFrom ? inArray(orders.status, options.allowFrom) : undefined,
+      ),
+    )
     .returning();
 
   const row = updated[0];
@@ -643,6 +663,9 @@ export async function cancelOrderByCustomer(input: {
   await transitionOrder(input.orderId, 'cancelled', { type: 'customer', id: input.userId }, {
     cancelReason: input.reason,
     note: `Dibatalkan penumpang: ${input.reason}`,
+    // Batas aturan penumpang ikut ke update-nya: kalau driver menyelesaikan penjemputan
+    // tepat di sela pemeriksaan di atas, pembatalan gagal — bukan ikut menulis `cancelled`.
+    allowFrom: CANCELLABLE_STATUSES,
   });
 
   return getCustomerOrderDetail(input.userId, input.orderId);
@@ -701,6 +724,12 @@ export async function assignDriverToOrder(input: {
   // Order ini sudah punya driver: keluarkan dari feed permintaan staf dan tawaran driver.
   await publishRequestRemoved(order.id, 'assigned');
   await publishOrderOfferRemoved(order.id);
+
+  // Driver berganti → penumpang menerima sapaan dari driver barunya. Kalau yang ditugaskan
+  // orang yang sama (menugaskan ulang order yang sudah dipegangnya), pesannya tidak diulang.
+  if (order.driverId !== driver.id) {
+    await sendDriverGreetingMessage({ orderId: order.id, driverId: driver.id });
+  }
 
   await recordAudit({
     staffUserId: input.staff.id,
@@ -868,6 +897,13 @@ export async function driverAcceptOrder(input: {
   // (termasuk feed driver yang bersangkutan, yang tidak perlu lagi melihat tawarannya).
   await publishRequestRemoved(order.id, 'assigned');
   await publishOrderOfferRemoved(order.id);
+
+  // Driver baru langsung menyapa: penumpang yang sedang menunggu tidak perlu menebak
+  // apakah ordernya benar-benar diambil. (Kalau ordernya sudah dipegang driver ini,
+  // tidak ada sapaan kedua.)
+  if (order.driverId !== driver.id) {
+    await sendDriverGreetingMessage({ orderId: order.id, driverId: driver.id });
+  }
 
   // Titik awal driver dibekukan di sini: rute driver → penumpang dipakai peta
   // penumpang apa adanya, jadi garisnya tidak berubah-ubah saat driver bergerak.

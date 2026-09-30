@@ -42,6 +42,8 @@ class RideMap extends StatefulWidget {
     this.mapController,
     this.interactive = true,
     this.autoFit = true,
+    this.followVehicle = false,
+    this.followZoom = 16,
     this.initialZoom = 15,
     this.routeColor = AppColors.primaryDark,
     this.fitPadding = const EdgeInsets.fromLTRB(56, 140, 56, 300),
@@ -73,6 +75,18 @@ class RideMap extends StatefulWidget {
 
   /// Sesuaikan kamera otomatis saat rute/titik berubah.
   final bool autoFit;
+
+  /// Pusatkan kamera ke ikon motor setiap posisinya berubah.
+  ///
+  /// Dibutuhkan saat **pengantaran**: geometri leg `trip` dibekukan dari titik jemput
+  /// (`warmOrderRoute`), jadi tanda tangan konten tidak pernah berubah lagi — [autoFit]
+  /// berhenti menyentuh kamera dan motor pelan-pelan berjalan keluar layar. Dengan mode
+  /// ini justru petanya yang mengikuti motor.
+  final bool followVehicle;
+
+  /// Zoom yang dipakai saat [followVehicle] aktif.
+  final double followZoom;
+
   final double initialZoom;
   final Color routeColor;
   final EdgeInsets fitPadding;
@@ -112,6 +126,12 @@ class RideMapState extends State<RideMap> with SingleTickerProviderStateMixin {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       widget.onMapReady?.call(_controller);
+
+      if (widget.followVehicle && _to != null) {
+        centerOnVehicle();
+        return;
+      }
+
       if (widget.autoFit) fitToContent(animate: false);
     });
   }
@@ -125,7 +145,9 @@ class RideMapState extends State<RideMap> with SingleTickerProviderStateMixin {
     }
 
     final target = widget.vehicle;
-    if (target != null && !_samePoint(target, _to)) {
+    final moved = target != null && !_samePoint(target, _to);
+
+    if (moved) {
       // Mulai interpolasi dari posisi yang sedang tampil, bukan dari data lama.
       _from = _snapshot ?? _to ?? target;
       _to = target;
@@ -149,8 +171,17 @@ class RideMapState extends State<RideMap> with SingleTickerProviderStateMixin {
       _vehicle.forward(from: 0);
     }
 
-    if (widget.autoFit &&
-        _contentSignature(widget) != _contentSignature(oldWidget)) {
+    if (!widget.autoFit) return;
+
+    // Mode ikuti motor: kamera hanya digerakkan posisi motor. Saat mode ini baru
+    // dimatikan (leg berganti, mis. pengantaran selesai) rute baru tetap perlu dipasang.
+    final followChanged = widget.followVehicle != oldWidget.followVehicle;
+    if (widget.followVehicle) {
+      if (moved || followChanged) centerOnVehicle();
+      return;
+    }
+
+    if (followChanged || _contentSignature(widget) != _contentSignature(oldWidget)) {
       fitToContent();
     }
   }
@@ -192,6 +223,24 @@ class RideMapState extends State<RideMap> with SingleTickerProviderStateMixin {
         widget.currentLocation != null ||
         widget.fallbackCenter != null;
     return known ? widget.initialZoom : kUnknownLocationZoom;
+  }
+
+  /// Menjadikan motor pusat pandangan — tapi tetap di tengah area peta yang **tidak**
+  /// tertutup kartu bawah, karena [RideMap.fitPadding] dipakai sebagai bingkai layar.
+  ///
+  /// `CameraFit.coordinates` dengan satu titik memang menghasilkan zoom maksimum, jadi
+  /// [RideMap.followZoom] yang menahannya di skala jalan, bukan skala genteng.
+  void centerOnVehicle() {
+    final vehicle = _to;
+    if (vehicle == null) return;
+
+    _controller.fitCamera(
+      CameraFit.coordinates(
+        coordinates: [LatLng(vehicle.lat, vehicle.lng)],
+        padding: widget.fitPadding,
+        maxZoom: widget.followZoom,
+      ),
+    );
   }
 
   /// Menggambar ulang kamera supaya seluruh konten (rute + titik) terlihat.

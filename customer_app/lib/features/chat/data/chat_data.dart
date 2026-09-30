@@ -1,9 +1,14 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../app/config/app_config.dart';
+import '../../../core/media/chat_image.dart';
 import '../../../core/models/api_models.dart';
 import '../../../core/models/models.dart';
+import '../../../core/network/api_client.dart';
 import '../../../core/network/api_exception.dart';
 import '../../../core/realtime/realtime_service.dart';
 import '../../../core/repositories/booking_repository.dart';
@@ -25,6 +30,55 @@ const chatWindowLimit = 50;
 /// Server membalas `has_more` kalau selisihnya lebih banyak dari `limit`; tanpa batas ini
 /// klien bisa berputar tanpa henti kalau jawabannya tidak pernah menyusut.
 const _gapFillMaxRounds = 5;
+
+/// Cara memuat berkas gambar satu pesan.
+///
+/// Ada dua bentuk `url` yang mungkin datang dari server, dan keduanya sengaja diselesaikan di
+/// satu tempat: di produksi URL-nya absolut (bucket publik R2 — dimuat langsung oleh
+/// `Image.network`), sedangkan saat dev ia berupa jalur relatif `/api/v1/...` karena objeknya
+/// baru ada di R2 lokal, sehingga gambar harus diminta lewat API — dan itu butuh bearer token
+/// yang sama dengan request lain. Tanpa pemisahan ini, gambar akan tampak rusak hanya di dev.
+class ChatImageRequest {
+  const ChatImageRequest({required this.url, this.headers});
+
+  final String url;
+  final Map<String, String>? headers;
+}
+
+ChatImageRequest resolveChatImage(ApiClient client, String url) {
+  if (url.startsWith('data:') || url.startsWith('http')) {
+    return ChatImageRequest(url: url);
+  }
+
+  final token = client.tokenStore.accessToken;
+
+  return ChatImageRequest(
+    url: '${AppConfig.apiBaseUrl}$url',
+    headers: token == null || token.isEmpty
+        ? null
+        : {'Authorization': 'Bearer $token'},
+  );
+}
+
+/// Byte gambar untuk `data:` URI (mode mock), atau `null` untuk URL biasa.
+///
+/// `Image.network` tidak bisa membaca `data:` URI, jadi mode mock — yang tidak punya server
+/// tempat menyimpan berkas — perlu jalur sendiri agar gambarnya tetap tampil.
+Uint8List? chatImageInlineBytes(String url) {
+  final separator = url.indexOf(',');
+  if (!url.startsWith('data:') || separator < 0) return null;
+
+  try {
+    return base64Decode(url.substring(separator + 1));
+  } on FormatException {
+    return null;
+  }
+}
+
+final chatImageRequestProvider = Provider<ChatImageRequest Function(String)>((ref) {
+  final client = ref.watch(apiClientProvider);
+  return (url) => resolveChatImage(client, url);
+});
 
 /// Apakah percakapan sudah punya lawan bicara?
 ///
@@ -106,6 +160,7 @@ class ChatState {
     this.loading = true,
     this.loadingOlder = false,
     this.sending = false,
+    this.pendingImage,
     this.hasMoreOlder = false,
     this.olderCursor,
     this.connection = RealtimeConnectionState.idle,
@@ -123,6 +178,14 @@ class ChatState {
   final bool loading;
   final bool loadingOlder;
   final bool sending;
+
+  /// Byte gambar yang **sedang diunggah**, dipakai layar sebagai pratinjau.
+  ///
+  /// Ada supaya pengguna melihat gambarnya seketika, bukan layar diam selama unggahan
+  /// berjalan. Begitu server menjawab, pratinjau ini dilepas dan digantikan pesan aslinya —
+  /// termasuk salinannya yang datang lewat kanal realtime.
+  final Uint8List? pendingImage;
+
   final bool hasMoreOlder;
   final String? olderCursor;
   final RealtimeConnectionState connection;
@@ -160,6 +223,8 @@ class ChatState {
     bool? loading,
     bool? loadingOlder,
     bool? sending,
+    Uint8List? pendingImage,
+    bool clearPendingImage = false,
     bool? hasMoreOlder,
     String? olderCursor,
     bool clearOlderCursor = false,
@@ -174,6 +239,7 @@ class ChatState {
       loading: loading ?? this.loading,
       loadingOlder: loadingOlder ?? this.loadingOlder,
       sending: sending ?? this.sending,
+      pendingImage: clearPendingImage ? null : (pendingImage ?? this.pendingImage),
       hasMoreOlder: hasMoreOlder ?? this.hasMoreOlder,
       olderCursor: clearOlderCursor ? null : (olderCursor ?? this.olderCursor),
       connection: connection ?? this.connection,
@@ -325,6 +391,47 @@ class ChatController extends StateNotifier<ChatState> {
       // `CHAT_CLOSED` bisa datang kalau perjalanan selesai di sisi lain sementara layar
       // masih terbuka: sekaligus segarkan status supaya kotak pesannya ikut menutup.
       state = state.copyWith(sending: false, errorMessage: error.message);
+      if (error.code == 'CHAT_CLOSED') await _loadOrder();
+      return false;
+    }
+  }
+
+  /// Mengunggah satu gambar dan mengirimnya sebagai pesan.
+  ///
+  /// Mengembalikan `true` kalau server menerimanya. Aturan boleh-tidaknya mengirim gambar
+  /// sama dengan pesan teks (`canSend`), jadi tidak ada keadaan yang hanya berlaku di sini —
+  /// yang ditambahkan hanya pratinjau lokal selama unggahan berjalan.
+  Future<bool> sendImage(PickedChatImage image) async {
+    if (state.sending || !state.canSend) return false;
+
+    state = state.copyWith(sending: true, pendingImage: image.bytes, clearError: true);
+
+    try {
+      final message = await _repository.sendOrderImageMessage(
+        orderId,
+        bytes: image.bytes,
+        filename: image.filename,
+        contentType: image.mimeType,
+      );
+
+      if (!mounted) return false;
+
+      state = state.copyWith(
+        messages: mergeChatMessage(state.messages, message),
+        sending: false,
+        clearPendingImage: true,
+      );
+      return true;
+    } on ApiException catch (error) {
+      if (!mounted) return false;
+
+      // Pratinjau ikut dilepas supaya tidak terlihat seperti pesan yang benar-benar terkirim;
+      // kegagalannya dilaporkan lewat jalur yang sama dengan pesan teks (`errorMessage`).
+      state = state.copyWith(
+        sending: false,
+        clearPendingImage: true,
+        errorMessage: error.message,
+      );
       if (error.code == 'CHAT_CLOSED') await _loadOrder();
       return false;
     }

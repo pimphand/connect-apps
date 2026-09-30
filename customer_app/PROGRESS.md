@@ -1,6 +1,6 @@
 # Progres — Connect Customer App (Flutter)
 
-> Terakhir diperbarui: 29 Sep 2026
+> Terakhir diperbarui: 30 Sep 2026
 > Sumber spesifikasi: `docs/flutter_customer_app_prompt.md`
 > Backend: worker `connect-admin` (`admin_api`, Astro 7 + Cloudflare Workers) —
 > https://connect-admin.faisaldwiki69.workers.dev
@@ -24,6 +24,8 @@
 | C11 | **Chat penumpang ↔ driver** (kanal order yang sama) | ✅ Selesai | `features/chat/**`, rute `/order/:id/chat`, tombol Chat di layar pelacakan; `test/chat_test.dart` (15 test); kontrak server di `docs/chat_api.md` |
 | C10 | Klien web bisa memakai API (CORS di worker) | ✅ Selesai | `docs/cors_web_clients.md`; worker versi `417d12d3`; `scripts/check-cors.ts` **19 PASS** |
 | C12 | **Ikon motor di peta penumpang ikut bergerak** saat posisi driver mengalir | ✅ Selesai | `test/tracking_location_test.dart` (4 test); guard interpolasi di `core/maps/ride_map.dart`; `core/realtime/realtime_service.dart` + `order_tracking_data.dart` |
+| C13 | **Peta mengikuti motor saat pengantaran** + header peta dirapikan (tanpa tumpang tindih, tanpa label realtime) | ✅ Selesai | `followVehicle`/`centerOnVehicle()` di `core/maps/ride_map.dart`; widget bersama `core/widgets/map_header.dart`; `test/map_follow_vehicle_test.dart` (3 test) + `test/map_header_test.dart` (3 test) |
+| C14 | **Pembatalan ditutup begitu pengantaran dimulai** (status 5, `trip_started`) | ✅ Selesai | `customerCanCancel()` + `OrderTrackingState.canCancel` di `features/order/data/order_tracking_data.dart`, dipakai layar pelacakan/pencarian/detail; `test/tracking_location_test.dart` (+1 test). Validasi server sudah ada: `CANCELLABLE_STATUSES` + `409 ORDER_INVALID_STATUS` |
 
 ## Alur yang sudah tersambung ke API
 
@@ -136,22 +138,44 @@
    membatasi tingginya, dan menaruh **kolom alasan + tombol konfirmasi di luar
    area gulir** (hanya daftar alasan yang digulir). Hasilnya teks yang diketik dan
    tombol konfirmasi selalu terlihat di atas papan ketik, tanpa perlu menggulir.
+16. **Gambar chat dikompres di perangkat, bukan di server.** `flutter_image_compress`
+    menulis **WebP kualitas 70%**, sisi terpanjang 1600 px, lalu hasilnya diunggah sebagai
+    `multipart/form-data` (`image_picker` → `core/media/chat_image.dart`). Perangkat yang
+    encoder WebP-nya bermasalah mengirim JPEG dengan kualitas sama — server menerima
+    keduanya. Angkanya dipilih setelah diukur: menambah plugin ini ke APK release hanya
+    menambah **±14 KB** (lihat Temuan 19), sementara memindahkan kompresi ke Worker tidak
+    mungkin di plan Free (batas CPU 10 ms/request) dan berisiko kena batas memori 128 MB
+    untuk foto 12 MP.
+17. **URL gambar diselesaikan di satu tempat, bukan di widget.** Server mengembalikan URL
+    absolut (bucket publik) di produksi dan jalur relatif `/api/v1/...` saat dev — yang
+    terakhir butuh bearer token, karena itulah satu-satunya cara gambar tersedia waktu
+    objeknya baru ada di R2 lokal. `resolveChatImage()` di `features/chat/data/chat_data.dart`
+    yang tahu bedanya; widget cukup bertanya. Mode mock memakai `data:` URI (tidak ada server
+    tempat menyimpan berkas), jadi layar chat tetap utuh saat dijalankan offline.
+18. **Pratinjau lokal selama unggahan, bukan layar diam.** `ChatState.pendingImage`
+    menampilkan gambar yang barusan dipilih dengan penanda progres; begitu server menjawab
+    ia dilepas dan digantikan pesan aslinya (termasuk salinan yang datang lewat kanal).
+    Kalau gagal, pratinjaunya ikut hilang supaya tidak terlihat seperti terkirim.
 
 ## Hasil verifikasi terakhir
 
 | Perintah | Hasil |
 | --- | --- |
 | `flutter pub add flutter_map latlong2 web_socket_channel intl` | ✅ `flutter_map 8.3.2`, `latlong2 0.10.1`, `web_socket_channel 3.0.3` |
+| `flutter build apk --release` (setelah `-dontwarn com.google.android.play.core.**`) | ✅ **58,9 MB** (universal, 4 ABI) — sebelumnya build release **gagal** di R8 (Temuan 19) |
+| Ukur dampak `image_picker` + `flutter_image_compress` | ✅ `+53 KB` (picker) dan `+14 KB` (kompresor) pada APK release: dex terkompresi tumbuh 13.646 B dan berkasnya sendiri +233 B karena padding blok tanda tangan ikut menyusut. `commons-io` & `androidx.heifwriter` di-strip R8; hanya `ExifInterface` dan jalur kompresi yang tersisa |
+| `flutter test test/chat_test.dart` | ✅ **24 lulus** (8 baru): URL absolut dipakai apa adanya, jalur relatif + bearer token, tanpa token tanpa header, `data:` URI dibaca sebagai byte, gambar terkirim lewat repository & pratinjau dilepas, pratinjau ada **selama** unggahan lalu hilang, tanpa lawan bicara tidak dikirim, tombol lampiran menawarkan galeri/kamera, dan pesan bergambar digambar sebagai gambar |
 | `dart run build_runner build` | ✅ `api_models.freezed.dart` + `api_models.g.dart` (field snake_case) |
 | `flutter analyze` | ✅ **No issues found** |
 | `flutter build web` | ✅ sukses (`build/web`) — seluruh app + dependency peta baru terkompilasi |
-| `flutter test` | ✅ **60 lulus**, 4 dilewati (uji live, butuh opt-in) — termasuk `tracking_location_test.dart` (4: event menggeser `vehicle`, posisi tetap bergerak saat `progress` server `null`, ganti leg hanya mengambil geometri 1×, sambung ulang membuat 1 snapshot per sambungan), `chat_test.dart` (15: parser `chat.message`/`chat.read` + payload tak dikenal diabaikan, penggabungan tanpa duplikat, tanda dibaca, aturan kapan boleh menulis, satu socket dibagi dua penyimak, dan 5 uji widget layar chat: riwayat + centang dibaca, kirim tanpa duplikat, `?after=` saat menyambung ulang, baca-saja setelah selesai, kotak pesan hilang sebelum ada driver), `booking_default_pickup_test.dart` (4: GPS→jemput, izin ditolak, tarif, pilihan manual tidak ditimpa), `cancellation_sheet_keyboard_test.dart` (3), `home_current_location_test.dart` (3: label lokasi, izin ditolak, satu pembacaan GPS untuk beranda+booking), `map_current_location_test.dart` (3: peta berpusat di posisi perangkat, tidak ada kota bawaan, posisi tak diketahui), `location_permission_config_test.dart` (3: deklarasi izin Android/iOS/macOS), dan `promo_screen_test.dart` (4: voucher tanpa tarif, nominal diskon saat tarif diketahui, daftar kosong, pesan error server) |
+| `flutter test` | ✅ **76 lulus**, 5 dilewati (uji live, butuh opt-in) — termasuk `map_follow_vehicle_test.dart` (3: pandangan dipusatkan ke motor saat `followVehicle`, posisi berikutnya tetap diikuti, dan tanpa mode itu kamera kembali memasang seluruh rute) dan `map_header_test.dart` (3: satu baris judul/subjudul/tombol kembali, tombol tidak menimpa judul, tidak ada label realtime), `tracking_location_test.dart` (5: event menggeser `vehicle`, posisi tetap bergerak saat `progress` server `null`, ganti leg hanya mengambil geometri 1×, sambung ulang membuat 1 snapshot per sambungan, pembatalan ditutup saat `trip_started` datang dari kanal), `chat_test.dart` (24: parser `chat.message`/`chat.read` + payload tak dikenal diabaikan, penggabungan tanpa duplikat, tanda dibaca, aturan kapan boleh menulis, satu socket dibagi dua penyimak, penyelesaian URL gambar (absolut/relatif+token/`data:`), pengiriman gambar + daur hidup pratinjau, dan 7 uji widget layar chat: riwayat + centang dibaca, kirim tanpa duplikat, `?after=` saat menyambung ulang, baca-saja setelah selesai, kotak pesan hilang sebelum ada driver, tombol lampiran, dan pesan bergambar), `booking_default_pickup_test.dart` (4: GPS→jemput, izin ditolak, tarif, pilihan manual tidak ditimpa), `cancellation_sheet_keyboard_test.dart` (3), `home_current_location_test.dart` (3: label lokasi, izin ditolak, satu pembacaan GPS untuk beranda+booking), `map_current_location_test.dart` (3: peta berpusat di posisi perangkat, tidak ada kota bawaan, posisi tak diketahui), `location_permission_config_test.dart` (3: deklarasi izin Android/iOS/macOS), dan `promo_screen_test.dart` (4: voucher tanpa tarif, nominal diskon saat tarif diketahui, daftar kosong, pesan error server) |
 | Uji live `GET /api/v1/vouchers/available` | ✅ tanpa `fare` → `200` + `discount: null` (voucher `min_fare` 25.000 tetap tampil); `?fare=25000` → `200` + `discount: 3750`; tanpa token → `401` |
 | Uji geometry papan ketik (viewport 400×800, `tester.view.viewInsets = 300`) | ✅ kolom alasan & tombol konfirmasi berakhir di y ≤ 500 (batas papan ketik); tanpa perbaikan keduanya berada di y ≈ 800/784 |
 | `CONNECT_LIVE_API=1 flutter test test/live_api_smoke_test.dart` | ✅ **4 lulus** terhadap worker produksi — login `ayu@example.com`, `GET /me`, metode bayar, voucher, estimasi tarif, buat order (`ORD-…`, status `pending`), `track` (leg `trip`, blok `channel` protokol 1), tiket kanal (`wss://…`), **chat** (`GET /messages` → daftar kosong; `POST /messages` ditolak `409 ORDER_DRIVER_NOT_ASSIGNED` karena order uji belum punya driver), **daftar akun baru + penolakan email duplikat**, lalu **membatalkan order uji** dan membaca riwayat dengan paginasi |
 | `BASE_URL=… bun run scripts/check-cors.ts` (di `admin_api`) | ✅ **19 PASS** — preflight lengkap, origin asing tanpa header CORS, `POST` lintas origin diizinkan hanya untuk allowlist, `403` untuk origin asing, kanal WebSocket menolak origin asing & menerima `localhost` |
 | `CONNECT_LIVE_API=1 flutter test test/live_realtime_test.dart` | ✅ **1 lulus** memakai `WebSocketRealtimeService` aplikasi sendiri terhadap worker produksi: `disconnected → connecting → connected` lalu menerima `ChannelReadyEvent` (protokol 1, heartbeat 30 dtk) |
 | `BASE_URL=… bun run scripts/check-realtime-channel.ts` (di `admin_api`, worker `f7d44df9`) | ✅ seluruh 9 bagian lolos, termasuk `driver.location` dua arah dengan `progress` pada leg `pickup` & `trip` — bukti posisi driver benar-benar mengalir ke penumpang |
+| `flutter test test/map_follow_vehicle_test.dart test/map_header_test.dart` | ✅ 6 lulus — kamera mengikuti motor (jarak pusat pandangan ke motor < 600 m pada zoom ikuti 16, sedangkan tanpa mode itu rute 5 km dipasang penuh di zoom < 15) dan tata letak header baru |
 
 ## Temuan penting
 
@@ -259,6 +283,49 @@
     antara **kanal mati** dan **data tidak ada**. Alat pembedanya sudah ada dan murah —
     `test/live_realtime_test.dart` membuktikan kanal hidup dengan klien aplikasi sendiri;
     kalau uji itu hijau sedangkan ikon diam, masalahnya di sumber data, bukan di socket.
+
+19. **Leg `trip` dibekukan server, jadi kamera peta harus mengikuti motor.** Geometri rute
+    hanya dihitung ulang saat leg berganti: leg `pickup` dibekukan dari posisi driver saat
+    order di-ACC, leg `trip` dari titik jemput (`warmOrderRoute`). Artinya tanda tangan
+    konten yang dipakai `RideMap` untuk `autoFit` **berhenti berubah** begitu pengantaran
+    dimulai — kamera diam di tempat sementara ikon motor pelan-pelan berjalan keluar layar.
+    Perbaikannya bukan menambah pemanggilan `fitCamera` (itu me-zoom ulang seluruh rute
+    setiap posisi masuk), melainkan mode khusus `followVehicle` di `core/maps/ride_map.dart`:
+    kamera dipusatkan ke motor, zoom ditahan `followZoom` (16) supaya tetap skala jalan, dan
+    `fitPadding` dipakai sebagai bingkai sehingga motor berhenti di tengah area yang tidak
+    tertutup kartu bawah. Dikunci `test/map_follow_vehicle_test.dart`.
+
+20. **Header peta tidak boleh disusun sebagai lapisan terpisah.** Dua layar peta dulu
+    menaruh bar di `top: padding.top` lalu tombol kembali sebagai `Positioned` lain di
+    `padding.top + AppSpacing.md` — tombolnya duduk di atas judulnya sendiri. Sekarang ada
+    `core/widgets/map_header.dart` yang menyatukan tombol kembali, judul, subjudul, dan satu
+    slot aksi; layar berikutnya tidak bisa mengulang kesalahan yang sama
+    (`test/map_header_test.dart`). Indikator "Realtime" di header ikut dihapus: saat kanal
+    sehat, penumpang tidak perlu tahu soal socket, dan kegagalan sambungan sudah tampil
+    sebagai pesan kesalahan di kartu bawah.
+
+21. **`can_cancel` dari server bisa basi di layar yang hidup lama.** Flag itu ikut snapshot
+    `GET /orders/{id}`, dan snapshot **tidak** diambil ulang saat status berubah lewat kanal —
+    layar pelacakan hanya menyalin status baru ke objek order yang sudah dipegang. Akibatnya
+    order yang disetujui `can_cancel: true` saat masih dijemput tetap `true` selama pengantaran,
+    jadi tombol "Batalkan pesanan" masih tampil padahal server pasti menolaknya
+    (`409 ORDER_INVALID_STATUS`, karena `trip_started` bukan bagian `CANCELLABLE_STATUSES`).
+    Aturan statusnya sekarang ada juga di klien (`customerCanCancel`) dan digabung dengan flag
+    server di `OrderTrackingState.canCancel`; layar detail/pencarian memakai aturan yang sama.
+    Pelajaran: flag yang dikirim server untuk **satu** keadaan tidak boleh dipakai sebagai
+    kebenaran abadi di klien yang menyalin status dari kanal.
+22. **APK release proyek ini memang belum bisa dibangun sebelum fitur ini.** `flutter build
+    apk --release` gagal di `:app:minifyReleaseWithR8` dengan "Compilation failed to
+    complete", dan pesan aslinya baru terlihat dengan `grep -B 40` pada output Gradle:
+    R8 menolak kelas-kelas `com.google.android.play.core.*` yang direferensikan *Flutter
+    embedding* (deferred components) tetapi tidak ada di classpath aplikasi. Di AGP 8+, kelas
+    yang hilang adalah **error**, bukan peringatan seperti dulu — jadi proyek yang tidak
+    pernah menambahkan `-dontwarn`-nya akan gagal begitu plugin Flutter-nya naik versi.
+    Perbaikannya satu baris: `-dontwarn com.google.android.play.core.**` di
+    `android/app/proguard-rules.pro` (isinya persis `missing_rules.txt` yang dihasilkan AGP).
+    Efek sampingnya menguntungkan: karena R8 memang aktif, `commons-io` dan
+    `androidx.heifwriter` yang dibawa `flutter_image_compress` ikut dibuang — itulah sebabnya
+    pluginnya hanya menambah ±14 KB, bukan ratusan KB seperti dugaan awal.
 
 ## Celah / langkah berikutnya
 

@@ -20,6 +20,25 @@ RouteLeg routeLegForStatus(OrderStatus status) => switch (status) {
   OrderStatus.tripStarted || OrderStatus.completed || OrderStatus.cancelled => RouteLeg.trip,
 };
 
+/// Status yang boleh dibatalkan penumpang **sendiri** — cerminan `CANCELLABLE_STATUSES`
+/// di backend (`admin_api/src/types/orders.ts`).
+///
+/// Kenapa perlu ada di klien walau server sudah mengirim `can_cancel`: flag itu ikut
+/// snapshot order (`GET /orders/{id}`), dan snapshot **tidak diambil ulang** saat status
+/// berubah lewat kanal — layar pelacakan hanya menyalin status baru ke objek order yang
+/// sudah dipegang. Jadi `can_cancel: true` dari saat order masih dijemput tetap `true`
+/// ketika pengantaran sudah berjalan, dan tombol "Batalkan pesanan" ikut masih tampil.
+/// Aturannya di sini menutup celah itu; pembatalannya sendiri tetap divalidasi server
+/// (`409 ORDER_INVALID_STATUS`).
+bool customerCanCancel(OrderStatus status) => switch (status) {
+  OrderStatus.pending ||
+  OrderStatus.searchingDriver ||
+  OrderStatus.driverAssigned ||
+  OrderStatus.driverArriving ||
+  OrderStatus.driverArrived => true,
+  OrderStatus.tripStarted || OrderStatus.completed || OrderStatus.cancelled => false,
+};
+
 class OrderTrackingState {
   const OrderTrackingState({
     this.order,
@@ -76,6 +95,10 @@ class OrderTrackingState {
 
   bool get isFinished =>
       status == OrderStatus.completed || status == OrderStatus.cancelled;
+
+  /// Boleh dibatalkan penumpang **sekarang**: kata server (`can_cancel`) digabung status
+  /// terbaru, karena flag itu tidak ikut berubah saat status datang dari kanal.
+  bool get canCancel => (order?.canCancel ?? false) && customerCanCancel(status);
 
   bool get isOngoing => !isFinished;
 

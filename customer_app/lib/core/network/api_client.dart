@@ -116,6 +116,32 @@ class ApiClient {
     );
   }
 
+  /// Mengunggah satu berkas sebagai `multipart/form-data` (dipakai gambar chat).
+  ///
+  /// Nama field dan nama berkas dikirim apa adanya karena server **tidak** mempercayai
+  /// keduanya untuk menentukan format: yang menentukan adalah pembacaan kepala berkas di sisi
+  /// server (`admin_api/src/lib/image.ts`). `contentType` di sini hanya membantu alat bantu
+  /// jaringan saat membaca lalu lintasnya.
+  Future<Map<String, dynamic>> postMultipart(
+    String path, {
+    required String field,
+    required List<int> bytes,
+    required String filename,
+    String? contentType,
+  }) async {
+    final form = FormData.fromMap({
+      field: MultipartFile.fromBytes(
+        bytes,
+        filename: filename,
+        contentType: contentType == null
+            ? null
+            : DioMediaType.parse(contentType),
+      ),
+    });
+
+    return (await _send(() => _dio.post<dynamic>(path, data: form))).asMap();
+  }
+
   Map<String, String>? _idempotencyHeader(String? key) =>
       key == null ? null : {'Idempotency-Key': key};
 

@@ -1,4 +1,7 @@
 ---
+// Gaya Leaflet dimuat di halaman, bukan di dalam komponen island: island `client:only`
+// tidak menautkan CSS dari dalam dirinya (lihat catatan di `components/maps/RouteMap.vue`).
+import 'leaflet/dist/leaflet.css';
 import EmptyState from '@/components/dashboard/EmptyState.astro';
 import ErrorState from '@/components/dashboard/ErrorState.astro';
 import FlashMessage from '@/components/dashboard/FlashMessage.astro';
@@ -6,10 +9,12 @@ import PageHeader from '@/components/dashboard/PageHeader.astro';
 import CancelOrderDialog from '@/components/orders/CancelOrderDialog.vue';
 import AssignDriverDialog from '@/components/orders/AssignDriverDialog.vue';
 import OrderStatusBadge from '@/components/orders/OrderStatusBadge.vue';
+import RouteMap from '@/components/maps/RouteMap.vue';
 import DashboardLayout from '@/layouts/DashboardLayout.astro';
 import { hasPermission, assertPermission } from '@/lib/auth/rbac';
 import { formatAppDateTime } from '@/lib/datetime';
 import { isAppError } from '@/lib/http/errors';
+import { logger } from '@/lib/logging';
 import { formatRupiah } from '@/lib/money';
 import {
   ACTOR_TYPE_LABELS,
@@ -18,7 +23,9 @@ import {
   DRIVER_STATUS_LABELS,
 } from '@/lib/order-status';
 import { orderIdParamSchema } from '@/schemas/orders';
+import { listOrderMessagesForStaff } from '@/server/chat.service';
 import { getOrderDetail } from '@/server/order.service';
+import { getOrderRouteSnapshot } from '@/server/route.service';
 
 export const prerender = false;
 
@@ -29,7 +36,36 @@ assertPermission(staff.role, 'order:read');
 
 const parsedParams = orderIdParamSchema.safeParse(Astro.params);
 let order: Awaited<ReturnType<typeof getOrderDetail>> | null = null;
+let route: Awaited<ReturnType<typeof getOrderRouteSnapshot>> = null;
+let chat: Awaited<ReturnType<typeof listOrderMessagesForStaff>> | null = null;
 let loadError: string | null = null;
+
+let routeError: string | null = null;
+let chatError: string | null = null;
+
+/**
+ * Satu bagian halaman gagal dimuat → nilai kosong + pesan yang bisa ditampilkan.
+ *
+ * Galat tak terduga sengaja **tidak** ditampilkan apa adanya ke staf: pesannya bisa memuat
+ * potongan query dan nama kolom, dan itu bukan hal yang berguna di layar. Yang tampil pesan
+ * umum; yang sebenarnya dicatat ke log supaya tetap bisa ditelusuri.
+ */
+function unwrap<T>(
+  section: string,
+  result: PromiseSettledResult<T>,
+): { value: T | null; error: string | null } {
+  if (result.status === 'fulfilled') return { value: result.value, error: null };
+
+  if (isAppError(result.reason)) return { value: null, error: result.reason.message };
+
+  logger.error('order_detail_section_failed', {
+    section,
+    order_id: parsedParams.success ? parsedParams.data.id : undefined,
+    error: result.reason instanceof Error ? result.reason.message : String(result.reason),
+  });
+
+  return { value: null, error: `Bagian ${section} gagal dimuat. Detailnya tercatat di log server.` };
+}
 
 if (!parsedParams.success) {
   loadError = 'ID order tidak valid.';
@@ -40,18 +76,59 @@ if (!parsedParams.success) {
     if (!isAppError(error)) throw error;
     loadError = error.message;
   }
+
+  if (order) {
+    // Peta dan percakapan dimuat terpisah dari detail order **dan** satu sama lain: ketiganya
+    // bagian dari halaman ini, bukan syarat keberadaannya. Satu bagian yang gagal — mis.
+    // migrasi lampiran gambar belum diterapkan di database — tidak boleh menyembunyikan
+    // ordernya, sebab justru saat ada masalah halaman inilah yang dibutuhkan tim ops.
+    const [routeResult, chatResult] = await Promise.allSettled([
+      getOrderRouteSnapshot(parsedParams.data.id),
+      listOrderMessagesForStaff({ orderId: parsedParams.data.id }),
+    ]);
+
+    ({ value: route, error: routeError } = unwrap('peta', routeResult));
+    ({ value: chat, error: chatError } = unwrap('percakapan', chatResult));
+  }
 }
 
 const canAssign = hasPermission(staff.role, 'order:assign');
 const canCancel = hasPermission(staff.role, 'order:cancel');
 const canNote = hasPermission(staff.role, 'order:note');
 const actionUrl = order ? `/api/dashboard/orders/${order.id}` : '';
+
+/**
+ * Titik tengah peta untuk order yang rutenya belum pernah dihitung: di antara jemput dan
+ * tujuan. Kalau rutenya ada, komponen peta sendiri yang menyesuaikan lewat `fitBounds`, dan
+ * titik ini hanya dipakai sesaat sebelum gambar pertamanya muncul.
+ */
+function mapCenter(
+  snapshot: Awaited<ReturnType<typeof getOrderRouteSnapshot>>,
+  detail: Awaited<ReturnType<typeof getOrderDetail>>,
+) {
+  return (
+    snapshot?.driver ?? {
+      lat: (detail.pickup.lat + detail.drop.lat) / 2,
+      lng: (detail.pickup.lng + detail.drop.lng) / 2,
+    }
+  );
+}
+
+/** "2,3 km · 7 menit" dari geometri tersimpan; garis miring kalau rutenya belum dihitung. */
+function routeSummary(snapshot: Awaited<ReturnType<typeof getOrderRouteSnapshot>>): string | null {
+  if (!snapshot?.points) return null;
+
+  const km = ((snapshot.distance_meters ?? 0) / 1000).toFixed(1);
+  const minutes = Math.max(1, Math.round((snapshot.duration_seconds ?? 0) / 60));
+
+  return `${km} km · ${minutes} menit`;
+}
 ---
 
 <DashboardLayout title={order ? `Order ${order.code}` : 'Order'}>
   <PageHeader
     title={order ? `Order ${order.code}` : 'Detail order'}
-    description="Riwayat status, rincian tarif, dan catatan internal untuk penanganan oleh tim ops."
+    description="Peta rute, percakapan penumpang-driver, rincian tarif, riwayat status, dan catatan internal untuk penanganan oleh tim ops."
     crumbs={[
       { label: 'Order', href: '/dashboard/orders' },
       ...(order ? [{ label: order.code }] : []),
@@ -88,6 +165,46 @@ const actionUrl = order ? `/api/dashboard/orders/${order.id}` : '';
               />
             )}
           </div>
+        </section>
+
+        <section class="space-y-3 rounded-lg border bg-card p-4">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h2 class="text-sm font-semibold">Peta dan posisi driver</h2>
+            <p class="text-xs text-muted-foreground">
+              {route?.points
+                ? `${route.label} · ${routeSummary(route)}`
+                : `${route?.label ?? 'Rute'} · geometri belum dihitung`}
+              {route?.driver?.updated_at &&
+                ` · posisi driver ${formatAppDateTime(new Date(route.driver.updated_at))}`}
+            </p>
+          </div>
+
+          <RouteMap
+            client:only="vue"
+            routePoints={route?.points ?? null}
+            routeKey={route?.route_key ?? null}
+            driver={route?.driver ?? null}
+            pickup={{ lat: order.pickup.lat, lng: order.pickup.lng }}
+            drop={{ lat: order.drop.lat, lng: order.drop.lng }}
+            center={mapCenter(route, order)}
+          />
+
+          {routeError ? (
+            <p
+              role="alert"
+              class="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+            >
+              {routeError}
+            </p>
+          ) : (
+            <p class="text-xs text-muted-foreground">
+              {
+                route?.driver
+                  ? 'Penanda biru adalah posisi terakhir yang dilaporkan driver. Halaman ini menampilkannya sebagai catatan, bukan siaran langsung — peta realtime ada di halaman Simulasi.'
+                  : 'Posisi driver tidak ditampilkan karena perjalanan ini sudah tidak berjalan; posisi terakhir yang tersimpan bukan lagi posisi yang berhubungan dengan order ini.'
+              }
+            </p>
+          )}
         </section>
 
         <div class="grid gap-4 lg:grid-cols-2">
@@ -188,6 +305,85 @@ const actionUrl = order ? `/api/dashboard/orders/${order.id}` : '';
             )}
           </section>
         </div>
+
+        <section class="space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h2 class="text-sm font-semibold">Percakapan penumpang dan driver</h2>
+            <p class="text-xs text-muted-foreground">
+              Hanya bisa dibaca di sini — percakapan tetap ditulis dari aplikasi penumpang dan
+              aplikasi driver.
+            </p>
+          </div>
+
+          {chatError ? (
+            <p
+              role="alert"
+              class="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+            >
+              {chatError} Order dan peta di halaman ini tetap bisa dipakai.
+            </p>
+          ) : !chat || chat.items.length === 0 ? (
+            <EmptyState
+              title="Belum ada percakapan"
+              description="Percakapan dibuka setelah order punya driver dan ditutup saat perjalanan selesai; riwayatnya tetap bisa dibaca di sini."
+            />
+          ) : (
+            <div class="space-y-2">
+              {chat.hasMore && (
+                <p class="rounded-md border border-dashed px-3 py-2 text-xs text-muted-foreground">
+                  Hanya {chat.items.length} pesan terakhir yang ditampilkan.
+                </p>
+              )}
+
+              <ul class="max-h-[30rem] space-y-3 overflow-y-auto rounded-lg border bg-card p-4">
+                {chat.items.map((message) => (
+                  <li
+                    class:list={[
+                      'flex flex-col gap-0.5',
+                      message.sender_role === 'driver' ? 'items-end' : 'items-start',
+                    ]}
+                  >
+                    {message.image && (
+                      <a
+                        href={message.image.url}
+                        target="_blank"
+                        rel="noopener"
+                        class="block max-w-[70%] overflow-hidden rounded-lg border"
+                      >
+                        <img
+                          src={message.image.url}
+                          alt={`Gambar dari ${message.sender_name}`}
+                          width={message.image.width}
+                          height={message.image.height}
+                          loading="lazy"
+                          class="h-auto max-h-[18rem] w-auto"
+                        />
+                      </a>
+                    )}
+
+                    {message.body && (
+                      <p
+                        class:list={[
+                          'max-w-[70%] rounded-lg px-3 py-1.5 text-sm whitespace-pre-wrap',
+                          message.sender_role === 'driver'
+                            ? 'bg-primary text-primary-foreground'
+                            : 'border bg-muted',
+                        ]}
+                      >
+                        {message.body}
+                      </p>
+                    )}
+
+                    <span class="text-[11px] text-muted-foreground">
+                      {message.sender_name} · {formatAppDateTime(new Date(message.created_at))}
+                      {message.read_at && ' · sudah dibaca'}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </section>
 
         <section class="space-y-3">
           <h2 class="text-sm font-semibold">Riwayat status</h2>

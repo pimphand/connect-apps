@@ -86,6 +86,22 @@ export const OFFERABLE_SERVICE_TYPES = ['ojek', 'motor'] as const;
 export const AVAILABLE_ORDER_STATUSES: readonly OrderStatus[] = ['pending', 'searching_driver'];
 
 /**
+ * Tahap order yang posisi drivernya relevan: driver sedang menuju penumpang atau mengantar.
+ *
+ * Satu definisi untuk dua pembaca yang harus sepakat — `updateDriverLocation` (event mana
+ * yang disiarkan) dan snapshot rute dashboard (menampilkan posisi terakhir atau tidak).
+ * Di luar tahap ini `drivers.last_lat` tetap berisi posisi terakhir drivernya, tetapi bukan
+ * lagi posisi yang berhubungan dengan order itu; menampilkannya membuat order lama tampak
+ * sedang berjalan.
+ */
+export const DRIVER_TRACKED_STATUSES: readonly OrderStatus[] = [
+  'driver_assigned',
+  'driver_arriving',
+  'driver_arrived',
+  'trip_started',
+];
+
+/**
  * Radius default penawaran order ke driver (meter). Klien boleh meminta radius lain saat
  * mengambil snapshot (`?radius_meters=`); feed memakai angka ini karena event tidak punya
  * parameter dari klien.

@@ -221,7 +221,10 @@ class _OrderDetailBody extends ConsumerWidget {
             onPressed: () => context.push(AppRoutes.orderDriver(order.id)),
           ),
 
-        if (order.canCancel) ...[
+        // Flag dari server digabung statusnya: layar ini memegang satu snapshot, jadi
+        // pembatalan yang dibuka lama bisa memakai `can_cancel` dari sebelum perjalanan
+        // berjalan (lihat `customerCanCancel`).
+        if (order.canCancel && customerCanCancel(order.status)) ...[
           const SizedBox(height: AppSpacing.sm),
           AppButton(
             label: 'Batalkan pesanan',

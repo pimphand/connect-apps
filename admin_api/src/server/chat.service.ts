@@ -9,6 +9,7 @@ import { publishOrderEvent } from '@/realtime/publish';
 import { chatIsWritable, type ChatMessageDTO, type ChatSenderRole } from '@/types/chat';
 import type { OrderStatus } from '@/types/orders';
 
+import { discardChatImage, storeChatImage, toChatImageDTO } from './chat-image.service';
 import { toChatMessageDTO, type OrderMessageRow } from './dto';
 import { orderAllowsChannelViewer } from './order.service';
 import { cursorCondition } from './paging';
@@ -89,6 +90,44 @@ function senderNameIn(order: ChatOrder, role: ChatSenderRole): string {
 
   // Driver bisa dihapus (`orders.driver_id` jadi null) sementara pesan lamanya tetap ada.
   return order.driverName ?? 'Driver';
+}
+
+/**
+ * Satu tempat yang mengubah baris pesan jadi DTO, termasuk lampiran gambarnya.
+ *
+ * Dua jalur penulisan (teks dan gambar) sama-sama memanggil ini supaya aturan "pesan macam
+ * apa yang dikirim ke klien" tidak pernah punya dua versi.
+ */
+function messageDTO(row: OrderMessageRow, order: ChatOrder): ChatMessageDTO {
+  return toChatMessageDTO(row, senderNameIn(order, row.senderRole), toChatImageDTO(row));
+}
+
+/**
+ * Syarat menulis satu pesan, dipakai jalur teks maupun gambar.
+ *
+ * Urutannya penting dan disengaja: status dan keberadaan driver dicek **sebelum** rate limit,
+ * supaya percobaan yang memang tidak sah (order belum punya driver, perjalanan sudah selesai)
+ * tidak ikut memakan kuota penulisan. Dan urutan di antara dua pengecekan itu juga berarti:
+ * "perjalanan sudah selesai" lebih menjelaskan daripada "belum ada driver" ketika keduanya
+ * berlaku — order yang dibatalkan sebelum ada driver memang kedua-duanya.
+ *
+ * Kuota kirim dipakai bersama oleh teks dan gambar: satu gambar tetap satu pesan dari sudut
+ * pandang pengguna, jadi tidak ada alasan memberi kuota terpisah yang lebih longgar.
+ */
+async function assertChatWritable(order: ChatOrder, viewer: ChatViewer): Promise<void> {
+  if (!chatIsWritable(order.status)) {
+    throw conflict('CHAT_CLOSED', 'Percakapan sudah ditutup karena perjalanan sudah selesai.');
+  }
+
+  if (!order.driverId) {
+    throw conflict('ORDER_DRIVER_NOT_ASSIGNED', 'Chat tersedia setelah driver mengambil order.');
+  }
+
+  await enforceRateLimit({
+    bucket: `chat:send:${order.id}:${viewer.role}:${viewer.id}`,
+    limit: CHAT_SEND_LIMIT,
+    windowSeconds: CHAT_SEND_WINDOW_SECONDS,
+  });
 }
 
 interface MessageWindow {
@@ -261,20 +300,62 @@ export async function listOrderMessages(input: {
   const items = await markMessagesRead({ order, viewer: input.viewer, items: window.items });
 
   return {
-    items: items.map((row) => toChatMessageDTO(row, senderNameIn(order, row.senderRole))),
+    items: items.map((row) => messageDTO(row, order)),
     hasMore: window.hasMore,
     nextCursor: window.nextCursor,
   };
 }
 
 /**
- * Mengirim satu pesan dan menyiarkannya ke kanal order.
+ * Order + nama kedua pemilik percakapan **tanpa** memeriksa kepemilikan.
  *
- * Dua syarat yang dijaga di sini, bukan di klien: percakapan hanya ada setelah order punya
- * driver (`ORDER_DRIVER_NOT_ASSIGNED`) dan hanya selama perjalanan belum berakhir
- * (`CHAT_CLOSED`). Urutannya penting — "order sudah dibatalkan" lebih menjelaskan daripada
- * "belum ada driver" ketika keduanya berlaku — dan keduanya dicek **sebelum** rate limit
- * supaya percobaan yang memang tidak sah tidak ikut memakan kuota.
+ * Dipakai jalur staf: yang menentukan boleh atau tidak bukan kepemilikan order, melainkan
+ * izin peran pemanggilnya (dashboard memakai `order:read`, sama seperti izin yang sudah
+ * membolehkannya membaca order mana pun). Karena itu pemeriksaannya tidak diletakkan di sini
+ * — kalau ditaruh, ia akan tampak seperti aturan percakapan padahal aturannya berbeda.
+ */
+async function loadOrderForStaff(orderId: string): Promise<ChatOrder> {
+  const [row] = await chatOrderQuery().where(eq(orders.id, orderId)).limit(1);
+
+  if (!row) throw notFound('Order tidak ditemukan.');
+
+  return row;
+}
+
+/**
+ * Riwayat percakapan untuk **staf**, baca saja.
+ *
+ * Yang membedakannya dari `listOrderMessages` bukan sekadar hak akses, melainkan apa yang
+ * **tidak** dilakukannya: tidak menandai pesan sudah dibaca dan tidak menyiarkan `chat.read`.
+ * Membaca lewat jalur pemilik percakapan akan membuat penumpang melihat centang "sudah
+ * dibaca" untuk pesan yang tidak pernah dibaca oleh driver mana pun — jejak yang salah di
+ * layar orang lain, dan tidak bisa ditarik kembali setelah tersiar.
+ *
+ * Jendela pesannya sama (`CHAT_WINDOW_LIMIT` terbaru) karena kebutuhan membacanya sama:
+ * konteks percakapan, bukan penelusuran halaman demi halaman.
+ */
+export async function listOrderMessagesForStaff(input: {
+  orderId: string;
+  cursor?: string | undefined;
+  limit?: string | number | undefined;
+}): Promise<ChatMessagePage> {
+  const order = await loadOrderForStaff(input.orderId);
+  const limit = clampLimit(input.limit ?? CHAT_WINDOW_LIMIT);
+
+  const window = await latestMessages({ orderId: order.id, cursor: input.cursor, limit });
+
+  return {
+    items: window.items.map((row) => messageDTO(row, order)),
+    hasMore: window.hasMore,
+    nextCursor: window.nextCursor,
+  };
+}
+
+/**
+ * Mengirim satu pesan teks dan menyiarkannya ke kanal order.
+ *
+ * Syarat boleh-menulis ada di `assertChatWritable` (percakapan hanya ada setelah order punya
+ * driver, dan hanya selama perjalanan belum berakhir).
  */
 export async function sendOrderMessage(input: {
   orderId: string;
@@ -282,20 +363,7 @@ export async function sendOrderMessage(input: {
   body: string;
 }): Promise<ChatMessageDTO> {
   const order = await loadChatOrder(input.orderId, input.viewer);
-
-  if (!chatIsWritable(order.status)) {
-    throw conflict('CHAT_CLOSED', 'Percakapan sudah ditutup karena perjalanan sudah selesai.');
-  }
-
-  if (!order.driverId) {
-    throw conflict('ORDER_DRIVER_NOT_ASSIGNED', 'Chat tersedia setelah driver mengambil order.');
-  }
-
-  await enforceRateLimit({
-    bucket: `chat:send:${order.id}:${input.viewer.role}:${input.viewer.id}`,
-    limit: CHAT_SEND_LIMIT,
-    windowSeconds: CHAT_SEND_WINDOW_SECONDS,
-  });
+  await assertChatWritable(order, input.viewer);
 
   const now = new Date();
   const rows = await db
@@ -312,11 +380,102 @@ export async function sendOrderMessage(input: {
   const row = rows[0];
   if (!row) throw new AppError('INTERNAL_ERROR', 500, 'Pesan gagal disimpan.');
 
-  const message = toChatMessageDTO(row, senderNameIn(order, row.senderRole));
+  const message = messageDTO(row, order);
 
   // Pengirim juga menerima eventnya sendiri (kanal tidak punya konsep \"kecuali pengirim\").
   // Klien memakai `message.id` untuk membuang duplikat — pesan yang sama sudah ia terima
   // sebagai respons POST ini.
+  await publishOrderEvent({
+    type: 'chat.message',
+    order_id: order.id,
+    message,
+    at: now.toISOString(),
+  });
+
+  return message;
+}
+
+/**
+ * Kunci objek gambar satu pesan, **setelah** hak akses pemanggil diperiksa.
+ *
+ * Dipakai endpoint gambar Worker. Pemeriksaan kepemilikannya sengaja lewat jalur yang sama
+ * dengan membaca percakapan (`loadChatOrder`), bukan query terpisah: kalau tidak, aturan
+ * "siapa yang boleh melihat percakapan ini" akan punya dua versi — dan versi yang lebih
+ * longgar akan menjadi pintu masuknya.
+ */
+export async function getOrderMessageImage(input: {
+  orderId: string;
+  viewer: ChatViewer;
+  messageId: string;
+}): Promise<{ key: string; mime: string }> {
+  const order = await loadChatOrder(input.orderId, input.viewer);
+
+  const [row] = await db
+    .select()
+    .from(orderMessages)
+    .where(
+      and(eq(orderMessages.id, input.messageId), eq(orderMessages.orderId, order.id)),
+    )
+    .limit(1);
+
+  if (!row?.imageKey) throw notFound('Gambar tidak ditemukan.');
+
+  return { key: row.imageKey, mime: row.imageMime ?? 'application/octet-stream' };
+}
+
+/**
+ * Mengunggah satu gambar ke percakapan lalu menyiarkannya sebagai pesan.
+ *
+ * Urutan tulisnya sengaja **berkas dulu, baris kemudian**. Kalau dibalik, kegagalan unggah
+ * akan meninggalkan baris yang menunjuk ke objek yang tidak ada — gelembung rusak yang tidak
+ * bisa diperbaiki siapa pun. Dengan urutan ini, kegagalan insert hanya menyisakan satu objek
+ * yang tidak dirujuk (`discardChatImage` mencoba membersihkannya), dan tidak ada satu pun
+ * pesan rusak yang sampai ke penumpang.
+ *
+ * `body` dikosongkan, bukan dipakai sebagai keterangan: satu pesan berisi satu hal. Klien yang
+ * ingin menambahkan keterangan mengirim pesan teks berikutnya, sehingga riwayatnya tetap
+ * terbaca sebagai percakapan — bukan sebagai gambar besar dengan tulisan kecil di bawahnya.
+ */
+export async function sendOrderImageMessage(input: {
+  orderId: string;
+  viewer: ChatViewer;
+  bytes: Uint8Array;
+}): Promise<ChatMessageDTO> {
+  const order = await loadChatOrder(input.orderId, input.viewer);
+  await assertChatWritable(order, input.viewer);
+
+  const stored = await storeChatImage({ orderId: order.id, bytes: input.bytes });
+  const now = new Date();
+
+  let row: OrderMessageRow | undefined;
+
+  try {
+    const rows = await db
+      .insert(orderMessages)
+      .values({
+        orderId: order.id,
+        senderRole: input.viewer.role,
+        senderId: input.viewer.id,
+        body: '',
+        imageKey: stored.key,
+        imageMime: stored.mime,
+        imageWidth: stored.width,
+        imageHeight: stored.height,
+        imageBytes: stored.bytes,
+        createdAt: now,
+      })
+      .returning();
+
+    row = rows[0];
+  } catch (error) {
+    await discardChatImage(stored.key);
+    throw error;
+  }
+
+  if (!row) throw new AppError('INTERNAL_ERROR', 500, 'Pesan gagal disimpan.');
+
+  const message = messageDTO(row, order);
+
   await publishOrderEvent({
     type: 'chat.message',
     order_id: order.id,

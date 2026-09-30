@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { Ban, Loader2, Pause, Play, Plus, Wallet } from '@lucide/vue';
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
+import { Ban, ImagePlus, Loader2, Pause, Play, Plus, Send, Wallet } from '@lucide/vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -16,10 +16,12 @@ import {
 } from '@/lib/simulation';
 import { formatRupiah } from '@/lib/money';
 import type { SimulationOptionsDTO, SimulationStateDTO } from '@/server/simulation.service';
+import { CHAT_MESSAGE_MAX_LENGTH, CHAT_WRITABLE_STATUSES } from '@/types/chat';
+import type { ChatMessageDTO } from '@/types/chat';
 import type { ChannelEvent } from '@/types/realtime';
 import type { SimulationRequestDTO } from '@/types/simulation';
 
-import SimulationMap from './SimulationMap.vue';
+import RouteMap from '@/components/maps/RouteMap.vue';
 
 interface LatLng {
   lat: number;
@@ -47,6 +49,20 @@ const localDriver = ref<LatLng | null>(null);
 const running = ref(false);
 const legArrived = ref(false);
 const traveled = ref(0);
+
+/**
+ * Percakapan dengan penumpang. Isinya pesan order yang sama dengan yang dilihat penumpang —
+ * hanya sudut pandangnya yang berbeda: halaman ini bicara sebagai **driver**.
+ */
+const messages = ref<ChatMessageDTO[]>([]);
+const messageDraft = ref('');
+const chatError = ref('');
+const chatSending = ref(false);
+const chatLoading = ref(false);
+/** Order yang percakapannya sudah punya snapshot — dibandingkan supaya tidak memuat ulang. */
+const chatOrderId = ref<string | null>(null);
+const chatScroll = ref<HTMLElement | null>(null);
+const imageInput = ref<HTMLInputElement | null>(null);
 
 const channelStatus = ref<ChannelStatus>('idle');
 /** Status kanal feed permintaan — kanal inilah yang menggantikan penyegaran berkala. */
@@ -121,6 +137,183 @@ const realtimeLabel = computed(() => {
   }
 });
 
+/* ------------------------------ chat penumpang ------------------------------ */
+
+/**
+ * Boleh menulis sekarang? Cerminan `CHAT_WRITABLE_STATUSES` di server: percakapan hidup
+ * sejak ada driver sampai perjalanan selesai. Server tetap yang memutuskan; ini hanya supaya
+ * kotak pesannya tidak tampak bisa dipakai saat memang sudah ditutup.
+ */
+const chatWritable = computed(() => {
+  const current = order.value;
+  if (!current?.driver || !current.status) return false;
+
+  return CHAT_WRITABLE_STATUSES.includes(current.status);
+});
+
+function messageTime(createdAt: string): string {
+  return new Date(createdAt).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+}
+
+async function scrollChatToLatest() {
+  await nextTick();
+  const element = chatScroll.value;
+  if (element) element.scrollTop = element.scrollHeight;
+}
+
+/** Menambahkan satu pesan dari kanal/HTTP, membuang duplikatnya (pengirim menerima event sendiri). */
+function appendMessage(message: ChatMessageDTO) {
+  if (messages.value.some((existing) => existing.id === message.id)) return;
+
+  messages.value = [...messages.value, message];
+  void scrollChatToLatest();
+}
+
+/**
+ * Penumpang membaca percakapan → tandai pesan driver sampai id itu sudah dibaca.
+ *
+ * Satu event untuk satu pengambilan daftar (bukan satu per pesan), sama seperti yang dipakai
+ * aplikasi penumpang untuk mengganti centangnya.
+ */
+function applyChatRead(lastReadMessageId: string, readAt: string) {
+  const index = messages.value.findIndex((message) => message.id === lastReadMessageId);
+  if (index < 0) return;
+
+  messages.value = messages.value.map((message, position) =>
+    position <= index && message.sender_role === 'driver' && !message.read_at
+      ? { ...message, read_at: readAt }
+      : message,
+  );
+}
+
+/**
+ * Snapshot percakapan — diambil saat driver pertama kali ada dan setiap kali kanal order
+ * tersambung, bukan berkala. Kanal tidak menyimpan riwayat, jadi satu pengambilan inilah yang
+ * menutup pesan yang lewat saat sambungan putus; setelah itu `chat.message` yang menjaga.
+ */
+async function loadMessages() {
+  const orderId = state.value?.order.id;
+  // Belum ada driver = belum ada lawan bicara (server membalas 409): bukan kesalahan,
+  // cukup tampilkan percakapan kosong.
+  if (!orderId || !state.value?.order.driver) {
+    messages.value = [];
+    return;
+  }
+
+  chatLoading.value = true;
+
+  try {
+    const snapshot = await request<ChatMessageDTO[]>(
+      `/api/v1/admin/simulation/orders/${orderId}/messages?limit=50`,
+    );
+
+    // Digabung, bukan ditimpa: event bisa tiba saat permintaan ini masih di jalan, dan
+    // snapshot yang lebih tua tidak boleh menghapus pesan yang sudah tampil. Urutannya dari
+    // `created_at` supaya sama seperti urutan server (lama → baru).
+    const merged = new Map(messages.value.map((message) => [message.id, message]));
+    for (const message of snapshot) merged.set(message.id, { ...message });
+    messages.value = [...merged.values()].sort((a, b) =>
+      a.created_at.localeCompare(b.created_at),
+    );
+
+    chatError.value = '';
+    void scrollChatToLatest();
+  } catch (error) {
+    chatError.value = error instanceof Error ? error.message : 'Gagal memuat percakapan.';
+  } finally {
+    chatLoading.value = false;
+  }
+}
+
+/** Mengirim pesan **atas nama driver yang di-ACC** (lihat `simulation.service.ts`). */
+async function sendMessage() {
+  const orderId = state.value?.order.id;
+  const body = messageDraft.value.trim();
+  if (!orderId || body.length === 0 || chatSending.value) return;
+
+  chatSending.value = true;
+  chatError.value = '';
+
+  try {
+    const message = await request<ChatMessageDTO>(
+      `/api/v1/admin/simulation/orders/${orderId}/messages`,
+      { method: 'POST', body: JSON.stringify({ body }) },
+    );
+
+    messageDraft.value = '';
+    appendMessage(message);
+  } catch (error) {
+    chatError.value = error instanceof Error ? error.message : 'Pesan gagal dikirim.';
+  } finally {
+    chatSending.value = false;
+  }
+}
+
+/**
+ * Mengunggah satu berkas sebagai `multipart/form-data`.
+ *
+ * Terpisah dari `request` karena `request` menuliskan `Content-Type: application/json` sendiri —
+ * multipart butuh boundary yang dibuat browser, jadi header itu tidak boleh diisi tangan.
+ */
+async function uploadFile<T>(path: string, file: File): Promise<T> {
+  const form = new FormData();
+  form.append('image', file);
+
+  const response = await fetch(path, { method: 'POST', body: form });
+  const body = (await response.json().catch(() => null)) as {
+    data?: T;
+    error?: { message?: string };
+  } | null;
+
+  if (!response.ok || !body?.data) {
+    throw new Error(body?.error?.message ?? 'Gambar gagal dikirim. Coba lagi.');
+  }
+
+  return body.data;
+}
+
+/** Membuka pemilih berkas milik browser (tidak ada dialog bawaan di HTML). */
+function pickImage() {
+  imageInput.value?.click();
+}
+
+/**
+ * Mengirim gambar **atas nama driver yang di-ACC**, sama seperti `sendMessage`.
+ *
+ * Klien penumpang yang mengompres fotonya jadi WebP ±70% sebelum mengunggah; halaman ini
+ * mengirim berkas apa adanya. Server tetap memeriksa sendiri format dan dimensinya, jadi
+ * tidak ada jalur yang bisa menyelundupkan berkas di luar batas.
+ */
+async function sendImage(file: File | null | undefined) {
+  const orderId = state.value?.order.id;
+  if (!orderId || !file || chatSending.value) return;
+
+  chatSending.value = true;
+  chatError.value = '';
+
+  try {
+    const message = await uploadFile<ChatMessageDTO>(
+      `/api/v1/admin/simulation/orders/${orderId}/messages/image`,
+      file,
+    );
+
+    appendMessage(message);
+  } catch (error) {
+    chatError.value = error instanceof Error ? error.message : 'Gambar gagal dikirim.';
+  } finally {
+    chatSending.value = false;
+  }
+}
+
+function onImagePicked(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+
+  // Nilainya dikosongkan supaya memilih berkas yang sama dua kali tetap memicu `change`.
+  input.value = '';
+  void sendImage(file);
+}
+
 function log(text: string, kind: LogEntry['kind'] = 'info') {
   logs.value = [{ at: new Date().toLocaleTimeString('id-ID'), text, kind }, ...logs.value].slice(
     0,
@@ -186,6 +379,13 @@ function applyState(next: SimulationStateDTO, note?: string) {
     (next.progress?.remaining_meters ?? Number.POSITIVE_INFINITY) <= SIMULATION_ARRIVAL_METERS;
   pickMode.value = null;
 
+  // Percakapan baru bisa dimulai setelah ada driver: snapshotnya diambil saat itu (dan sekali
+  // lagi tiap kanal tersambung), bukan berkala.
+  if (next.order.driver && chatOrderId.value !== next.order.id) {
+    chatOrderId.value = next.order.id;
+    void loadMessages();
+  }
+
   if (note) log(note, 'action');
   if (previousStatus && previousStatus !== next.order.status) {
     log(`Status order: ${previousStatus} → ${next.order.status}`);
@@ -209,6 +409,10 @@ function resetSimulation() {
   channelStatus.value = 'idle';
   errorMessage.value = '';
   cancelReason.value = '';
+  messages.value = [];
+  messageDraft.value = '';
+  chatError.value = '';
+  chatOrderId.value = null;
   driverChoice.driverId = '';
   driverChoice.lat = 0;
   driverChoice.lng = 0;
@@ -672,6 +876,8 @@ async function connectChannel() {
       log('Kanal realtime order tersambung.', 'action');
       // Satu snapshot per sambungan — inilah yang menggantikan penyegaran berkala.
       void refreshState();
+      // Percakapan juga: pesan yang lewat saat sambungan putus hanya bisa ditutup snapshot.
+      void loadMessages();
       heartbeat = setInterval(() => {
         if (next.readyState === WebSocket.OPEN) next.send(JSON.stringify({ type: 'ping' }));
       }, 30_000);
@@ -704,6 +910,17 @@ async function connectChannel() {
           ? `${event.route.leg}:${event.route.computed_at}`
           : null;
         if (nextRouteKey && nextRouteKey !== routeKey.value) void refreshState();
+      }
+
+      if (event.type === 'chat.message') {
+        appendMessage(event.message);
+        return;
+      }
+
+      if (event.type === 'chat.read') {
+        // `reader: 'driver'` adalah pengambilan daftar dari halaman ini sendiri, jadi yang
+        // mengubah tampilan hanya bacaan penumpang.
+        if (event.reader === 'customer') applyChatRead(event.last_read_message_id, event.read_at);
       }
     };
 
@@ -875,7 +1092,7 @@ onBeforeUnmount(() => {
   <div class="grid gap-6 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
     <!-- Peta + kendali pergerakan -->
     <section class="space-y-3">
-      <SimulationMap
+      <RouteMap
         :route-points="routePoints"
         :route-key="routeKey"
         :driver="driverMarker"
@@ -924,6 +1141,127 @@ onBeforeUnmount(() => {
           pada sisa ≤ {{ SIMULATION_ARRIVAL_METERS }} meter — di titik itu saja posisi dikirim
           ke server (yang mengubah status order), bukan tiap detik.
         </span>
+      </div>
+
+      <!-- Chat penumpang: dikirim atas nama driver yang di-ACC, bukan atas nama staf -->
+      <div v-if="order" class="space-y-3 rounded-lg border bg-card p-3">
+        <div class="flex items-center justify-between gap-2">
+          <h2 class="text-sm font-semibold">Chat penumpang</h2>
+          <span class="text-xs text-muted-foreground">
+            {{ order.driver ? `sebagai ${order.driver.name}` : 'belum ada driver' }}
+          </span>
+        </div>
+
+        <p
+          v-if="chatError"
+          role="alert"
+          class="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+        >
+          {{ chatError }}
+        </p>
+
+        <div ref="chatScroll" class="max-h-64 space-y-2 overflow-y-auto">
+          <p v-if="chatLoading && messages.length === 0" class="text-xs text-muted-foreground">
+            Memuat percakapan…
+          </p>
+          <p
+            v-else-if="messages.length === 0"
+            class="rounded-md border border-dashed px-3 py-4 text-center text-xs text-muted-foreground"
+          >
+            Belum ada pesan. Begitu driver di-ACC, sapaan otomatisnya muncul di sini — dan
+            balasan penumpang datang lewat kanal realtime, bukan hasil penyegaran berkala.
+          </p>
+
+          <div
+            v-for="message in messages"
+            :key="message.id"
+            class="flex flex-col gap-0.5"
+            :class="message.sender_role === 'driver' ? 'items-end' : 'items-start'"
+          >
+            <!-- Gambar dibuka di tab baru: panel ini sempit, dan yang paling berguna
+                 adalah melihatnya ukuran penuh tanpa kehilangan jejak percakapan. -->
+            <a
+              v-if="message.image"
+              :href="message.image.url"
+              target="_blank"
+              rel="noopener"
+              class="block max-w-[85%] overflow-hidden rounded-lg border"
+            >
+              <img
+                :src="message.image.url"
+                :alt="`Gambar dari ${message.sender_role === 'driver' ? 'driver' : 'penumpang'}`"
+                class="max-h-56 w-auto"
+                loading="lazy"
+              />
+            </a>
+            <p
+              v-if="message.body"
+              class="max-w-[85%] rounded-lg px-2.5 py-1.5 text-sm break-words whitespace-pre-wrap"
+              :class="
+                message.sender_role === 'driver'
+                  ? 'bg-primary text-primary-foreground'
+                  : 'border bg-muted'
+              "
+            >
+              {{ message.body }}
+            </p>
+            <span class="text-[11px] text-muted-foreground">
+              {{ message.sender_role === 'driver' ? 'Driver' : 'Penumpang' }} ·
+              {{ messageTime(message.created_at) }}
+              <template v-if="message.sender_role === 'driver' && message.read_at"
+                >· sudah dibaca</template
+              >
+            </span>
+          </div>
+        </div>
+
+        <div v-if="chatWritable" class="space-y-2">
+          <Textarea
+            v-model="messageDraft"
+            rows="2"
+            :maxlength="CHAT_MESSAGE_MAX_LENGTH"
+            placeholder="Tulis pesan ke penumpang…"
+            @keydown.ctrl.enter="sendMessage"
+            @keydown.meta.enter="sendMessage"
+          />
+
+          <div class="flex items-center gap-2">
+            <input
+              ref="imageInput"
+              type="file"
+              accept="image/*"
+              class="hidden"
+              @change="onImagePicked"
+            />
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              :disabled="chatSending"
+              @click="pickImage"
+            >
+              <ImagePlus />
+              Kirim gambar
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              :disabled="chatSending || messageDraft.trim().length === 0"
+              @click="sendMessage"
+            >
+              <Loader2 v-if="chatSending" class="animate-spin" />
+              <Send v-else />
+              Kirim
+            </Button>
+          </div>
+        </div>
+        <p v-else class="text-xs text-muted-foreground">
+          {{
+            order.driver
+              ? 'Percakapan ditutup karena perjalanan sudah selesai — riwayatnya tetap bisa dibaca.'
+              : 'Kotak pesan aktif setelah driver di-ACC untuk order ini.'
+          }}
+        </p>
       </div>
 
       <div class="space-y-2 rounded-lg border bg-card p-3">

@@ -19,6 +19,7 @@ export const AUDIT_ACTIONS = [
   'order.simulate_create',
   'order.simulate_pickup',
   'order.simulate_complete',
+  'order.simulate_message',
   'driver.wallet_topup',
   'customer.wallet_topup',
   'driver.verify_document',

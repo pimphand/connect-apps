@@ -1,6 +1,10 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:image_picker/image_picker.dart';
 
+import '../../../core/media/chat_image.dart';
 import '../../../core/models/api_models.dart';
 import '../../../core/models/models.dart';
 import '../../../core/theme/app_theme.dart';
@@ -18,6 +22,10 @@ import '../data/chat_data.dart';
 ///    sama dengan pelacakan. Tidak ada timer pembaca di layar ini.
 /// 3. **Kotak pesan mengikuti aturan server**: belum ada driver → belum ada lawan bicara;
 ///    perjalanan selesai → percakapan baca-saja (riwayatnya tetap bisa dibaca).
+///
+/// Gambar dikirim lewat tombol lampiran, dan **diompres di perangkat lebih dulu**
+/// (`core/media/chat_image.dart`) supaya unggahannya kecil — lihat docs/chat_api.md untuk
+/// alasan lengkap kenapa kompresinya di klien, bukan di server.
 class ChatScreen extends ConsumerStatefulWidget {
   const ChatScreen({super.key, required this.orderId});
 
@@ -31,7 +39,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   final _input = TextEditingController();
   final _scroll = ScrollController();
 
-  /// Jumlah pesan pada frame sebelumnya — dipakai untuk menggulir ke bawah hanya saat
+  /// Jumlah baris pada frame sebelumnya — dipakai untuk menggulir ke bawah hanya saat
   /// ada pesan baru, bukan setiap layar digambar ulang.
   int _renderedCount = 0;
 
@@ -53,6 +61,55 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     _input.clear();
   }
 
+  /// Galeri atau kamera, lalu kirim.
+  ///
+  /// Kegagalan yang bisa dijelaskan pengguna (berkasnya tidak bisa dikompres) tampil sebagai
+  /// snackbar; kegagalan pengiriman ditangani controller dan muncul di atas kotak pesan.
+  Future<void> _sendImage() async {
+    final source = await showModalBottomSheet<ImageSource>(
+      context: context,
+      builder: (context) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.photo_library_outlined),
+              title: const Text('Pilih dari galeri'),
+              onTap: () => Navigator.of(context).pop(ImageSource.gallery),
+            ),
+            ListTile(
+              leading: const Icon(Icons.photo_camera_outlined),
+              title: const Text('Ambil foto'),
+              onTap: () => Navigator.of(context).pop(ImageSource.camera),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (source == null || !mounted) return;
+
+    try {
+      // `null` = pemilih berkas dibatalkan; bukan kegagalan, jadi tidak ada yang ditampilkan.
+      final picked = await pickChatImage(source);
+      if (picked == null || !mounted) return;
+
+      await _controller.sendImage(picked);
+    } on ChatImageException catch (error) {
+      if (!mounted) return;
+      _showNotice(error.message);
+    } catch (_) {
+      // Kegagalan pemilih berkas sendiri (izin ditolak, kamera tidak tersedia). Pesannya
+      // berbeda-beda antar platform, jadi yang ditampilkan cukup satu kalimat yang pasti benar.
+      if (!mounted) return;
+      _showNotice('Gambar tidak bisa diambil dari perangkat ini.');
+    }
+  }
+
+  void _showNotice(String message) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+  }
+
   void _scrollToLatest() {
     if (!_scroll.hasClients) return;
 
@@ -64,9 +121,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final state = ref.watch(chatProvider(widget.orderId));
     final closedReason = state.closedReason;
 
-    // Pesan baru (dari kirim sendiri maupun dari kanal) → gulir ke bawah.
-    if (state.messages.length != _renderedCount) {
-      _renderedCount = state.messages.length;
+    // Pesan baru (dari kirim sendiri maupun dari kanal) → gulir ke bawah. Pratinjau gambar
+    // yang baru dipilih juga dihitung sebagai satu baris, supaya langsung terlihat.
+    final renderedCount = state.messages.length + (state.pendingImage == null ? 0 : 1);
+
+    if (renderedCount != _renderedCount) {
+      _renderedCount = renderedCount;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _scrollToLatest();
       });
@@ -92,12 +152,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             ),
           ],
         ),
-        actions: [
-          Padding(
-            padding: const EdgeInsets.only(right: AppSpacing.lg),
-            child: Center(child: RealtimeBadge(connection: state.connection)),
-          ),
-        ],
       ),
       body: Column(
         children: [
@@ -140,6 +194,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     }
 
     final showOlderButton = state.hasMoreOlder;
+    final pending = state.pendingImage;
+    final leadingCount = showOlderButton ? 1 : 0;
+    final itemCount = state.messages.length + leadingCount + (pending == null ? 0 : 1);
 
     return ListView.builder(
       controller: _scroll,
@@ -147,7 +204,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         horizontal: AppSpacing.lg,
         vertical: AppSpacing.md,
       ),
-      itemCount: state.messages.length + (showOlderButton ? 1 : 0),
+      itemCount: itemCount,
       itemBuilder: (context, index) {
         if (showOlderButton && index == 0) {
           return Center(
@@ -161,7 +218,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           );
         }
 
-        final message = state.messages[index - (showOlderButton ? 1 : 0)];
+        if (pending != null && index == itemCount - 1) {
+          return _PendingImageBubble(bytes: pending);
+        }
+
+        final message = state.messages[index - leadingCount];
 
         return _MessageBubble(
           message: message,
@@ -190,6 +251,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.end,
           children: [
+            IconButton(
+              onPressed: state.sending ? null : _sendImage,
+              tooltip: 'Kirim gambar',
+              icon: const Icon(Icons.add_photo_alternate_outlined, size: 24),
+              color: AppColors.primaryDark,
+            ),
+            const SizedBox(width: AppSpacing.xs),
             Expanded(
               child: TextField(
                 controller: _input,
@@ -242,16 +310,197 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   }
 }
 
+/// Isi gambar satu pesan: pratinjau yang bisa diketuk, atau alasan ia tidak bisa dimuat.
+///
+/// Dua sumber byte yang mungkin: `data:` URI (mode mock, tidak ada server penyimpan) dan URL
+/// dari server. Bentuk URL itu sendiri — absolut ke bucket publik atau relatif ke API —
+/// diselesaikan `chatImageRequest`, jadi layar ini tidak perlu tahu sedang dev atau produksi.
+class _ChatImageContent extends ConsumerWidget {
+  const _ChatImageContent({required this.image, required this.onTap});
+
+  final ApiChatImage image;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final inline = chatImageInlineBytes(image.url);
+    final request = ref.watch(chatImageRequestProvider)(image.url);
+
+    final Widget picture = inline != null
+        ? Image.memory(inline, fit: BoxFit.cover, gaplessPlayback: true)
+        : Image.network(
+            request.url,
+            headers: request.headers,
+            fit: BoxFit.cover,
+            loadingBuilder: (context, child, progress) =>
+                progress == null ? child : const _ImagePlaceholder(),
+            errorBuilder: (context, error, stackTrace) => const _ImageBroken(),
+          );
+
+    // Dimensi asli dilaporkan server (dibaca dari header berkasnya), jadi ruangnya sudah
+    // benar sebelum gambarnya selesai diunduh — gelembung tidak melompat setelah muncul.
+    final hasSize = image.width > 0 && image.height > 0;
+
+    return GestureDetector(
+      onTap: onTap,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(AppRadius.md),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxHeight: 280),
+          child: hasSize
+              ? AspectRatio(aspectRatio: image.width / image.height, child: picture)
+              : SizedBox(width: 220, height: 160, child: picture),
+        ),
+      ),
+    );
+  }
+}
+
+/// Pratinjau gambar yang sedang diunggah: gambar yang dipilih + penanda bahwa masih dikirim.
+class _PendingImageBubble extends StatelessWidget {
+  const _PendingImageBubble({required this.bytes});
+
+  final Uint8List bytes;
+
+  @override
+  Widget build(BuildContext context) {
+    return Align(
+      alignment: Alignment.centerRight,
+      child: Container(
+        constraints: BoxConstraints(
+          maxWidth: MediaQuery.of(context).size.width * 0.78,
+        ),
+        margin: const EdgeInsets.only(bottom: AppSpacing.md),
+        padding: const EdgeInsets.all(AppSpacing.xs),
+        decoration: BoxDecoration(
+          color: AppColors.primary,
+          borderRadius: BorderRadius.circular(AppRadius.md),
+        ),
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(AppRadius.sm),
+              child: Opacity(
+                opacity: 0.6,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 260),
+                  child: Image.memory(bytes, fit: BoxFit.cover),
+                ),
+              ),
+            ),
+            const SizedBox(
+              width: 26,
+              height: 26,
+              child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ImagePlaceholder extends StatelessWidget {
+  const _ImagePlaceholder();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      color: AppColors.border,
+      alignment: Alignment.center,
+      child: const SizedBox(
+        width: 20,
+        height: 20,
+        child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.textSecondary),
+      ),
+    );
+  }
+}
+
+class _ImageBroken extends StatelessWidget {
+  const _ImageBroken();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      color: AppColors.border,
+      alignment: Alignment.center,
+      child: const Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.broken_image_outlined, size: 22, color: AppColors.textSecondary),
+          SizedBox(height: AppSpacing.xs),
+          Text(
+            'Gambar tidak bisa dimuat',
+            style: TextStyle(fontSize: 11, color: AppColors.textSecondary),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Gambar satu pesan dalam ukuran penuh, bisa dicubit untuk diperbesar.
+class ChatImageViewerScreen extends ConsumerWidget {
+  const ChatImageViewerScreen({super.key, required this.image});
+
+  final ApiChatImage image;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final inline = chatImageInlineBytes(image.url);
+    final request = ref.watch(chatImageRequestProvider)(image.url);
+
+    return Scaffold(
+      backgroundColor: Colors.black,
+      appBar: AppBar(
+        backgroundColor: Colors.black,
+        foregroundColor: Colors.white,
+        elevation: 0,
+        title: const Text('Gambar', style: TextStyle(fontSize: 15)),
+      ),
+      body: Center(
+        child: InteractiveViewer(
+          maxScale: 5,
+          child: inline != null
+              ? Image.memory(inline)
+              : Image.network(
+                  request.url,
+                  headers: request.headers,
+                  errorBuilder: (context, error, stackTrace) => const Text(
+                    'Gambar tidak bisa dimuat.',
+                    style: TextStyle(color: Colors.white70, fontSize: 13),
+                  ),
+                ),
+        ),
+      ),
+    );
+  }
+}
+
 /// Satu gelembung pesan; pesan sendiri rata kanan dengan centang "dibaca".
-class _MessageBubble extends StatelessWidget {
+class _MessageBubble extends ConsumerWidget {
   const _MessageBubble({required this.message, required this.mine});
 
   final ApiChatMessage message;
   final bool mine;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final read = message.readAt != null;
+    final image = message.image;
+
+    // Pesan bergambar memakai gelembung sebagai bingkai, jadi paddingnya seragam kecil;
+    // keterangan waktu di bawahnya digeser masuk supaya tidak menempel ke tepi gambar.
+    final bubblePadding = image == null
+        ? const EdgeInsets.symmetric(
+            horizontal: AppSpacing.md,
+            vertical: AppSpacing.sm,
+          )
+        : const EdgeInsets.all(AppSpacing.xs);
+
+    final metaColor = mine ? Colors.white70 : AppColors.textSecondary;
 
     return Align(
       alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
@@ -260,10 +509,7 @@ class _MessageBubble extends StatelessWidget {
           maxWidth: MediaQuery.of(context).size.width * 0.78,
         ),
         margin: const EdgeInsets.only(bottom: AppSpacing.md),
-        padding: const EdgeInsets.symmetric(
-          horizontal: AppSpacing.md,
-          vertical: AppSpacing.sm,
-        ),
+        padding: bubblePadding,
         decoration: BoxDecoration(
           color: mine ? AppColors.primary : AppColors.surface,
           borderRadius: BorderRadius.only(
@@ -278,6 +524,7 @@ class _MessageBubble extends StatelessWidget {
         ),
         child: Column(
           crossAxisAlignment: mine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
           children: [
             if (!mine && message.senderName.isNotEmpty)
               Padding(
@@ -291,34 +538,60 @@ class _MessageBubble extends StatelessWidget {
                   ),
                 ),
               ),
-            Text(
-              message.body,
-              style: TextStyle(
-                fontSize: 14,
-                height: 1.35,
-                color: mine ? Colors.white : AppColors.textPrimary,
-              ),
-            ),
-            const SizedBox(height: AppSpacing.xs),
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  formatClock(message.createdAt),
-                  style: TextStyle(
-                    fontSize: 10,
-                    color: mine ? Colors.white70 : AppColors.textSecondary,
+            if (image != null)
+              _ChatImageContent(
+                image: image,
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => ChatImageViewerScreen(image: image),
                   ),
                 ),
-                if (mine) ...[
-                  const SizedBox(width: AppSpacing.xs),
-                  Icon(
-                    read ? Icons.done_all : Icons.done,
-                    size: 13,
-                    color: read ? Colors.white : Colors.white70,
+              ),
+            if (message.body.isNotEmpty)
+              Padding(
+                padding: image == null
+                    ? EdgeInsets.zero
+                    : const EdgeInsets.fromLTRB(
+                        AppSpacing.sm,
+                        AppSpacing.sm,
+                        AppSpacing.sm,
+                        0,
+                      ),
+                child: Text(
+                  message.body,
+                  style: TextStyle(
+                    fontSize: 14,
+                    height: 1.35,
+                    color: mine ? Colors.white : AppColors.textPrimary,
                   ),
+                ),
+              ),
+            Padding(
+              padding: image == null
+                  ? const EdgeInsets.only(top: AppSpacing.xs)
+                  : const EdgeInsets.fromLTRB(
+                      AppSpacing.sm,
+                      AppSpacing.xs,
+                      AppSpacing.sm,
+                      AppSpacing.xs,
+                    ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    formatClock(message.createdAt),
+                    style: TextStyle(fontSize: 10, color: metaColor),
+                  ),
+                  if (mine) ...[
+                    const SizedBox(width: AppSpacing.xs),
+                    Icon(
+                      read ? Icons.done_all : Icons.done,
+                      size: 13,
+                      color: read ? Colors.white : metaColor,
+                    ),
+                  ],
                 ],
-              ],
+              ),
             ),
           ],
         ),

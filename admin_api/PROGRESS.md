@@ -1,6 +1,6 @@
 # Progres — Connect Admin API & Dashboard (CTX-7)
 
-> Terakhir diperbarui: 29 Sep 2026
+> Terakhir diperbarui: 30 Sep 2026
 > Sumber spesripsi: `docs/connect_admin_api_prompt.md`
 
 ## Status ringkas
@@ -17,6 +17,9 @@
 | P7b | CORS untuk klien web (aplikasi customer/driver versi browser) | ✅ Selesai | `src/lib/http/cors.ts` + middleware + pemeriksaan origin kanal WS; `scripts/check-cors.ts` **19 PASS** live; `tests/unit/cors.test.ts` (9 test) |
 | P8 | Saldo driver + halaman simulasi perjalanan (`/simulasi`) | ✅ Selesai | `driver_wallets`/`driver_ledger` (migrasi `0003`), `driver-wallet.service.ts`, `/api/v1/admin/simulation/*`, kanal realtime peran `staff`, halaman `/simulasi`; `scripts/check-simulation-flow.sh` semua lolos live; **160/160 test** |
 | P9 | Tanpa polling: kanal feed (permintaan staf + tawaran driver) & aturan snapshot | ✅ Selesai | `src/realtime/channels.ts` + `src/server/request-feed.service.ts` + 2 endpoint tiket feed; `/simulasi` & `customer_app` tanpa timer pembaca; `scripts/check-realtime-channel.ts` semua lolos live (termasuk kanal feed) |
+| P10 | **Pesan otomatis driver saat order di-ACC** (pesan pertama di percakapan order) | ✅ Selesai | `src/server/driver-greeting.service.ts` + pemanggilan di `assignDriverToOrder` & `driverAcceptOrder`; `tests/unit/driver-greeting.test.ts` (3 test); kontrak chat: `docs/chat_api.md` §8 |
+| P12 | **Chat penumpang dari halaman `/simulasi`** (dikirim atas nama driver yang di-ACC) | ✅ Selesai | `src/pages/api/v1/admin/simulation/orders/[id]/messages.ts` + `listSimulationMessages`/`sendSimulationMessage`; panel chat di `SimulationRunner.vue` (snapshot per sambungan + `chat.message`/`chat.read`); audit `order.simulate_message`; `docs/chat_api.md` §8b |
+| P11 | Pembatalan penumpang ditutup **atomik** saat pengantaran berjalan (langkah 5, `trip_started`) | ✅ Selesai | `TransitionOptions.allowFrom` di `transitionOrder`; `cancelOrderByCustomer` memakai `CANCELLABLE_STATUSES`; aturan statusnya sudah diuji di `tests/unit/order-dto.test.ts` + `order-transitions.test.ts` |
 | P7 | Hardening: rate limit, security headers, health check, runbook, PITR | 🟡 Sebagian | Rate limit (DB), security headers + request-id + JSON log (middleware), CSP terarah (`security.csp`: tile OSM + font Google diizinkan, `script-src` tetap `'self'` + hash Astro), `/api/health`, `scripts/check-wallet-integrity.ts`; **runbook & PITR (backup Neon) belum** |
 
 ## Checklist DoD
@@ -736,3 +739,472 @@ dihapus sehingga server tidak punya posisi baru untuk disiarkan sebagai `driver.
   permintaan/tawaran, chat, dan penutupan bersih).
 - Klien aplikasi sendiri diuji live lewat `customer_app/test/live_realtime_test.dart`
   (`WebSocketRealtimeService` → `disconnected → connecting → connected` + `ChannelReadyEvent`).
+
+## P10. Pesan otomatis driver saat order di-ACC (30 Sep 2026)
+
+Penumpang yang baru saja mendapat driver tidak punya cara membedakan "driver sudah lihat dan
+berangkat" dari "driver dapat ordernya tapi belum bergerak dari tempatnya". Karena itu begitu
+order di-ACC, server mengirim satu pesan dari driver ke percakapan order — pesan pertama yang
+mereka lihat, dan sekaligus titik awal percakapan kalau nanti perlu tanya titik jemput.
+
+### Keputusan
+
+- **Teksnya dari server, bukan dari aplikasi driver.** Aplikasi driver (`driver_app/`) belum
+  ada; kalau sapaan ini dikirim klien, perilakunya bergantung pada aplikasi yang belum ditulis
+  dan staf di `/simulasi` tidak mendapatkannya sama sekali. Ditempatkan di server, satu definisi
+  berlaku untuk semua jalan masuk ke status `driver_assigned`.
+- **Dipanggil dari dua tempat**, karena keduanya adalah "driver menerima order" di sistem ini:
+  `assignDriverToOrder` (staf ACC di `/simulasi` & dashboard — inilah jalur yang dipakai
+  sekarang) dan `driverAcceptOrder` (`POST /api/v1/orders/{id}/accept`, untuk aplikasi driver).
+- **Hanya saat drivernya benar-benar berganti** (`order.driverId !== driver.id`). Menugaskan
+  ulang order ke driver yang sama tidak mengirim sapaan kedua.
+- **Tidak memakai `sendOrderMessage`.** Fungsi itu jalur permintaan pengguna (memeriksa
+  kepemilikan order, memakan kuota rate limit per pengirim, menolak order tanpa driver). Pesan
+  ini lahir dari sistem tepat setelah kepemilikan order ditetapkan, jadi pemeriksaan itu tidak
+  relevan — dan yang lebih penting, kegagalannya **tidak boleh** menggagalkan ACC-nya.
+- **Kegagalan hanya dicatat** (`logger.warn('driver_greeting_failed')`): order sudah tersimpan
+  dan `order.status` sudah disiarkan, jadi yang hilang cuma satu kalimat.
+
+### Isi
+
+- `src/server/driver-greeting.service.ts` (baru): `DEFAULT_DRIVER_GREETING`
+  (**"saya akan segera datang, terima kasih"**), `driverGreetingText(setting)` — setelan driver
+  menang, kosong/berisi spasi berarti pakai bawaan — dan `sendDriverGreetingMessage()` yang
+  menyimpan pesan `sender_role: driver` lalu menyiarkan `chat.message` ke kanal order.
+- `src/server/order.service.ts`: pemanggilan setelah `publishRequestRemoved`/
+  `publishOrderOfferRemoved` di kedua fungsi, jadi penumpang menerima `order.status`
+  (`driver_assigned`) lebih dulu, sapaan menyusul.
+- `tests/unit/driver-greeting.test.ts` (3 test): teks bawaan, setelan driver dipangkas tepinya,
+  dan teks bawaan lolos kontrak pesan chat (1–500 karakter).
+- Klien **tidak berubah**: sapaan ini pesan biasa di kanal yang sama (`chat.message`), jadi
+  layar chat penumpang menampilkannya seperti pesan lain — dan kanal order sudah disimak
+  sejak layar pelacakan dibuka.
+
+### Setelan per driver (belum)
+
+Teks khusus per driver **belum bisa diisi**: kolomnya belum ada di skema `drivers`, dan
+menambahkannya berarti `ALTER TABLE` + migrasi yang harus dijalankan ke database dev sebelum
+kode yang membaca kolom itu di-deploy (kalau tidak, semua query `drivers` — termasuk login
+driver — gagal). Sampai itu diputuskan, `driverGreetingText(null)` selalu memakai teks bawaan.
+Menambahkannya nanti hanya perlu: kolom `greeting_message` di `src/db/schema/drivers.ts`,
+migrasi drizzle, lalu teruskan nilainya di `sendDriverGreetingMessage`.
+
+### Verifikasi
+
+- Gate: `bun run test` **194/194** (21 berkas), `bunx astro check` 0 error (211 berkas),
+  `eslint` bersih, `bun run build` sukses.
+- Sisi klien: `flutter analyze` bersih; `flutter test` **66 lulus** (lihat
+  `customer_app/PROGRESS.md` C13).
+- **Belum di-deploy** saat commit ini dibuat — worker masih versi `f7d44df9`.
+
+## P11. Pembatalan penumpang ditutup atomik saat pengantaran berjalan (30 Sep 2026)
+
+Aturan produknya sudah ada sejak awal: `trip_started` — langkah 5 "Konfirmasi menuju tujuan"
+— tidak masuk `CANCELLABLE_STATUSES`, jadi `can_cancel` false dan `cancelOrderByCustomer`
+membalas `409 ORDER_INVALID_STATUS`. Yang kurang **atomisitasnya**: pemeriksaan itu memakai
+status hasil bacaan sebelumnya, sedangkan `transitionOrder` membaca ulang status sebelum
+update — dan `trip_started → cancelled` sendiri **sah** (staf boleh menghentikan perjalanan
+yang berjalan). Jadi pembatalan penumpang yang kalah balapan dengan konfirmasi penjemputan
+masih bisa menulis `cancelled`.
+
+- `TransitionOptions.allowFrom` (opsional) masuk ke `WHERE` update bersyarat di
+  `transitionOrder`: status asal harus salah satu dari daftar itu. Kosong = perilaku lama,
+  jadi seluruh transisi staf/driver tidak berubah.
+- `cancelOrderByCustomer` mengirim `allowFrom: CANCELLABLE_STATUSES`, jadi batas aturan
+  penumpang ikut sampai ke penulisan. Kalah balapan sekarang berarti
+  `409 ORDER_STATUS_CHANGED` (order tetap berjalan), bukan order yang terbatalkan.
+- Sisi klien ikut diperbaiki di `customer_app` (C14): `can_cancel` dari snapshot lama di
+  layar yang hidup lama membuat tombol "Batalkan pesanan" tetap tampil selama pengantaran.
+
+## P12. Chat penumpang dari halaman `/simulasi` (30 Sep 2026)
+
+Sampai P11, percakapan order hanya bisa diuji dari sisi penumpang: pesan masuk dari driver
+hanya datang kalau ada aplikasi driver, dan `driver_app/` masih kosong. Staf yang menjalankan
+simulasi tidak punya cara menjawab pertanyaan penumpang — padahal justru percakapan itu yang
+paling mungkin muncul di perjalanan sungguhan ("saya di depan gedung", "tolong tunggu 2 menit").
+
+### Keputusan: bicara **sebagai driver**, bukan sebagai staf
+
+Halaman simulasi sudah berperan sebagai driver di semua langkah lain (posisi, konfirmasi
+penjemputan, penyelesaian perjalanan), jadi pesannya pun dikirim atas nama driver yang di-ACC.
+Alternatifnya — menambah `staff` sebagai peran ketiga di `order_messages` — berarti mengubah
+enum lewat migrasi **dan** membuka pertanyaan baru (privasi nomor telepon, siapa yang boleh
+ikut percakapan). Untuk v1, jalur komunikasi staf tetap `order_notes`.
+
+Akibatnya penumpang melihat pesan dari **nama drivernya** (mis. "Eko Saputra"), jadi layar
+penumpang diuji apa adanya. Agar jejak operator tidak hilang, setiap kiriman menulis satu baris
+`audit_logs` (`order.simulate_message`), dan pesannya sendiri tetap tercatat sebagai pesan driver
+(`sender_id` = driver).
+
+### Isi
+
+- `src/server/simulation.service.ts`: `listSimulationMessages()` dan `sendSimulationMessage()`
+  memanggil **service chat yang sama** dengan endpoint penumpang/driver
+  (`listOrderMessages`/`sendOrderMessage`) dengan viewer `{ role: 'driver', id: order.driver_id }`
+  — jadi semua aturan (butuh driver `409 ORDER_DRIVER_NOT_ASSIGNED`, tutup setelah selesai
+  `CHAT_CLOSED`, tandai dibaca → `chat.read` sebagai `driver`, rate limit kirim) tidak punya
+  versi kedua. Order tanpa driver ditolak lebih dulu dengan pesan yang sesuai konteks simulasi.
+- `src/pages/api/v1/admin/simulation/orders/[id]/messages.ts` (baru): `GET` snapshot + `POST`
+  kirim, keduanya lewat sesi staf dan izin `simulation:run` (halaman ini memang hanya untuk
+  menjalankan simulasi).
+- `src/server/audit.service.ts`: aksi audit baru `order.simulate_message`.
+- `src/components/simulation/SimulationRunner.vue`: panel "Chat penumpang" — gelembung pesan
+  (driver kanan, penumpang kiri), centang "sudah dibaca" dari event `chat.read`, kotak
+  pesan + tombol Kirim (`Ctrl/Cmd+Enter`), dan status kotak: nonaktif sebelum driver di-ACC,
+  tertutup setelah perjalanan selesai (riwayat tetap terbaca).
+
+### Realtime & snapshot
+
+Kanal order yang sudah dibuka halaman itu (`chat.message`/`chat.read`) yang membawa pesan baru;
+snapshot `GET` diambil saat driver pertama kali ada **dan setiap kali kanal tersambung** —
+pola yang sama dengan layar pelacakan penumpang, bukan timer berkala. Pesan yang dikirim dari
+halaman ini dua kali sampai (respons `POST` + event milik pengirim), jadi klien membuang
+duplikatnya lewat `message.id`.
+
+### Verifikasi
+
+- Gate: `bun run test` **194/194** (21 berkas), `bunx astro check` 0 error (212 berkas),
+  `eslint` bersih, `bun run build` sukses.
+- Belum ada test otomatis untuk panel ini (butuh DB + browser; `test:e2e` Playwright belum
+  ditulis). Yang bisa diverifikasi cepat setelah deploy: jalankan simulasi sampai langkah 2,
+  kirim pesan dari panel, lalu pastikan pesan itu muncul di layar chat penumpang dengan nama
+  driver — dan balasannya muncul di panel tanpa menyegarkan halaman.
+- **Sudah di-deploy** sebagai worker **`aab6bd17`** (2 653 KiB, startup 40 ms) — verifikasi
+  live penuh untuk P10–P12 belum dijalankan saat catatan ini ditulis.
+
+---
+
+## P13. Gambar di chat: kompresi di klien, simpan di R2 (30 Sep 2026)
+
+Fitur ini dimulai dari satu permintaan sederhana ("upload gambar di chat, kompres ke WebP
+70%, simpan di R2, configable ke local"), tetapi keputusannya diambil setelah **diukur** —
+bukan diperkirakan — karena pertanyaan pertama yang muncul justru soal ukuran aplikasi.
+
+### Keputusan: kompresi di klien, verifikasi di server
+
+`flutter_image_compress` diukur sungguhan dengan membangun APK release sebelum dan sesudah
+ditambahkan:
+
+| Keadaan | APK release (universal, 4 ABI) | Selisih |
+| --- | --- | --- |
+| Baseline | 58.907.630 B | — |
+| `+ image_picker` | 58.961.936 B | **+53 KB** |
+| `+ flutter_image_compress` | 58.962.169 B | **+14 KB** (isi asli: dex 13.646 B + NOTICES 56 B) |
+
+Berkasnya tampak hanya tumbuh 233 B karena padding blok tanda tangan APK ikut menyusut; yang
+jujur dilaporkan adalah pertumbuhan isinya (±14 KB). Sebabnya di Android plugin ini memakai
+encoder WebP sistem (`Bitmap.compress`), dan `commons-io` + `androidx.heifwriter` dibuang R8 —
+hanya `ExifInterface` dan jalur kompresinya yang tersisa. (Di iOS biayanya berbeda: plugin
+mengompilasi `SDWebImage` + `SDWebImageWebPCoder`, tetapi angka itu **tidak** bisa diukur di
+mesin ini — Xcode/CocoaPods tidak terpasang — jadi tidak dilaporkan sebagai hasil ukur.)
+
+Karena biaya di Android praktis nol, kompresi tetap di klien. Sisi server justru **tidak
+mungkin** menanggungnya: plan Free Cloudflare dibatasi **10 ms CPU per request** (encoding foto
+12 MP butuh ratusan ms), dan batas memori Worker 128 MB nyaris tersentuh oleh bitmap RGBA 12 MP
+saja. Server tetap memegang kendali lewat verifikasi: format & dimensi dibaca dari **kepala
+berkas**, bukan dari `Content-Type` klien.
+
+### Isi
+
+- **Endpoint**
+  - `POST /api/v1/orders/{id}/messages/image` — `multipart/form-data`, field `image`.
+  - `GET /api/v1/orders/{id}/messages/{message_id}/image` — menyajikan isi berkas.
+  - `POST /api/v1/admin/simulation/orders/{id}/messages/image` — panel `/simulasi`.
+- **`src/lib/image.ts`** — pengenalan format & dimensi dari byte, murni dan bisa diuji:
+  WebP (`VP8 `/`VP8L`/`VP8X`), JPEG (dengan lompatan segmen), PNG. Ketiga bentuk WebP dikenali
+  karena encoder Android bisa menulis salah satunya tergantung sumbernya.
+- **`src/server/chat-image.service.ts`** — validasi + simpan ke R2 + penyusunan URL. Kunci objek
+  `chat/{order_id}/{uuid}.{ext}`; **berkas diunggah lebih dulu, baris `order_messages`
+  menyusul** (`discardChatImage` membersihkan objek bila insert-nya gagal).
+- **`src/lib/http/upload.ts`** — pembacaan satu berkas multipart dengan ukuran diperiksa dua kali
+  (`content-length` sebelum `formData()` supaya body raksasa tidak pernah ditampung di memori,
+  lalu ukuran berkas sebenarnya setelah parsing).
+- **`src/server/chat-viewer.ts`** — pemetaan bearer token → sudut pandang percakapan, dipakai
+  bersama endpoint chat dan endpoint gambar (sebelumnya duplikat di dalam rute).
+- **Aturan yang tidak diduplikasi**: syarat boleh-mengirim (ada driver, perjalanan belum
+  selesai) dan kuota kirim diekstrak ke `assertChatWritable()` — jalur teks dan gambar
+  memakainya bersama, jadi tidak ada versi kedua yang bisa menyimpang.
+- **Rate limit gambar = rate limit pesan** (30/60 detik): satu gambar tetap satu pesan dari
+  sudut pandang pengguna.
+- **Migrasi `drizzle/0005_chemical_mordo.sql`** — lima kolom nullable di `order_messages`
+  (`image_key`, `image_mime`, `image_width`, `image_height`, `image_bytes`). **Belum dijalankan**
+  di database — menunggu izin, karena kode baru menuntut kolomnya sudah ada.
+
+### Penyimpanan & penyajian
+
+Bucket R2 baru `connect-images` dengan akses publik di
+`https://pub-b53b6aab88414ab69d7892789173c6f5.r2.dev`; `CHAT_IMAGE_PUBLIC_BASE_URL` di
+`wrangler.jsonc` menunjuk ke sana, sehingga di produksi penumpang/driver dilayani CDN dan Worker
+tidak ikut bekerja saat gambar dibuka.
+
+Kalau variabel itu **kosong**, `image.url` yang dikirim ke klien berupa jalur relatif
+`/api/v1/orders/…/image` (endpoint Worker). Itu keadaan dev — `wrangler dev` menyimpan objek R2
+secara lokal, jadi alamat publik bucket produksi tidak akan menemukannya. Rencana "simpan di
+local" yang diminta tidak bisa berarti folder disk: **Worker tidak punya filesystem**, dan
+`node:fs` tidak tersedia di workerd. Yang berlaku sekarang: saat dev, binding R2 otomatis lokal
+(`.wrangler/state`) — dan endpoint Worker di atas yang menyajikannya ke aplikasi.
+
+Endpoint gambar menerima **dua** jalur identitas: bearer token (penumpang/driver) dan sesi
+cookie staf dengan izin `order:read` (halaman `/simulasi`). Tanpa jalur kedua, panel simulasi
+menampilkan gambar rusak **hanya saat dev** — jenis cacat yang paling mudah lolos ke produksi.
+
+### Verifikasi
+
+- `bun run test` **217/217** (23 berkas) — termasuk `image.test.ts` (9: dimensi WebP lossy/
+  lossless/extended, PNG, JPEG dengan segmen sebelum SOF, byte bukan gambar, WebP terpotong,
+  RIFF non-WebP, dan tidak tertukarnya PNG vs WebP) dan `chat-image.test.ts` (10: penolakan
+  byte bukan gambar, dimensi di luar batas, gambar sah tapi tanpa binding R2 →
+  `IMAGE_STORAGE_UNAVAILABLE`, dua cabang URL, serta DTO gambar).
+- `bunx astro check` 0 error (222 berkas), `eslint` bersih, `bun run build` sukses.
+- `vitest.config.ts` menulis env ujinya sebagai `Record<string, string>`: `wrangler types`
+  menurunkan tipe **literal** untuk variabel di `wrangler.jsonc` (mis. `CORS_ALLOWED_ORIGINS:
+  ""`), sehingga nilai uji yang memang berbeda dari produksi ditolak pemeriksa tipe.
+- **Belum ada uji live** untuk unggah gambar: butuh migrasi diterapkan lebih dulu, lalu satu
+  unggahan nyata dari aplikasi penumpang (atau panel simulasi) dengan bucket terisi.
+  (Migrasi sudah diterapkan pada 30 Sep 2026 — lihat P14; unggahan nyatanya masih belum diuji.)
+
+### Langkah deploy yang tersisa
+
+1. ~~`cd admin_api && bun run db:migrate`~~ — **sudah diterapkan 30 Sep 2026** (disetujui
+   pemilik proyek). Kolom `image_key`, `image_mime`, `image_width`, `image_height`,
+   `image_bytes` kini ada di `order_messages`.
+2. **Urutannya mengikat**: jangan deploy worker sebelum migrasi diterapkan. Paket worker yang
+   dibuat setelah kolom gambar ada akan meminta kolom itu di setiap query `order_messages` —
+   termasuk jalur chat penumpang dan panel `/simulasi`, bukan hanya fitur gambar.
+3. `CLOUDFLARE_ACCOUNT_ID=d3ee240835c197d74ed87d9b9dc034e8 bun run deploy` — bucket
+   `connect-images` dan binding `CHAT_IMAGES` sudah siap, jadi tidak ada langkah R2 tambahan.
+4. Verifikasi live: unggah satu gambar dari aplikasi penumpang, pastikan muncul di layar chat
+   lawan bicara dan di panel `/simulasi`, lalu periksa objeknya ada di bucket.
+
+## P14. Detail order: peta rute + riwayat percakapan untuk staf (30 Sep 2026)
+
+Halaman `/dashboard/orders/{id}` sudah ada sejak lama, tetapi hanya berisi teks: alamat
+dengan koordinat, dan tidak menampilkan percakapan sama sekali. Permintaan kali ini
+menambahkan dua bagian yang memang belum ada di sana — **peta rute + posisi terakhir driver**
+dan **riwayat percakapan penumpang–driver**.
+
+### Keputusan: baca-saja, tidak menghitung apa pun
+
+Bagian peta memakai snapshot rute yang **sudah tersimpan** (`orders.pickup_route` /
+`drop_route`, leg mengikuti status order), bukan `ensureOrderRoute`. Membuka halaman order
+tidak boleh memanggil penyedia rute publik: itu permintaan keluar dan biaya yang tidak diminta
+siapa pun, dan bisa membebani penyedia hanya karena staf menelusuri daftar order. Kalau
+geometrinya memang belum pernah dihitung, peta tetap berguna dengan dua penanda (jemput dan
+tujuan) dan UI-nya mengatakan rutenya belum dihitung — bukan menggambar garis lurus yang
+seolah-olah rute asli.
+
+Posisi driver hanya ikut tampil selama perjalanan masih berjalan (`DRIVER_TRACKED_STATUSES`).
+`drivers.last_lat` tetap terisi setelah perjalanan selesai, tetapi bukan lagi posisi yang
+berhubungan dengan order itu; menampilkannya membuat order lama tampak sedang berjalan.
+Definisinya dipindah ke `types/orders.ts` supaya daftar status yang sama tidak punya dua
+versi (`updateDriverLocation` sekarang memakai konstanta yang sama).
+
+Percakapan dibaca lewat `listOrderMessagesForStaff` (izin `order:read`, sama seperti izin yang
+sudah membolehkan staf membaca order mana pun). Bedanya dari `listOrderMessages` bukan sekadar
+hak akses, tetapi apa yang **tidak** dilakukannya: **tidak** menandai pesan sudah dibaca dan
+**tidak** menyiarkan `chat.read`. Kalau staf membaca lewat jalur pemilik percakapan, penumpang
+akan melihat centang "sudah dibaca" untuk pesan yang tidak pernah dibaca driver mana pun —
+jejak yang salah di layar orang lain, dan tidak bisa ditarik kembali setelah tersiar.
+
+Halaman ini juga **tidak** memakai kanal realtime: peta realtime sudah ada di `/simulasi`, dan
+detail order adalah halaman penanganan (melihat apa yang terjadi), bukan monitor langsung.
+Waktunya tetap ditampilkan supaya tidak ada kesan "sekarang".
+
+### Isi
+
+- `components/simulation/SimulationMap.vue` → **`components/maps/RouteMap.vue`**: komponen peta
+  itu tidak pernah khusus simulasi (props-nya murni geometri + penanda), dan sekarang dipakai
+  dua halaman. Halaman yang memakainya tetap wajib mengimpor `leaflet/dist/leaflet.css` sendiri
+  (island `client:only` tidak menautkan CSS-nya).
+- `getOrderRouteSnapshot(orderId)` + `buildOrderRouteSnapshot()` di `route.service.ts`; bagian
+  murninya dipisah supaya keputusan leg dan penolakan JSONB korup bisa diuji tanpa database.
+- `listOrderMessagesForStaff()` di `chat.service.ts`.
+- Halaman detail: peta (island `client:only`), ringkasan leg/jarak/ETA, dan daftar percakapan
+  (gelembung, nama pengirim, jam, penanda sudah dibaca, gambar lampiran).
+
+### Temuan: satu bagian gagal tidak boleh menjatuhkan halaman
+
+Percobaan pertama di runtime lokal membalas **500**. Sebabnya bukan kode baru ini: query
+`order_messages` meminta kolom lampiran gambar (`image_key`, `image_mime`, …) yang **belum ada
+di database** karena migrasi `0005` (P13) masih menunggu diterapkan. Yang membuatnya fatal
+adalah bentuk pemuatannya — satu bagian yang gagal menjatuhkan seluruh halaman, padahal
+justru saat ada masalah halaman inilah yang paling dibutuhkan tim ops.
+
+Sekarang peta dan percakapan dimuat terpisah (`Promise.allSettled`): kegagalan satu bagian
+hanya menampilkan pesan di bagian itu. Galat tak terduga tidak ditampilkan apa adanya ke staf
+(pesannya bisa memuat potongan query dan nama kolom), melainkan dicatat sebagai
+`order_detail_section_failed` dan diganti pesan umum.
+
+### Verifikasi
+
+- `bun run test` **224/224** (24 berkas) — termasuk `order-route-snapshot.test.ts` (7):
+  pemilihan leg per status, urutan prioritas leg pengantaran saat rutenya sudah ada, order tanpa
+  driver, penyembunyian posisi driver pada order selesai/dibatalkan, normalisasi waktu ke ISO,
+  dan sembilan bentuk JSONB korup yang harus diperlakukan sebagai "belum dihitung".
+- `bunx astro check` 0 error (224 berkas), `eslint` bersih, `bun run build` sukses.
+- **Uji nyata di runtime Worker** (`wrangler dev` + database produksi, sesi staf `admin@connect.id`,
+  order `ORD-2026-0080` berstatus `trip_started`): halaman **200**, urutan peta membaca
+  `routeKey: trip:2026-09-30T00:14:25.407Z`, 198 titik geometri OSRM asli, posisi driver terakhir
+  beserta waktunya, dan ringkasan "11.6 km · 15 menit".
+- Sebelum migrasi diterapkan, bagian percakapan menampilkan pesan degradasinya sementara order
+  dan peta tetap utuh — perilaku yang memang diinginkan, dan yang membuktikan pemisahan bagian
+  itu bekerja.
+- **Setelah migrasi `0005` diterapkan dan disetujui pemilik proyek**, bagian percakapan diuji
+  ulang dengan isi nyata: tiga pesan order `ORD-2026-0080` tampil lengkap — sapaan otomatis
+  driver ("saya akan segera datang, terima kasih"), balasan driver, dan balasan penumpang —
+  dengan sisi gelembung yang benar (driver kanan `bg-primary`, penumpang kiri `bg-muted`) dan
+  penanda "sudah dibaca" pada pesan driver.
+- **Bukti baca-saja**: `read_at` ketiga pesan dicatat sebelum dan sesudah halaman dibuka, dan
+  nilainya **tidak berubah** (`2026-09-30T00:29:57.609Z` tetap sama; pesan penumpang tetap
+  `null`). Kalau staf membaca lewat jalur pemilik percakapan, ketiga nilai itu akan berubah —
+  jadi inilah yang membuktikan pemisahan jalurnya benar.
+- Catatan lingkungan: server `astro dev` yang sedang berjalan di `:4321` rusak karena cache
+  `deps_ssr` Vite basi setelah re-optimasi (`The file does not exist at .../deps_ssr/handler-*.js`).
+  Uji di atas karena itu dijalankan di `wrangler dev` terpisah, bukan dengan mematikan server itu.
+
+## P15. `astro dev` memulangkan halaman kosong (30 Sep 2026)
+
+Gejala: `bun run dev` membalas **HTTP 200 dengan body 0 byte** untuk seluruh halaman dashboard
+(dan `/simulasi`) — di browser tampak putih kosong. Halaman yang tidak menyentuh Vue
+(`/login`) normal, dan **build produksi juga normal** (`bun run build` + `wrangler dev`:
+`/dashboard` 40 KB, `/dashboard/orders` 57 KB, detail order 69 KB).
+
+### Bukan penyebabnya (sudah diuji satu per satu)
+
+- **Cache Vite basi.** Dihapus (`rm -rf node_modules/.vite`) dan server dijalankan ulang — tetap kosong.
+- **Fitur CSP Astro 7.** Dinonaktifkan sementara — tetap kosong.
+- **`vite.ssr.noExternal: ['reka-ui']`.** Ditambahkan — tetap kosong.
+- **Versi dependensi tidak sinkron.** Terpasang **sama persis** dengan `bun.lock`: astro 7.3.5,
+  @astrojs/vue 7.0.3 (itu versi terbaru yang diterbitkan), vue 3.5.43, reka-ui 2.10.5.
+- **Perubahan yang belum di-commit di worktree ini.** Halaman `/dashboard` dan `/simulasi`,
+  yang tidak disentuh perubahan itu, sama-sama kosong.
+
+### Sejauh mana penyebabnya berhasil dipersempit
+
+Dengan halaman percobaan kecil (sudah dihapus setelah dipakai):
+
+| Bentuk komponen | Hasil di `astro dev` |
+| --- | --- |
+| `<Primitive>teks</Primitive>` (reka-ui) | normal (5,8 KB) |
+| `<div><slot/></div>` | normal (5,8 KB) |
+| `<Primitive v-bind="reactiveOmit(props,'class')">teks</Primitive>` | normal (5,8 KB) |
+| `<Primitive><slot/></Primitive>` | **kosong + `[Vue warn]: Unhandled error during execution of render function`** |
+
+Pola terakhir itu adalah bentuk **setiap komponen shadcn-vue** (`Badge`, `Button`, …) dan juga
+dipakai reka-ui sendiri (`TooltipProvider`, `SidebarProvider` — terlihat di jejak `/simulasi`).
+Karena `DashboardLayout` selalu memuat island shell, **semua** halaman dashboard terkena.
+
+Bukti pendukung: `@astrojs/vue/dist/server.js` membangun slot island sebagai
+`slots[key] = () => h(StaticHtml, …)` — **satu vnode**, bukan larik — sementara jalur render
+klien di Vue memanggil `ensureValidVNode(slot(props))` yang memanggil `.some()` pada hasilnya.
+Komponen reka-ui tidak punya `ssrRender`, jadi SSR Vue menjatuhkannya ke jalur render klien,
+dan di situlah slot Astro dipakai lewat jalur yang tidak menyiapkannya. Jejak `/simulasi`
+menunjuk komponen reka-ui, konsisten dengan itu.
+
+### Akar masalahnya (terbukti)
+
+Instrumentasi harus dijalankan **setelah cache `deps_ssr` Vite dihapus** — tanpa itu Vite memakai
+salinan lama dari `node_modules` dan tambalan tidak pernah terpakai (percobaan pertama saya
+sia-sia karena itu). Setelah cache dibersihkan, galat aslinya muncul:
+
+```
+TypeError: Cannot read properties of null (reading 'ce')
+  at renderSlot (@vue/runtime-core/dist/runtime-core.esm-bundler.js:3323)
+  at probe-slot.vue:7          ← slot dipanggil dari normalizeChildren saat render Primitive
+  at normalizeChildren (…:8066)
+  at createBaseVNode (…:7856)
+```
+
+`renderSlot` memulai dengan membaca `currentRenderingInstance.ce`, dan di rantai ini
+`currentRenderingInstance` **null**. Rantainya: komponen reka-ui (`Primitive`) tidak punya
+`ssrRender`, jadi SSR Vue menanganinya lewat jalur render klien; di dalam render itu
+`normalizeChildren` memanggil slot milik komponen pemakainya, slot itu memanggil `renderSlot`,
+dan pada titik itu Vue tidak punya instance render yang sedang aktif. Satu `TypeError` di tengah
+render membuat aliran respons Astro mati **setelah status 200 dikirim** — itulah sebabnya yang
+tampak hanya halaman kosong tanpa satu pun pesan galat di log.
+
+Dugaan "slot Astro satu vnode vs larik" **gugur**: tambalan slot-ke-larik di
+`@astrojs/vue/dist/server.js` tidak mengubah apa pun.
+
+### Perbaikan yang terbukti
+
+Menjaga baris itu terhadap instance null:
+
+```js
+// @vue/runtime-core, renderSlot()
+if (currentRenderingInstance && (currentRenderingInstance.ce || …)) { … }
+```
+
+Dengan penjaga itu, `astro dev` kembali normal seluruhnya: `/dashboard` **104 KB**,
+`/dashboard/orders` **144 KB** (20 badge terender), **0** peringatan `Unhandled error`, dan
+halaman detail order beserta peta tetap utuh. Kesimpulannya: slot-nya sendiri sehat — yang
+kurang hanya penjaga di Vue, dan penjaga itu tidak pernah terpakai di build produksi (yang
+sejak awal jalan), sehingga cacat ini murni milik jalur `astro dev`.
+
+`vue` 3.5.43 adalah versi terbaru yang diterbitkan, jadi perbaikan ini belum ada di rilis mana
+pun. **Semua tambalan sudah dipulihkan** dan `node_modules` kembali seperti semula, karena
+mengubah isi dependensi harus jadi keputusan pemilik proyek (bun mendukung `bun patch` supaya
+perbaikan ini ikut ter-commit dan diterapkan saat install).
+
+### Jalan sementara yang terbukti
+
+`bun run build && bun run preview` (wrangler dev) — halaman terender penuh, dan itulah yang
+dipakai untuk verifikasi P14. Ini juga sebabnya jalur ini tidak terlihat sebelumnya: verifikasi
+proyek ini memang selalu lewat build + wrangler dev, bukan `astro dev`.
+
+Pekerjaan lanjutan: terapkan penjaga itu lewat `bun patch` (supaya ikut ter-commit dan otomatis
+terpasang), atau laporkan ke upstream Vue dengan repro di atas — saat itu `astro dev` bisa
+dipakai lagi tanpa tambalan lokal.
+
+## P16. Dialog "Batalkan order" tertutup peta (30 Sep 2026)
+
+Setelah peta ditambahkan ke halaman detail order (P14), dialog konfirmasi pembatalan **tertutup
+separuh oleh peta**: pane Leaflet memakai `z-index` 200–1000, sedangkan dialog dan dropdown di
+dashboard `z-50`. Selama wadah peta tidak membentuk stacking context sendiri, pane itu ikut
+bertarung di akar dokumen dan menang.
+
+Perbaikannya satu kelas di komponen peta bersama: `<div class="relative isolate">` —
+`isolation: isolate` mengunci seluruh z-index Leaflet di dalam wadahnya, sehingga tidak lagi
+mengalahkan lapisan mana pun di halaman. Berlaku untuk halaman `/simulasi` juga.
+
+### Catatan metodologi: hit-testing tidak cukup untuk memeriksa hal ini
+
+Pemeriksaan pertama saya menyimpulkan **salah** ("dialog aman") karena memakai
+`document.elementFromPoint`: pane Leaflet memakai `pointer-events: none`, jadi justru **dilewati**
+oleh hit-testing — peta yang menutupi dialog tidak pernah terlihat oleh pemeriksaan itu. Uji
+yang benar adalah memaksa `pointer-events: auto` pada pane lalu menyampling seluruh wilayah
+irisan dialog×peta (Playwright, viewport 1280×720, terhadapp build produksi via `wrangler dev`):
+
+| Keadaan | Titik di wilayah irisan yang dimenangkan peta |
+| --- | --- |
+| Tanpa `isolate` | **989 dari 1032 (96%)** — inilah "separuh tertutup peta" yang dilaporkan |
+| Dengan `isolate` | **0 dari 1032** |
+
+Skrip pemeriksanya sementara (sudah dihapus setelah dipakai); cara menyusunnya ada di tabel ini.
+
+### Belum terkirim: produksi masih mengirim bundel sebelum `isolate`
+
+Perbaikan di atas **ada di kode, bukan di worker**. Keluhannya datang lagi sesudahnya, dan
+pemeriksaan terhadap `https://connect-admin.faisaldwiki69.workers.dev` menjelaskan kenapa:
+halaman detail order versi live sudah memuat peta & percakapan, tetapi bundel petanya masih yang
+lama — wadahnya `{class:"relative"}`, tanpa `isolate`.
+
+| Uji (viewport 1280×720, dialog dibuka di `ORD-2026-0080`) | Titik irisan yang dikuasai peta |
+| --- | --- |
+| Worker produksi, apa adanya | **2240 dari 2240 (100%)** |
+| Build produksi lokal, tanpa `isolate` (A/B: `isolation` dimatikan saat halaman sudah jalan) | 2240 dari 2240 (100%) |
+| Build produksi lokal, apa adanya (dengan `isolate`) | **0 dari 2240** |
+
+Cara membedakan "perbaikannya salah" dari "perbaikannya belum dikirim": bandingkan berkas yang
+benar-benar diunduh browser, jangan hanya kode sumbernya. Chunk masuk `RouteMap.<hash>.js` hanya
+116 B dan mengimpor chunk isinya lewat nama; ambil chunk isi itu dari halaman live
+(`/_astro/RouteMap.CjlRCk_D.js`, 6 236 B), lalu cari kelas wadah petanya:
+
+| Bundel | Kelas wadah peta | Ukuran chunk isi |
+| --- | --- | --- |
+| Produksi (saat catatan ini ditulis) | `relative` | 6 236 B |
+| Build lokal sekarang | `relative isolate` | 6 244 B |
+
+Selisihnya tepat 8 byte (`" isolate"`). Karena itu: **jangan menyimpulkan P16 selesai sebelum
+worker-nya di-deploy ulang** — mengubah kode, `wrangler.jsonc`, atau migrasi tidak berpengaruh
+pada berkas klien yang sudah terkirim. Menunggu keputusan pemilik produk untuk mengirim.

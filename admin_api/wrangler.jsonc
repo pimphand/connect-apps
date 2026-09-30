@@ -24,8 +24,16 @@
     // localhost/127.0.0.1 selalu diizinkan, jadi `flutter run -d chrome` tidak butuh
     // entri apa pun di sini. Isi saat aplikasi web sudah di-deploy, mis.
     // "https://app.connect.id". Kebijakannya ada di src/lib/http/cors.ts.
-    "CORS_ALLOWED_ORIGINS": ""
+    "CORS_ALLOWED_ORIGINS": "",
+    // Alamat publik bucket gambar chat. Kalau diisi, URL gambar yang dikirim ke klien
+    // menunjuk langsung ke bucket ini (dilayani CDN). Dikosongkan = disajikan lewat
+    // endpoint Worker; itu yang dibutuhkan saat dev, karena binding R2-nya lokal.
+    // Nilai ini bisa ditimpa per-mesin lewat .dev.vars (lihat docs/chat_api.md §9).
+    "CHAT_IMAGE_PUBLIC_BASE_URL": "https://pub-b53b6aab88414ab69d7892789173c6f5.r2.dev"
   },
+  // Gambar chat: data besar tulis-sekali-baca-berulang, jadi tempatnya di R2 — bukan di
+  // database, dan bukan di aset statis Worker yang ikut setiap deploy.
+  "r2_buckets": [{ "binding": "CHAT_IMAGES", "bucket_name": "connect-images" }],
   // Koneksi ke Supabase Postgres lewat Hyperdrive (connection pooling).
   "hyperdrive": [{
     "binding": "HYPERDRIVE",

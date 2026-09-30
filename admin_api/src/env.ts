@@ -37,6 +37,18 @@ const EnvSchema = z.object({
   // Daftar origin aplikasi web yang boleh memanggil /api/v1/* (dipisah koma).
   // Kosong = hanya klien native + localhost yang diizinkan (lihat src/lib/http/cors.ts).
   CORS_ALLOWED_ORIGINS: z.string().optional(),
+  // Alamat publik bucket gambar chat (r2.dev atau custom domain), mis.
+  // "https://pub-xxxxxxxx.r2.dev". Kosong = gambar disajikan lewat endpoint Worker — itu
+  // keadaan dev, karena `wrangler dev` menaruh objek R2 secara lokal sehingga alamat
+  // publik bucket produksi tidak akan menemukannya (lihat server/chat-image.service.ts).
+  CHAT_IMAGE_PUBLIC_BASE_URL: z
+    .string()
+    .trim()
+    .refine(
+      (value) => value === '' || /^https?:\/\//.test(value),
+      'CHAT_IMAGE_PUBLIC_BASE_URL harus diawali http:// atau https://, atau dikosongkan.',
+    )
+    .optional(),
 });
 
 export type Env = z.infer<typeof EnvSchema>;

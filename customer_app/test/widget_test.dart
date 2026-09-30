@@ -104,9 +104,11 @@ void main() {
     expect(find.textContaining('Ayu Lestari'), findsOneWidget);
 
     // Layanan yang bisa dipesan dan yang belum tersedia.
-    expect(find.text('Ojek'), findsOneWidget);
-    expect(find.text('Motor, 1 orang'), findsOneWidget);
+    expect(find.text('Motor'), findsOneWidget);
+    expect(find.text('Motor, tarif lebih lega'), findsOneWidget);
     expect(find.text('SEGERA'), findsOneWidget);
+    // Kartu Ojek sudah dihapus dari beranda.
+    expect(find.text('Ojek'), findsNothing);
 
     // Navigasi bawah tetap ada.
     expect(find.text('Beranda'), findsOneWidget);

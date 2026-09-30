@@ -5,7 +5,7 @@ import { driverDocuments, drivers, orderEvents, orders } from '@/db/schema';
 import { businessError, conflict, notFound } from '@/lib/http/errors';
 import { buildPage, clampLimit, decodeCursor } from '@/lib/pagination';
 import { publishOrderEvent } from '@/realtime/publish';
-import type { OrderStatus } from '@/types/orders';
+import { DRIVER_TRACKED_STATUSES } from '@/types/orders';
 
 import { recordAudit } from './audit.service';
 import { toDriverDTO, toDriverDocumentDTO, type DriverDetailDTO, type DriverDTO, type DriverRow } from './dto';
@@ -228,14 +228,6 @@ export async function setDriverAvailability(input: {
   return toDriverDTO(updated);
 }
 
-/** Tahap order yang posisi drivernya relevan untuk disiarkan ke klien. */
-const DRIVER_ACTIVE_STATUSES: readonly OrderStatus[] = [
-  'driver_assigned',
-  'driver_arriving',
-  'driver_arrived',
-  'trip_started',
-];
-
 /**
  * Menyimpan posisi terakhir driver dan mengembalikan id order yang sedang ia jalani.
  * Endpoint lokasi memakai daftar itu untuk menyiarkan event realtime — jadi bagian
@@ -256,7 +248,7 @@ export async function updateDriverLocation(input: {
   const rows = await db
     .select({ id: orders.id })
     .from(orders)
-    .where(and(eq(orders.driverId, input.driverId), inArray(orders.status, [...DRIVER_ACTIVE_STATUSES])))
+    .where(and(eq(orders.driverId, input.driverId), inArray(orders.status, [...DRIVER_TRACKED_STATUSES])))
     .limit(5);
 
   return rows.map((row) => row.id);

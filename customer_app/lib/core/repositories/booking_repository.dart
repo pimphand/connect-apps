@@ -66,6 +66,18 @@ abstract class BookingRepository {
   /// layar sebagai keadaan, bukan sekadar toast.
   Future<ApiChatMessage> sendOrderMessage(String orderId, String body);
 
+  /// Mengirim satu gambar ke percakapan (multipart/form-data, field `image`).
+  ///
+  /// Klien mengompres lebih dulu (`core/media/chat_image.dart`) supaya unggahannya kecil,
+  /// tetapi yang menentukan format dan ukuran tetap server: ia membaca kepala berkasnya
+  /// sendiri, jadi `contentType` di sini tidak pernah dipercaya.
+  Future<ApiChatMessage> sendOrderImageMessage(
+    String orderId, {
+    required List<int> bytes,
+    required String filename,
+    required String contentType,
+  });
+
   Future<ApiOrder> cancelOrder({
     required String orderId,
     required String reason,
@@ -197,6 +209,24 @@ class HttpBookingRepository implements BookingRepository {
     final json = await _client.postJson(
       '/api/v1/orders/$orderId/messages',
       body: {'body': body},
+    );
+
+    return ApiChatMessage.fromJson(json);
+  }
+
+  @override
+  Future<ApiChatMessage> sendOrderImageMessage(
+    String orderId, {
+    required List<int> bytes,
+    required String filename,
+    required String contentType,
+  }) async {
+    final json = await _client.postMultipart(
+      '/api/v1/orders/$orderId/messages/image',
+      field: 'image',
+      bytes: bytes,
+      filename: filename,
+      contentType: contentType,
     );
 
     return ApiChatMessage.fromJson(json);

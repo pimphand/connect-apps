@@ -366,6 +366,24 @@ Map<String, dynamic> _$ApiChannelTicketToJson(_ApiChannelTicket instance) =>
       'protocol_version': instance.protocolVersion,
     };
 
+_ApiChatImage _$ApiChatImageFromJson(Map<String, dynamic> json) =>
+    _ApiChatImage(
+      url: json['url'] as String,
+      mime: json['mime'] as String? ?? '',
+      width: (json['width'] as num?)?.toInt() ?? 0,
+      height: (json['height'] as num?)?.toInt() ?? 0,
+      bytes: (json['bytes'] as num?)?.toInt() ?? 0,
+    );
+
+Map<String, dynamic> _$ApiChatImageToJson(_ApiChatImage instance) =>
+    <String, dynamic>{
+      'url': instance.url,
+      'mime': instance.mime,
+      'width': instance.width,
+      'height': instance.height,
+      'bytes': instance.bytes,
+    };
+
 _ApiChatMessage _$ApiChatMessageFromJson(Map<String, dynamic> json) =>
     _ApiChatMessage(
       id: json['id'] as String,
@@ -376,6 +394,9 @@ _ApiChatMessage _$ApiChatMessageFromJson(Map<String, dynamic> json) =>
       senderId: json['sender_id'] as String? ?? '',
       senderName: json['sender_name'] as String? ?? '',
       body: json['body'] as String,
+      image: json['image'] == null
+          ? null
+          : ApiChatImage.fromJson(json['image'] as Map<String, dynamic>),
       readAt: json['read_at'] == null
           ? null
           : DateTime.parse(json['read_at'] as String),
@@ -391,6 +412,7 @@ Map<String, dynamic> _$ApiChatMessageToJson(
   'sender_id': instance.senderId,
   'sender_name': instance.senderName,
   'body': instance.body,
+  'image': ?instance.image?.toJson(),
   'read_at': ?instance.readAt?.toIso8601String(),
   'created_at': instance.createdAt.toIso8601String(),
 };

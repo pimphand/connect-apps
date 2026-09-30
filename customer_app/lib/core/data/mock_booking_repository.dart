@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:math' as math;
 
 import '../models/api_models.dart';
@@ -220,6 +221,40 @@ class MockBookingRepository implements BookingRepository {
       senderId: MockAuthRepository.defaultUser.id,
       senderName: MockAuthRepository.defaultUser.name,
       body: body,
+      createdAt: DateTime.now(),
+    );
+
+    _messagesFor(orderId).add(message);
+    return message;
+  }
+
+  /// Gambar tiruan dibawa sebagai `data:` URI, bukan URL.
+  ///
+  /// Mode mock berjalan tanpa server, jadi tidak ada tempat untuk menyimpan berkasnya.
+  /// `data:` URI membuat gambar hasil pilihan pengguna tetap tampil (dan tetap ada setelah
+  /// daftar dimuat ulang) tanpa menambah penyimpanan tiruan yang harus dijaga selaras
+  /// dengan perilaku server.
+  @override
+  Future<ApiChatMessage> sendOrderImageMessage(
+    String orderId, {
+    required List<int> bytes,
+    required String filename,
+    required String contentType,
+  }) async {
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+
+    final message = ApiChatMessage(
+      id: 'mock-message-${++_messageSequence}',
+      orderId: orderId,
+      senderRole: ChatSenderRole.customer,
+      senderId: MockAuthRepository.defaultUser.id,
+      senderName: MockAuthRepository.defaultUser.name,
+      body: '',
+      image: ApiChatImage(
+        url: 'data:$contentType;base64,${base64Encode(bytes)}',
+        mime: contentType,
+        bytes: bytes.length,
+      ),
       createdAt: DateTime.now(),
     );
 

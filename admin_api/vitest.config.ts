@@ -1,5 +1,26 @@
 import { defineConfig } from 'vitest/config';
 
+/**
+ * Env uji ditulis eksplisit supaya test tidak bergantung pada .env lokal.
+ *
+ * Anotasinya `Record<string, string>` dengan sengaja: `wrangler types` menurunkan tipe
+ * **literal** untuk variabel yang ada di `wrangler.jsonc` (mis. `CORS_ALLOWED_ORIGINS: ""`),
+ * sehingga nilai uji yang memang berbeda dari produksi akan ditolak pemeriksa tipe. Yang
+ * diuji di sini adalah perilaku kode terhadap nilai itu, bukan kesamaan dengan produksi.
+ */
+const testEnv: Record<string, string> = {
+  NODE_ENV: 'test',
+  DATABASE_URL: 'postgresql://test:test@localhost:5432/connect_test?sslmode=require',
+  JWT_SECRET: 'test-secret-key-for-unit-tests-minimum-32-bytes',
+  JWT_ISSUER: 'connect-api-test',
+  PUBLIC_TZ: 'Asia/Jakarta',
+  PUBLIC_APP_NAME: 'Connect',
+  DEFAULT_CITY: 'BANDUNG',
+  // Origin web yang diizinkan (lihat tests/unit/cors.test.ts): satu rapi, satu
+  // sengaja ditulis dengan huruf besar untuk memverifikasi normalisasi casing.
+  CORS_ALLOWED_ORIGINS: 'https://app.connect.id,HTTPS://STAGING.CONNECT.ID',
+};
+
 export default defineConfig({
   test: {
     environment: 'node',
@@ -8,19 +29,7 @@ export default defineConfig({
       provider: 'v8',
       include: ['src/server/**', 'src/lib/**'],
     },
-    // Env uji ditulis eksplisit supaya test tidak bergantung pada .env lokal.
-    env: {
-      NODE_ENV: 'test',
-      DATABASE_URL: 'postgresql://test:test@localhost:5432/connect_test?sslmode=require',
-      JWT_SECRET: 'test-secret-key-for-unit-tests-minimum-32-bytes',
-      JWT_ISSUER: 'connect-api-test',
-      PUBLIC_TZ: 'Asia/Jakarta',
-      PUBLIC_APP_NAME: 'Connect',
-      DEFAULT_CITY: 'BANDUNG',
-      // Origin web yang diizinkan (lihat tests/unit/cors.test.ts): satu rapi, satu
-      // sengaja ditulis dengan huruf besar untuk memverifikasi normalisasi casing.
-      CORS_ALLOWED_ORIGINS: 'https://app.connect.id,HTTPS://STAGING.CONNECT.ID',
-    },
+    env: testEnv,
   },
   resolve: {
     alias: {

@@ -6,9 +6,9 @@ import { isAppError } from '@/lib/http/errors';
 import { enforceRateLimit } from '@/lib/http/rate-limit';
 import { logger } from '@/lib/logging';
 import { fetchRoute, routeProgress } from '@/lib/routing';
-import type { OrderStatus } from '@/types/orders';
+import { DRIVER_TRACKED_STATUSES, type OrderStatus } from '@/types/orders';
 import type { ChannelDriverLocationEvent, ChannelRouteSummary } from '@/types/realtime';
-import type { RouteLeg, RoutePoint, StoredOrderRoute } from '@/types/routes';
+import { routeLegLabel, type RouteLeg, type RoutePoint, type RouteProvider, type StoredOrderRoute } from '@/types/routes';
 
 import { toOrderRouteDTO, type OrderRouteDTO, type OrderRow, type RouteProgressDTO } from './dto';
 
@@ -238,6 +238,111 @@ export async function resolveOrderRoute(input: {
     }),
     progress,
   };
+}
+
+/**
+ * Rute + posisi driver untuk **halaman baca-saja** (detail order di dashboard).
+ *
+ * `points` null berarti rute leg ini belum pernah dihitung — bukan galat. Halaman ini tidak
+ * memanggil penyedia rute: membuka halaman order tidak boleh menimbulkan permintaan keluar
+ * dan biaya yang tidak diminta staf, jadi yang tampil hanya geometri yang memang sudah
+ * tersimpan dari perjalanan itu. Titik jemput dan tujuan tetap dikirim, sehingga peta masih
+ * berguna (dua penanda) meski garisnya belum ada.
+ *
+ * `driver` juga null di luar tahap yang dilacak (`DRIVER_TRACKED_STATUSES`), walaupun
+ * `drivers.last_lat` masih terisi: pada order yang sudah selesai atau dibatalkan, posisi
+ * terakhir driver bukan lagi posisi yang berhubungan dengan order ini.
+ */
+export interface OrderRouteSnapshot {
+  leg: RouteLeg;
+  label: string;
+  pickup: RoutePoint;
+  drop: RoutePoint;
+  points: RoutePoint[] | null;
+  /** Kunci untuk peta (`leg:computed_at`); berubah berarti garis harus digambar ulang. */
+  route_key: string | null;
+  provider: RouteProvider | null;
+  distance_meters: number | null;
+  duration_seconds: number | null;
+  driver: { lat: number; lng: number; updated_at: string | null } | null;
+}
+
+/**
+ * Bagian murni dari snapshot rute — dipisah supaya keputusannya bisa diuji tanpa database:
+ * kolom JSONB bisa berisi bentuk apa pun (versi kode lain, data korup), dan leg yang dipakai
+ * harus mengikuti status order saat itu.
+ */
+export function buildOrderRouteSnapshot(input: {
+  status: OrderStatus;
+  pickup: RoutePoint;
+  drop: RoutePoint;
+  pickupRoute: unknown;
+  dropRoute: unknown;
+  driverPosition: RoutePoint | null;
+  driverSeenAt: Date | string | null;
+}): OrderRouteSnapshot {
+  const leg = routeLegForStatus(input.status);
+  const stored = asStoredRoute(leg === 'pickup' ? input.pickupRoute : input.dropRoute);
+
+  return {
+    leg,
+    label: routeLegLabel(leg),
+    pickup: input.pickup,
+    drop: input.drop,
+    points: stored?.points ?? null,
+    route_key: stored ? `${leg}:${stored.computed_at}` : null,
+    provider: stored?.provider ?? null,
+    distance_meters: stored?.distance_meters ?? null,
+    duration_seconds: stored?.duration_seconds ?? null,
+    driver:
+      input.driverPosition && DRIVER_TRACKED_STATUSES.includes(input.status)
+        ? { ...input.driverPosition, updated_at: toIsoOrNull(input.driverSeenAt) }
+        : null,
+  };
+}
+
+function toIsoOrNull(value: Date | string | null): string | null {
+  if (!value) return null;
+
+  return value instanceof Date ? value.toISOString() : value;
+}
+
+/** Snapshot rute satu order; null kalau ordernya tidak ada (pemanggil yang memilih galatnya). */
+export async function getOrderRouteSnapshot(
+  orderId: string,
+): Promise<OrderRouteSnapshot | null> {
+  const [row] = await db
+    .select({
+      status: orders.status,
+      pickupLat: orders.pickupLat,
+      pickupLng: orders.pickupLng,
+      dropLat: orders.dropLat,
+      dropLng: orders.dropLng,
+      pickupRoute: orders.pickupRoute,
+      dropRoute: orders.dropRoute,
+      driverLat: drivers.lastLat,
+      driverLng: drivers.lastLng,
+      driverSeenAt: drivers.lastSeenAt,
+    })
+    .from(orders)
+    .leftJoin(drivers, eq(drivers.id, orders.driverId))
+    .where(eq(orders.id, orderId))
+    .limit(1);
+
+  if (!row) return null;
+
+  return buildOrderRouteSnapshot({
+    status: row.status,
+    pickup: { lat: row.pickupLat, lng: row.pickupLng },
+    drop: { lat: row.dropLat, lng: row.dropLng },
+    pickupRoute: row.pickupRoute,
+    dropRoute: row.dropRoute,
+    driverPosition:
+      row.driverLat === null || row.driverLng === null
+        ? null
+        : { lat: row.driverLat, lng: row.driverLng },
+    driverSeenAt: row.driverSeenAt,
+  });
 }
 
 /** Ringkasan rute tanpa geometri: event realtime cukup membawa identitas rute. */

@@ -60,56 +60,27 @@ class _SearchingDriverScreenState extends ConsumerState<SearchingDriverScreen> {
             ),
           ),
 
-          // Status bar
+          // Judul status. Tombol kembali ada **di dalam** bar ini (lihat [MapHeader]) —
+          // sebelumnya ia lapisan terpisah yang menimpa judul bar.
           Positioned(
-            top: MediaQuery.of(context).padding.top,
+            top: 0,
             left: 0,
             right: 0,
-            child: Container(
-              padding: const EdgeInsets.symmetric(
-                horizontal: AppSpacing.lg,
-                vertical: AppSpacing.md,
-              ),
-              color: searching ? AppColors.warning : AppColors.primary,
-              child: Row(
-                children: [
-                  const SizedBox(
-                    width: 12,
-                    height: 12,
-                    child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                  ),
-                  const SizedBox(width: AppSpacing.md),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          searching ? 'MENCARI DRIVER' : 'DRIVER DITEMUKAN',
-                          style: const TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w700,
-                            color: Colors.white,
-                          ),
-                        ),
-                        Text(
-                          state.order?.code ?? widget.orderId,
-                          style: const TextStyle(fontSize: 11, color: Colors.white70),
-                        ),
-                      ],
-                    ),
-                  ),
-                  RealtimeBadge(connection: state.connection),
-                ],
-              ),
-            ),
-          ),
-
-          Positioned(
-            top: MediaQuery.of(context).padding.top + AppSpacing.md,
-            left: AppSpacing.lg,
-            child: MapFloatingButton(
-              icon: Icons.arrow_back,
-              onPressed: () => context.go(AppRoutes.home),
+            child: MapHeader(
+              title: searching ? 'Mencari driver' : 'Driver ditemukan',
+              subtitle: state.order?.code ?? widget.orderId,
+              backgroundColor: searching ? AppColors.warning : AppColors.primary,
+              leading: searching
+                  ? const SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    )
+                  : const Icon(Icons.check_circle, color: Colors.white, size: 18),
+              onBack: () => context.go(AppRoutes.home),
             ),
           ),
 
@@ -180,7 +151,7 @@ class _SearchingDriverScreenState extends ConsumerState<SearchingDriverScreen> {
 
                   const SizedBox(height: AppSpacing.lg),
 
-                  if (state.order?.canCancel ?? true)
+                  if (state.canCancel)
                     AppButton(
                       label: 'Batalkan',
                       variant: AppButtonVariant.outlined,

@@ -1,4 +1,4 @@
-import { index, pgEnum, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core';
+import { index, integer, pgEnum, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core';
 
 import { CHAT_SENDER_ROLES } from '@/types/chat';
 
@@ -28,7 +28,21 @@ export const orderMessages = pgTable(
       .references(() => orders.id, { onDelete: 'cascade' }),
     senderRole: chatSenderRole('sender_role').notNull(),
     senderId: uuid('sender_id').notNull(),
+    /** Isi teks; **string kosong** untuk pesan gambar (lihat `imageKey` di bawah). */
     body: text('body').notNull(),
+    /**
+     * Kunci objek gambar di R2, mis. `chat/{order_id}/{uuid}.webp`. Null = pesan teks.
+     *
+     * Yang disimpan adalah **kunci**, bukan URL: alamat publik bucket bisa berganti
+     * (r2.dev ↔ custom domain) tanpa perlu menulis ulang seluruh riwayat percakapan,
+     * dan baris di tabel ini tidak pernah menunjuk ke dua tempat sekaligus.
+     */
+    imageKey: text('image_key'),
+    /** Dimensi + format **hasil pembacaan server** dari header berkas, bukan klaim klien. */
+    imageMime: text('image_mime'),
+    imageWidth: integer('image_width'),
+    imageHeight: integer('image_height'),
+    imageBytes: integer('image_bytes'),
     /** Diset saat pihak lawan membaca; dipakai untuk tanda \"sudah dibaca\" pengirim. */
     readAt: timestamp('read_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),

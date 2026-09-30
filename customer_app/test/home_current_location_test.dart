@@ -170,7 +170,7 @@ void main() {
 
     // Beranda tetap berfungsi normal.
     expect(find.textContaining('Ayu Lestari'), findsOneWidget);
-    expect(find.text('Ojek'), findsOneWidget);
+    expect(find.text('Motor'), findsOneWidget);
   });
 
   testWidgets('beranda → booking memakai satu pembacaan GPS yang sama', (tester) async {
@@ -180,9 +180,9 @@ void main() {
     expect(location.calls, 1);
 
     // Buka layar booking dari kartu layanan di beranda.
-    await tester.ensureVisible(find.text('Ojek'));
+    await tester.ensureVisible(find.text('Motor'));
     await tester.pump();
-    await tester.tap(find.text('Ojek'));
+    await tester.tap(find.text('Motor'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 600));
 

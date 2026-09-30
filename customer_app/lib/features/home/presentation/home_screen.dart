@@ -108,10 +108,12 @@ class HomeScreen extends ConsumerWidget {
             SliverToBoxAdapter(
               child: _SavedLocations(
                 locations: savedLocations,
+                // Pintasan lokasi memakai layanan yang benar-benar ada di beranda —
+                // kalau tidak, halaman ini memesan layanan yang tidak ia tawarkan.
                 onTap: (location) => context.push(
                   AppRoutes.booking,
                   extra: BookingArguments(
-                    serviceId: 'ojek',
+                    serviceId: 'motor',
                     destination: location.toApiLocation(),
                   ),
                 ),
@@ -561,10 +563,17 @@ class _ServiceGrid extends StatelessWidget {
   }
 }
 
+/// Ikon kartu layanan.
+///
+/// Kuncinya adalah id layanan yang dipakai backend (`ojek`, `motor`, `car`),
+/// bukan nama Indonesia-nya — sebelumnya `motor` dan `car` tidak punya cabang di
+/// sini sehingga kartunya muncul dengan ikon tanda tanya.
 IconData _iconForService(String id) {
   switch (id) {
+    case 'motor':
     case 'ojek':
       return Icons.two_wheeler;
+    case 'car':
     case 'mobil':
       return Icons.directions_car;
     case 'makanan':

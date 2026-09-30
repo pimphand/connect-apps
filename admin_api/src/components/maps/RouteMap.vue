@@ -1,6 +1,11 @@
 <script setup lang="ts">
-// Catatan: `leaflet/dist/leaflet.css` dimuat oleh halaman /simulasi (mode `client:only`
-// tidak menautkan CSS dari dalam komponen island).
+// Peta rute bersama: dipakai halaman /simulasi (menggerakkan driver) dan detail order
+// dashboard (baca saja).
+//
+// Catatan: `leaflet/dist/leaflet.css` dimuat oleh halaman yang memakainya, tidak dari dalam
+// komponen — island `client:only` tidak menautkan CSS-nya. Halaman baru yang memakai komponen
+// ini wajib mengimpor CSS itu juga, kalau tidak peta tampil tanpa kendali zoom dan ubinnya
+// saling tumpang tindih.
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
 
 interface LatLng {
@@ -231,7 +236,18 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="relative">
+  <!--
+    `isolate` bukan hiasan: pane Leaflet memakai z-index 200–1000, sedangkan dialog dan
+    dropdown di halaman dashboard `z-50`. Selama wadah peta tidak membentuk stacking context
+    sendiri,
+    pane itu ikut bertarung di akar dokumen dan **menutupi sebagian dialog** — gejalanya persis:
+    klik "Batalkan order", dialognya muncul tetapi separuhnya tertutup peta. Dengan `isolate`,
+    seluruh z-index Leaflet terkunci di dalam wadah ini.
+
+    Catatan: cacat ini tidak terlihat lewat hit-testing (`document.elementFromPoint`) karena
+    pane Leaflet memakai `pointer-events: none`, jadi ia dilewati pemeriksaan itu.
+  -->
+  <div class="relative isolate">
     <div ref="container" class="h-[26rem] w-full rounded-lg border bg-muted" />
 
     <p
