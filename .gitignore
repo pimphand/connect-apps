@@ -22,6 +22,8 @@ build/
 
 # State tooling AI (bukan bagian proyek)
 .freebuff/
+.agents/
+.mcp.json
 
 # Editor
 .idea/
