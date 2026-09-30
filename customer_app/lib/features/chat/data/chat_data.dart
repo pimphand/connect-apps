@@ -485,6 +485,77 @@ class ChatController extends StateNotifier<ChatState> {
   }
 }
 
+/// Berapa pesan **driver** yang belum dibaca penumpang untuk satu order.
+///
+/// Dasar aturannya ada di `docs/chat_api.md` §4.5: `chat.message` yang datang saat layar
+/// chat belum dibuka cukup **ditandai belum dibaca** — isinya baru diambil ketika layar chat
+/// benar-benar dibuka, sebab membaca snapshot (`GET /orders/{id}/messages`) sekaligus
+/// menandai terbaca di server. Badge di layar pelacakan hidup dari aturan itu:
+///
+/// * `chat.message` dari **driver** menambah hitungan;
+/// * pesan sendiri tidak pernah menambah (pengirim juga menerima event miliknya);
+/// * id yang sama tidak dihitung dua kali;
+/// * begitu layar chat dibuka, hitungan direset dan tidak bertambah selama layar itu masih
+///   terbuka — pesannya sedang dibaca, jadi tidak ada yang "belum dibaca".
+class UnreadChatController extends StateNotifier<int> {
+  UnreadChatController(this._realtime) : super(0) {
+    _events = _realtime.events.listen(_onEvent);
+  }
+
+  final RealtimeService _realtime;
+  StreamSubscription<OrderChannelEvent>? _events;
+
+  /// Jumlah layar chat yang sedang terbuka untuk order ini (normalnya 0 atau 1).
+  int _openScreens = 0;
+
+  /// Id pesan yang sudah pernah dihitung — event bisa datang lebih dari sekali.
+  final _seen = <String>{};
+
+  bool get _chatOpen => _openScreens > 0;
+
+  void _onEvent(OrderChannelEvent event) {
+    if (event is! ChannelChatMessageEvent) return;
+
+    final message = event.message;
+    // Pesan sendiri sudah terlihat saat dikirim; yang perlu badge hanya pesan lawan bicara.
+    if (message.senderRole != ChatSenderRole.driver) return;
+    if (!_seen.add(message.id)) return;
+    if (_chatOpen || !mounted) return;
+
+    state++;
+  }
+
+  /// Layar chat dibuka: yang sudah ada dianggap terbaca, dan yang menyusul tidak dihitung.
+  void open() {
+    _openScreens++;
+    markRead();
+  }
+
+  /// Layar chat ditutup: pesan berikutnya kembali menambah hitungan.
+  void close() {
+    if (_openScreens > 0) _openScreens--;
+  }
+
+  /// Mengosongkan hitungan tanpa menyentuh daftar pesan — bagian "menandai terbaca" di
+  /// server tetap milik `GET /orders/{id}/messages`.
+  void markRead() {
+    if (mounted && state != 0) state = 0;
+  }
+
+  @override
+  void dispose() {
+    _events?.cancel();
+    super.dispose();
+  }
+}
+
+/// Badge satu order; dibuat sekali dan dipakai bersama layar pelacakan (menampilkan) dan
+/// layar chat (mereset lewat siklus hidup [chatProvider]).
+final unreadChatProvider = StateNotifierProvider.autoDispose
+    .family<UnreadChatController, int, String>(
+      (ref, orderId) => UnreadChatController(ref.watch(orderRealtimeProvider(orderId))),
+    );
+
 final chatProvider = StateNotifierProvider.autoDispose.family<ChatController, ChatState, String>(
   (ref, orderId) {
     final controller = ChatController(
@@ -492,6 +563,25 @@ final chatProvider = StateNotifierProvider.autoDispose.family<ChatController, Ch
       ref.watch(orderRealtimeProvider(orderId)),
       orderId,
     );
+
+    // Membuka percakapan = pesan lawan bicara ditandai terbaca (server melakukannya saat
+    // `GET /orders/{id}/messages`). Badge di layar pelacakan disamakan lewat siklus hidup
+    // provider ini: menyala selama layar chat hidup, dan pesan yang masuk selama itu tidak
+    // dihitung. `watch(...notifier)` dipakai supaya provider badge ikut hidup — bukan untuk
+    // membaca nilainya.
+    final unread = ref.watch(unreadChatProvider(orderId).notifier);
+    var chatClosed = false;
+    ref.onDispose(() {
+      chatClosed = true;
+      unread.close();
+    });
+
+    // Mereset badge menyentuh state provider lain, dan itu tidak boleh dilakukan sementara
+    // provider ini masih dibangun (`open()` di sini akan melempar). Dijadwalkan setelah build
+    // selesai; kalau layar chat keburu ditutup, `chatClosed` mencegah hitungan menggantung.
+    scheduleMicrotask(() {
+      if (!chatClosed) unread.open();
+    });
 
     unawaited(controller.start());
     return controller;

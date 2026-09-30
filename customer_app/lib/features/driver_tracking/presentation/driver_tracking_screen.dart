@@ -9,6 +9,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/widgets.dart';
 import '../../cancellation/presentation/cancellation_sheet.dart';
+import '../../chat/data/chat_data.dart';
 import '../../order/data/order_tracking_data.dart';
 
 /// Layar pelacakan: peta Leaflet + garis rute dari server + ikon motor yang
@@ -90,6 +91,10 @@ class _TrackingBottomCard extends ConsumerWidget {
     final progress = state.progress;
     final order = state.order;
     final finished = state.isFinished;
+
+    // Pesan driver yang belum dibaca (aturan `docs/chat_api.md` §4.5); direset otomatis
+    // begitu layar chat dibuka.
+    final unreadChat = ref.watch(unreadChatProvider(orderId));
 
     return Container(
       decoration: const BoxDecoration(
@@ -299,6 +304,7 @@ class _TrackingBottomCard extends ConsumerWidget {
                   child: AppButton(
                     label: 'Chat',
                     icon: Icons.chat,
+                    badgeCount: unreadChat,
                     // Halaman di atas pelacakan: peta & status tetap hidup di belakang, dan
                     // kanal order-nya sama dengan yang dipakai layar chat.
                     onPressed: () => context.push(AppRoutes.orderChat(orderId)),

@@ -12,6 +12,7 @@ class AppButton extends StatelessWidget {
     this.variant = AppButtonVariant.primary,
     this.loading = false,
     this.icon,
+    this.badgeCount = 0,
   });
 
   final String label;
@@ -19,6 +20,9 @@ class AppButton extends StatelessWidget {
   final AppButtonVariant variant;
   final bool loading;
   final IconData? icon;
+
+  /// Angka di sudut kanan atas tombol (mis. pesan chat belum dibaca). `0` = tanpa badge.
+  final int badgeCount;
 
   bool get _disabled => onPressed == null || loading;
 
@@ -95,7 +99,7 @@ class AppButton extends StatelessWidget {
       );
     }
 
-    return SizedBox(
+    final button = SizedBox(
       width: double.infinity,
       height: 50,
       child: switch (variant) {
@@ -115,6 +119,49 @@ class AppButton extends StatelessWidget {
           child: child,
         ),
       },
+    );
+
+    if (badgeCount <= 0) return button;
+
+    // `Clip.none` supaya badge yang menempel sedikit ke luar sudut tombol tidak terpotong.
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        button,
+        Positioned(top: -6, right: -6, child: _ButtonBadge(count: badgeCount)),
+      ],
+    );
+  }
+}
+
+/// Penanda angka di sudut tombol; dibatasi `99+` supaya lebarnya tidak melebar tanpa batas.
+class _ButtonBadge extends StatelessWidget {
+  const _ButtonBadge({required this.count});
+
+  final int count;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      constraints: const BoxConstraints(minWidth: 18),
+      height: 18,
+      padding: const EdgeInsets.symmetric(horizontal: 5),
+      decoration: BoxDecoration(
+        color: AppColors.error,
+        borderRadius: BorderRadius.circular(9),
+        // Garis putih memisahkan badge dari tombol yang warnanya bisa mirip.
+        border: Border.all(color: Colors.white, width: 1.5),
+      ),
+      alignment: Alignment.center,
+      child: Text(
+        count > 99 ? '99+' : '$count',
+        style: const TextStyle(
+          fontSize: 10,
+          height: 1,
+          fontWeight: FontWeight.w700,
+          color: Colors.white,
+        ),
+      ),
     );
   }
 }

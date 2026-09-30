@@ -29,6 +29,7 @@ import 'package:connect/core/network/api_client.dart';
 import 'package:connect/core/network/token_store.dart';
 import 'package:connect/core/realtime/realtime_service.dart';
 import 'package:connect/core/realtime/ws_realtime_service.dart';
+import 'package:connect/core/widgets/app_button.dart';
 import 'package:connect/core/repositories/booking_repository.dart';
 import 'package:connect/features/chat/data/chat_data.dart';
 import 'package:connect/features/chat/presentation/chat_screen.dart';
@@ -737,6 +738,149 @@ void main() {
 
       expect(find.text('Chat tersedia setelah driver mengambil pesananmu.'), findsOneWidget);
       expect(find.byType(TextField), findsNothing);
+    });
+  });
+
+  // Aturan `docs/chat_api.md` §4.5: pesan yang datang saat layar chat belum dibuka cukup
+  // ditandai belum dibaca; isinya diambil (dan ditandai terbaca di server) saat layar chat
+  // benar-benar dibuka. Badge di layar pelacakan berdiri di atas aturan itu.
+  group('badge pesan belum dibaca', () {
+    ProviderContainer containerFor(RealtimeService realtime) {
+      final container = ProviderContainer(
+        overrides: [realtimeServiceFactoryProvider.overrideWithValue(() => realtime)],
+      );
+      addTearDown(container.dispose);
+      // `unreadChatProvider` autoDispose: tanpa penyimak ia langsung dibuang lagi.
+      container.listen(unreadChatProvider('o-1'), (_, _) {});
+      return container;
+    }
+
+    test('pesan driver menambah hitungan, pesan sendiri dan duplikat tidak', () async {
+      final realtime = _FakeRealtime();
+      final container = containerFor(realtime);
+
+      expect(container.read(unreadChatProvider('o-1')), 0);
+
+      final fromDriver = _message(id: 'm-1', role: ChatSenderRole.driver);
+      realtime.emit(ChannelChatMessageEvent(orderId: 'o-1', message: fromDriver));
+      await Future<void>.delayed(Duration.zero);
+      expect(container.read(unreadChatProvider('o-1')), 1);
+
+      // Event yang sama datang lagi (kanal bisa mengulang) — tidak boleh menambah.
+      realtime.emit(ChannelChatMessageEvent(orderId: 'o-1', message: fromDriver));
+      await Future<void>.delayed(Duration.zero);
+      expect(container.read(unreadChatProvider('o-1')), 1);
+
+      // Pesan sendiri: pengirim menerima event miliknya, tetapi itu bukan yang "belum dibaca".
+      realtime.emit(
+        ChannelChatMessageEvent(
+          orderId: 'o-1',
+          message: _message(id: 'm-2', role: ChatSenderRole.customer),
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(container.read(unreadChatProvider('o-1')), 1);
+    });
+
+    test('membuka layar chat mereset badge dan menahan hitungan selama terbuka', () async {
+      final repository = _ChatRepository(
+        order: _order(),
+        stored: [_message(id: 'm-1', role: ChatSenderRole.driver)],
+      );
+      final realtime = _FakeRealtime();
+      final container = ProviderContainer(
+        overrides: [
+          bookingRepositoryProvider.overrideWithValue(repository),
+          realtimeServiceFactoryProvider.overrideWithValue(() => realtime),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      // Layar pelacakan menyimak badge; layar chat belum dibuka.
+      container.listen(unreadChatProvider('o-1'), (_, _) {});
+      realtime.emit(
+        ChannelChatMessageEvent(
+          orderId: 'o-1',
+          message: _message(
+            id: 'm-2',
+            role: ChatSenderRole.driver,
+            createdAt: DateTime(2026, 9, 29, 10, 1),
+          ),
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(container.read(unreadChatProvider('o-1')), 1);
+
+      // Membuka layar chat membuat provider-nya hidup → badge direset.
+      final chat = container.listen(chatProvider('o-1'), (_, _) {});
+      await Future<void>.delayed(Duration.zero);
+      expect(container.read(unreadChatProvider('o-1')), 0);
+
+      // Selama layar chat terbuka, pesan baru tidak menambah badge.
+      realtime.emit(
+        ChannelChatMessageEvent(
+          orderId: 'o-1',
+          message: _message(
+            id: 'm-3',
+            role: ChatSenderRole.driver,
+            createdAt: DateTime(2026, 9, 29, 10, 2),
+          ),
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(container.read(unreadChatProvider('o-1')), 0);
+
+      // Menutup layar chat → pesan berikutnya kembali dihitung.
+      chat.close();
+      await Future<void>.delayed(Duration.zero);
+      realtime.emit(
+        ChannelChatMessageEvent(
+          orderId: 'o-1',
+          message: _message(
+            id: 'm-4',
+            role: ChatSenderRole.driver,
+            createdAt: DateTime(2026, 9, 29, 10, 3),
+          ),
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(container.read(unreadChatProvider('o-1')), 1);
+    });
+
+    testWidgets('tombol menampilkan badge hanya saat ada pesan belum dibaca', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: AppButton(label: 'Chat', onPressed: null, badgeCount: 3),
+          ),
+        ),
+      );
+
+      expect(find.text('3'), findsOneWidget);
+
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: AppButton(label: 'Chat', onPressed: null),
+          ),
+        ),
+      );
+
+      expect(find.text('0'), findsNothing);
+    });
+
+    testWidgets('hitungan di atas 99 dipendekkan jadi 99+', (tester) async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: AppButton(label: 'Chat', onPressed: null, badgeCount: 120),
+          ),
+        ),
+      );
+
+      expect(find.text('99+'), findsOneWidget);
     });
   });
 }

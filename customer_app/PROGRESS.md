@@ -26,6 +26,7 @@
 | C12 | **Ikon motor di peta penumpang ikut bergerak** saat posisi driver mengalir | ✅ Selesai | `test/tracking_location_test.dart` (4 test); guard interpolasi di `core/maps/ride_map.dart`; `core/realtime/realtime_service.dart` + `order_tracking_data.dart` |
 | C13 | **Peta mengikuti motor saat pengantaran** + header peta dirapikan (tanpa tumpang tindih, tanpa label realtime) | ✅ Selesai | `followVehicle`/`centerOnVehicle()` di `core/maps/ride_map.dart`; widget bersama `core/widgets/map_header.dart`; `test/map_follow_vehicle_test.dart` (3 test) + `test/map_header_test.dart` (3 test) |
 | C14 | **Pembatalan ditutup begitu pengantaran dimulai** (status 5, `trip_started`) | ✅ Selesai | `customerCanCancel()` + `OrderTrackingState.canCancel` di `features/order/data/order_tracking_data.dart`, dipakai layar pelacakan/pencarian/detail; `test/tracking_location_test.dart` (+1 test). Validasi server sudah ada: `CANCELLABLE_STATUSES` + `409 ORDER_INVALID_STATUS` |
+| C15 | **Badge pesan chat belum dibaca** di tombol Chat layar pelacakan | ✅ Selesai | `unreadChatProvider` di `features/chat/data/chat_data.dart` (aturan §4.5 `docs/chat_api.md`); `badgeCount` di `core/widgets/app_button.dart`; `test/chat_test.dart` +4 test (**28 test**) |
 
 ## Alur yang sudah tersambung ke API
 
@@ -326,6 +327,26 @@
     Efek sampingnya menguntungkan: karena R8 memang aktif, `commons-io` dan
     `androidx.heifwriter` yang dibawa `flutter_image_compress` ikut dibuang — itulah sebabnya
     pluginnya hanya menambah ±14 KB, bukan ratusan KB seperti dugaan awal.
+
+23. **"Pesan belum dibaca" tidak punya penghitung di server — hanya bisa disimpulkan dari kanal.**
+    `GET /orders/{id}/messages` memang menandai terbaca, tetapi tidak ada endpoint/DTO yang
+    mengembalikan jumlah belum dibaca (`unread_count`), jadi badge tidak bisa di-*seed* saat
+    layar dibuka; ia hanya tumbuh dari event yang lewat selama aplikasi menyimak. Yang dipakai
+    adalah aturan §4.5 `docs/chat_api.md`: `chat.message` yang datang saat layar chat belum
+    dibuka cukup ditandai belum dibaca. `unreadChatProvider` menyimak kanal order yang **sama**
+    dengan pelacakan (`orderRealtimeProvider`, jadi tidak menambah socket kedua): pesan dari
+    `driver` menambah hitungan, `id` yang sama tidak dihitung dua kali, dan pesan sendiri
+    (`senderRole == customer`) tidak pernah masuk. Meresetnya bukan aksi terpisah — siklus hidup
+    `chatProvider` (autoDispose, dibuat saat layar chat dibuka) yang memanggil `open()`/`close()`,
+    sehingga membuka layar chat menghapus badge dan pesan yang masuk selama layar itu terbuka
+    tidak menambahnya. Dua jebakan yang ketemu saat menulisnya: (a) `open()` menyentuh state
+    provider lain, dan Riverpod melarang itu **sementara provider pemanggilnya masih dibangun**
+    ("Providers are not allowed to modify other providers during their initialization") — jadi
+    reset dijadwalkan lewat `scheduleMicrotask` dengan penjaga `chatClosed`; (b) provider badge
+    ikut `autoDispose`, jadi ia harus tetap punya penyimak supaya hitungannya tidak hilang —
+    diuji dengan `container.listen`. Badge-nya sendiri sengaja **tidak** mengubah tata letak
+    tombol: `AppButton` menerima `badgeCount` opsional (`0` = tanpa badge) dan menaruh angkanya
+    di `Stack` ber-`Clip.none` supaya tidak memotong sudut.
 
 ## Celah / langkah berikutnya
 
