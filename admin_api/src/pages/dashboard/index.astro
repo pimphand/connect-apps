@@ -24,8 +24,6 @@ const waitLabel =
   summary.average_wait_seconds === null
     ? 'Belum ada data'
     : `${Math.floor(summary.average_wait_seconds / 60)} menit ${summary.average_wait_seconds % 60} detik`;
-
-const queueNeedsAttention = (summary.oldest_waiting_minutes ?? 0) > 10;
 ---
 
 <DashboardLayout title="Ringkasan">
@@ -35,17 +33,6 @@ const queueNeedsAttention = (summary.oldest_waiting_minutes ?? 0) > 10;
   />
 
   <FlashMessage />
-
-  {
-    queueNeedsAttention && (
-      <p role="alert" class="rounded-md border border-warning/50 bg-warning/10 px-3 py-2 text-sm">
-        Ada {summary.waiting_orders} order belum dapat driver, tertua {summary.oldest_waiting_minutes}{' '}
-        menit. <a class="font-medium underline" href="/dashboard/orders?status=searching_driver">
-          Buka daftar order
-        </a>.
-      </p>
-    )
-  }
 
   <section aria-label="Angka utama" class="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
     <StatCard

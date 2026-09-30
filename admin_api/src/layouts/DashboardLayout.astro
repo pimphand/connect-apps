@@ -24,8 +24,17 @@ const navItems = visibleNavItems(staff.role, Astro.url.pathname);
 ---
 
 <BaseLayout title={title}>
+  <!--
+    client:only, bukan client:load — lihat docs/upstream_vue_render_slot_null.md.
+    Shell ini di-SSR-kan tetapi tidak pernah menghasilkan HTML yang terlihat: anaknya
+    (isi halaman) selalu dikirim lewat <template data-astro-template> dan subtree
+    SidebarProvider kosong di server, sehingga hidrasi membandingkan "fragment kosong"
+    dengan <div> klien -> peringatan "Hydration node mismatch" di konsol setiap halaman.
+    Karena kontennya memang baru muncul setelah JS jalan, client:only membuat perilaku
+    terlihat tetap sama tanpa peringatan hidrasi.
+  -->
   <DashboardShell
-    client:load
+    client:only="vue"
     items={navItems}
     staff={{ name: staff.name, email: staff.email, role: staff.role }}
     roleLabel={ROLE_LABELS[staff.role]}
