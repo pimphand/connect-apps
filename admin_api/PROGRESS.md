@@ -1,6 +1,6 @@
 # Progres — Connect Admin API & Dashboard (CTX-7)
 
-> Terakhir diperbarui: 30 Sep 2026
+> Terakhir diperbarui: 1 Okt 2026
 > Sumber spesripsi: `docs/connect_admin_api_prompt.md`
 
 ## Status ringkas
@@ -40,8 +40,8 @@
 | --- | --- |
 | `bun install` | ✅ hijau (`bun.lock`, pnpm-lock.yaml dihapus) |
 | `bun run lint` (eslint .) | ✅ 0 error |
-| `bun run check` (astro check, 150 file) | ✅ 0 errors / 0 warnings / 0 hints |
-| `bun run test` (vitest, 9 file) | ✅ **53 tests pass** |
+| `bun run check` (astro check, 237 file) | ✅ 0 errors / 0 warnings / 0 hints |
+| `bun run test` (vitest, 25 file) | ✅ **266 tests pass** |
 | `bun run build` | ✅ sukses — server entry + client bundle, adapter `@astrojs/cloudflare` (Astro 7) |
 | `bun run db:migrate` | ✅ sukses — driver `pg` ke Supabase Postgres (via `DATABASE_URL`) |
 | `bun run db:seed` | ✅ dijalankan 28 Sep 2026 ke Supabase (4 staff + 3 penumpang + 4 driver + 3 voucher + 5 order) |
@@ -1246,3 +1246,533 @@ benar-benar diunduh browser, jangan hanya kode sumbernya. Chunk masuk `RouteMap.
 Selisihnya tepat 8 byte (`" isolate"`). Karena itu: **jangan menyimpulkan P16 selesai sebelum
 worker-nya di-deploy ulang** — mengubah kode, `wrangler.jsonc`, atau migrasi tidak berpengaruh
 pada berkas klien yang sudah terkirim. Menunggu keputusan pemilik produk untuk mengirim.
+
+## P17. Halaman "Top up driver" + tombol Detail di daftar (30 Sep 2026)
+
+### Kenapa
+
+Top up baru ada dari sisi aplikasi driver. Dari sisi staf tidak ada apa pun: kalau driver
+melapor "sudah bayar tapi saldo tidak masuk", satu-satunya jalan adalah menambal saldo lewat
+`/simulasi` — memakai izin `simulation:run`, tanpa kaitan ke tagihan yang sebenarnya.
+
+Notifikasi gateway juga bisa hilang tanpa jejak (Worker sedang diperbarui, URL notifikasi belum
+dipasang, atau kunci baru diperbaiki setelah pembayaran terjadi), dan tidak ada jalan pemulihan
+selain tambalan manual itu.
+
+### Yang ditambahkan
+
+| Bagian | Berkas |
+| --- | --- |
+| Halaman daftar + filter status + tombol Sinkronkan | `src/pages/dashboard/topups/index.astro` |
+| Aksi sinkronisasi (form POST) | `src/pages/api/dashboard/topups/[id].ts` |
+| Daftar & sinkronisasi | `listDriverTopUpIntents`, `syncDriverTopUp` di `src/server/driver-topup.service.ts` |
+| Pemeriksaan status ke gateway (Core API) | `fetchTransactionStatus`, `buildGatewayStatus` di `src/server/payment-gateway.service.ts` |
+| Izin + navigasi | `topup:read` / `topup:manage` di `rbac.ts`; entri sidebar group **Keuangan** |
+| Label & warna status | `DRIVER_TOPUP_STATUS_PRESENTATION` di `src/lib/order-status.ts` |
+| Tombol Detail di daftar order/driver/penumpang | `src/components/dashboard/DetailLink.astro` |
+
+### Keputusan
+
+1. **Sinkronisasi tidak menyentuh saldo sendiri.** Statusnya ditanyakan ke gateway, lalu
+diserahkan ke `settleDriverTopUpFromNotification` — jalur yang sama dengan notifikasi
+sungguhan. Jadi verifikasi tanda tangan, pencocokan nominal, dan klaim `pending → paid` tetap
+berlaku apa adanya: pemeriksaan status tidak boleh jadi pintu belakang yang melewatinya.
+2. **Nominal dari gateway wajib string.** `buildGatewayStatus` menolak `gross_amount` berbentuk
+angka. `"20000.00"` dan `"20000"` menghasilkan tanda tangan yang berbeda, jadi menormalkannya
+di sisi kita akan membuat setiap sinkronisasi ditolak sebagai tanda tangan palsu — lebih baik
+hasilnya `null` dan gagal terang-terangan daripada menebak bentuk nominalnya.
+3. **Yang boleh disinkronkan hanya baris `pending`.** Status lain sudah final; memeriksanya lagi
+hanya membuka peluang saldo bergerak lewat dua jalur berbeda. Baris yang kedaluwarsa *menurut
+waktu* tetap `pending` di database dengan sengaja, jadi ia tetap ikut disinkronkan.
+4. **`ignored` bukan kegagalan.** Kalau gateway bilang pembayarannya masih `pending`, saldo
+tidak disentuh dan staf diberi tahu apa adanya — tiap hasil sinkronisasi punya pesan sendiri
+(`driver.topup_{credited,already_settled,expired,failed,synced}`), karena tiap hasil menuntut
+tindak lanjut yang berbeda.
+5. **Ops melihat, finance bertindak.** `ops` dapat `topup:read` (merekalah yang menerima
+keluhan driver, jadi menyembunyikan halamannya hanya membuat keluhan tak bisa ditelusuri),
+tetapi tombol Sinkronkan hanya muncul untuk `topup:manage` — yang dipegang `finance` dan `admin`.
+6. **Pembacaan status memakai Core API, bukan Snap.** Snap (`app.sandbox.midtrans.com`) dan Core
+API (`api.sandbox.midtrans.com`) tinggal di host berbeda; menukar keduanya menghasilkan `401`
+yang sama seperti kunci salah. Pemeriksaan 404 dari gateway juga bermakna sesuatu yang spesifik
+("tagihan ini tidak pernah terbentuk"), jadi pesan mentahnya tetap dibawa di `details`.
+7. **Pesan tombol Detail dibedakan, bukan cuma "Detail".** `ariaLabel` wajib berisi konteks
+barisnya ("Detail order ORD-1234"); tanpa itu pembaca layar membacakan "Detail" berulang kali
+tanpa tahu milik siapa — dan karena labelnya tetap memuat kata "Detail", teks yang terlihat
+tetap cocok dengan nama yang diumumkan (WCAG 2.5.3). Tautan namanya sengaja dibiarkan, karena
+sebagian staf sudah terbiasa mengklik nama.
+
+### Verifikasi
+
+| Perintah | Hasil |
+| --- | --- |
+| `bun run check` | ✅ 0 errors (237 berkas) |
+| `bun run lint` | ✅ bersih |
+| `bun run test` | ✅ **25 berkas, 266 uji lulus** — +12 dari uji `buildGatewayStatus` (nominal string, field hilang, lolos verifikasi tanda tangan yang sama), filter admin, dan izin `topup:*` |
+| `bun run build` | ✅ sukses |
+
+Belum: uji render halaman dengan data nyata (butuh DB) dan uji Playwright untuk tombol Sinkronkan.
+
+---
+
+## P18. Pendaftaran driver + foto profil + unggah dokumen (30 Sep 2026)
+
+### Kenapa
+
+Atas permintaan pengguna, driver kini bisa mendaftar sendiri dari aplikasi (sebelumnya hanya
+admin — §6 `docs/flutter_driver_app_prompt.md`, yang secara eksplisit diubah), mengganti foto
+profilnya, dan mengunggah KTP/SIM/STNK sendiri. Tujuannya satu: driver baru tidak perlu menunggu
+admin mengetik datanya sebelum bisa masuk dan melengkapi berkas.
+
+### Yang ditambahkan
+
+- **Skema** `drivers.photoKey` (`photo_key text`) + migrasi `drizzle/0007_wooden_mac_gargan.sql`.
+  Disimpan sebagai **kunci objek R2**, bukan URL, supaya bucket boleh dipindah tanpa memigrasi baris.
+- **`src/server/image-bucket.service.ts`** (P17 sudah ada) dipakai ulang; **`driver-asset.service.ts`**
+  menyimpan/membaca/membuang foto & dokumen, menuliskan media type dari ekstensi kunci.
+- **Endpoint**: `POST /api/v1/driver/auth/register`, `POST|DELETE|GET /api/v1/driver/me/photo`,
+  `POST /api/v1/driver/me/documents/{kind}`, `GET /api/v1/driver/me/documents/{kind}/file`,
+  `GET /api/v1/admin/drivers/{id}/documents/{kind}/file`.
+- **Dashboard**: foto profil + pratinjau tiap dokumen di `/dashboard/drivers/{id}`.
+
+### Keputusan
+
+1. **Dokumen tidak pernah lewat alamat publik bucket.** Isinya KTP/SIM/STNK; kalau ditaruh di
+   alamat publik, tautannya tidak pernah kedaluwarsa dan siapa pun yang pernah melihatnya bisa
+   membukanya. Jalurnya dipisah: pemilik vs staf. Karena itu `toDriverDocumentDTO` menerima
+   `{ asStaff }` — jalur pemilik selalu diartikan "dokumen **saya**" dan tidak boleh dipakai staf.
+2. **Kendaraan dipatok `motor` di skema.** Aplikasi ini hanya melayani motor; membiarkan pendaftar
+   memilih mobil menghasilkan akun yang tidak pernah bisa menerima satu order pun.
+3. **Sesi diberikan saat mendaftar.** Tanpa itu, driver yang baru mendaftar dipantulkan ke layar
+   masuk alih-alih ke langkah unggah dokumen. Statusnya tetap `pending`.
+4. **Unggahan mereset verifikasi, tetapi tidak menurunkan status.** Isi yang berubah tidak boleh
+   tetap dianggap sudah diperiksa, tetapi driver yang sudah aktif tidak boleh mendadak tidak bisa
+   Online hanya karena memperbarui foto STNK-nya.
+5. **Urutan "unggah dulu, baris kemudian, objek lama terakhir".** Kalau dibalik dan unggahannya
+   gagal, driver kehilangan fotonya tanpa gantinya.
+
+### Verifikasi
+
+| Perintah | Hasil |
+| --- | --- |
+| `bun run check` | ✅ 0 errors (246 berkas) |
+| `bun run lint` | ✅ bersih |
+| `bun run test` | ✅ **26 berkas, 279 uji lulus** — +13 dari `tests/unit/driver-assets.test.ts` (skema register, normalisasi plat, alamat aset, `toDriverDocumentDTO` pemilik vs staf) |
+
+Belum: migrasi `0007` **belum diterapkan** dan worker **belum di-deploy** untuk rute baru ini.
+
+## P19. Radius ditegakkan saat driver menerima order (1 Okt 2026)
+
+### Kenapa
+
+Penyaringan radius sudah ada di sisi **penawaran** (siapa yang melihat tawaran), tetapi
+**tidak** di sisi **penerimaan**: `driverAcceptOrder` sama sekali tidak melihat posisi. Akibatnya
+driver yang tahu id order bisa mengambilnya dari jarak berapa pun. Penyaringan penawaran juga
+bocor — entri tanpa posisi (`distance === null`) ikut lolos sebagai "tidak diketahui jaraknya".
+Ini celah yang sudah hidup, jadi dikerjakan lebih dulu (butir #1 fase 2, dokumen
+`docs/phase2_radius.md`).
+
+### Yang ditambahkan
+
+- **`src/lib/offer-radius.ts`** (baru, murni tanpa db/HTTP): `checkOfferRadius()` +
+  `isWithinOfferRadius()` + `DRIVER_POSITION_MAX_AGE_MS = 5 menit`. Satu tempat keputusan
+  "boleh menerima order ini?", dipakai jalur penerimaan **dan** jalur penawaran supaya aturannya
+  tidak pernah berbeda.
+- **`src/server/order.service.ts`**
+  - `driverAcceptOrder`: sebelum UPDATE, `checkOfferRadius()` menolak dengan kode yang berbeda
+    per sebab — `ORDER_OUT_OF_RANGE` (membawa `distance_meters` + `max_distance_meters`),
+    `DRIVER_POSITION_UNKNOWN`, `DRIVER_POSITION_STALE`.
+  - `listAvailableOrdersForDriver`: filter radius memakai `isWithinOfferRadius()`, sehingga
+    entri tanpa posisi tidak lagi lolos.
+- **`driver_app`**: `offerAcceptOutcome()` di `features/offers/data/offers_data.dart` memusatkan
+  pemetaan kode galat `accept`. `ORDER_OUT_OF_RANGE` **hilang** dari daftar (seperti `ORDER_TAKEN`);
+  `DRIVER_POSITION_UNKNOWN`/`STALE` **tidak** hilang karena ordernya masih dalam jangkauan —
+  hanya posisinya yang belum layak.
+
+### Keputusan
+
+1. **Satu sumber kebenaran tetap satu.** Perbandingan jarak hanya di `isWithinOfferRadius()`;
+   penegakan dan filter memanggil fungsi yang sama. `DRIVER_OFFER_RADIUS_METERS` tetap dipakai
+   sebagai nilai efektif (butir #7 akan menggantinya dengan pengaturan dashboard).
+2. **Posisi basi diperiksa lebih dulu daripada jarak.** Pesannya berbeda (driver perlu menunggu
+   GPS, bukan mencari order lebih dekat), dan angka jaraknya tetap dibawa untuk operator.
+3. **Kode galat dibedakan supaya kartu tidak salah hilang.** Jika `DRIVER_POSITION_*` ikut
+   menghilangkan kartu, order yang sebenarnya masih terjangkau akan lenyap dari layar.
+4. **Pemetaan kode di klien dijadikan fungsi murni.** Repo menguji logika sebagai fungsi murni
+   (`driver_state_logic_test.dart`), jadi `offerAcceptOutcome()` bisa diuji tanpa jaringan.
+
+### Verifikasi
+
+| Perintah | Hasil |
+| --- | --- |
+| `bun run check` | ✅ 0 errors (248 berkas) |
+| `bun run lint` | ✅ bersih |
+| `bun run test` | ✅ **27 berkas, 292 uji lulus** — +13 dari `tests/unit/offer-radius.test.ts` |
+| `flutter analyze` | ✅ No issues found |
+| `flutter test` | ✅ **96 lulus + 1 dilewati** — +5 dari `offerAcceptOutcome` |
+
+Belum: worker **belum di-deploy** untuk penegakan radius ini (endpoint lama, jadi rilis app
+opsional selama pemetaan error-nya belum dipakai).
+
+## P20. Radius tawaran bisa diatur dari dashboard (1 Okt 2026)
+
+### Kenapa
+
+Setelah P19, radius sudah ditegakkan — tetapi hanya sebagai konstanta di kode
+(`DRIVER_OFFER_RADIUS_METERS = 5 km`). Mengubahnya berarti mengubah kode, menguji, dan
+men-deploy ulang. Operator tidak punya cara menyesuaikan jangkauan ketika jumlah driver berubah
+di suatu wilayah. Butir #7 `docs/phase2_radius.md` memindahkan angka itu ke dashboard sebagai
+pengaturan yang berlaku seketika.
+
+### Yang ditambahkan
+
+- **`src/db/schema/settings.ts`** (baru): tabel `offer_settings` (`id text PK`, `radius_meters`,
+  `updated_by` → staf, `updated_at`). Diekspor lewat `db/schema/index.ts`. Migrasi
+  `0008_clammy_invisible_woman.sql` menyertakan baris bawaan `'default'`/`10000`, sehingga nilai
+  selalu ada tanpa perlu seed manual.
+- **`src/server/settings.service.ts`** (baru): `getOfferRadiusMeters()` (dipakai jalur runtime),
+  `getOfferRadiusSetting()` (nilai + siapa/kapan untuk UI), `setOfferRadiusMeters()` (validasi
+  batas, upsert, audit). Fallback ke `DRIVER_OFFER_RADIUS_METERS` bila baris kosong atau query
+  gagal, jadi tawaran tidak pernah mati hanya karena tabelnya belum ada.
+- **Izin**: `settings:read` untuk `ops`, `settings:update` hanya `admin`.
+- **Endpoint** `src/pages/api/dashboard/settings/radius.ts`: `requireStaff` →
+  `assertPermission('settings:update')` → `offerRadiusSchema` → simpan → redirect. Penolakan izin
+  tetap menulis audit `permission.denied`.
+- **Kartu "Radius tawaran"** di `src/pages/dashboard/settings/index.astro`: menampilkan nilai
+  berlaku, form (km, 1–20) hanya untuk yang boleh menyimpan. `src/lib/flash.ts` mendapat pesan
+  sukses dan galat baru.
+- **Satu sumber di jalur runtime**: `order.service.ts` (`driverAcceptOrder`),
+  `request-feed.service.ts` (2 titik), dan `orders/available.ts` semuanya membaca pengaturan yang
+  sama. `schemas/drivers.ts` membuat `radius_meters` benar-benar opsional (tanpa default) supaya
+  klien yang tidak mengirim apa pun otomatis mengikuti pengaturan dashboard.
+- **`driver_app`**: berhenti mengirim `radius_meters` dan `AppConfig.offerRadiusMeters` dihapus —
+  jangkauan sepenuhnya keputusan server, app tidak boleh punya salinan yang bisa basi.
+- **Uji**: `tests/unit/offer-settings.test.ts` (baca nilai, fallback konstanta, tolak di luar batas
+  tanpa menulis audit, simpan + audit before/after) dan `tests/unit/driver-accept-order.test.ts`
+  (7 uji `driverAcceptOrder` di atas basis data tiruan lewat harness baru
+  `tests/unit/support/fake-db.ts`).
+
+### Keputusan
+
+1. **Tanpa cache.** Aturan §5.3 melarang polling pembaca data; pengaturan dibaca segar setiap
+   permintaan supaya perubahan dashboard langsung berlaku dan tidak ada salinan basi.
+2. **km di form, meter di basis data.** Operator berpikir dalam km; kode dan `distance_meters`
+   berpikir dalam meter. Konversi terjadi sekali di skema form, tidak di jalur runtime.
+3. **Batas min/max satu sumber.** `DRIVER_OFFER_RADIUS_MIN_METERS`/`MAX_METERS` di `types/orders.ts`
+   dipakai skema form **dan** validasi service, jadi angka tidak bisa berbeda antar lapisan.
+4. **Audit ditulis di service, bukan di endpoint.** Siapa pun yang menyimpan lewat jalur lain
+   (skrip, uji) tetap meninggalkan jejak `settings.update` dengan before/after.
+5. **Mock basis data ditambahkan sebagai harness bersama.** Uji `driverAcceptOrder` mengembalikan
+   hasil per query secara berurutan (`fake-db.ts`), sehingga alur penegakan radius bisa diuji tanpa
+   Postgres sungguhan — sebelumnya jalur ini nol cakupan.
+
+### Verifikasi
+
+| Perintah | Hasil |
+| --- | --- |
+| `bun run check` | ✅ 0 errors (254 berkas) |
+| `bun run lint` | ✅ bersih |
+| `bun run test` | ✅ **29 berkas, 303 uji lulus** — +4 `offer-settings.test.ts`, +7 `driver-accept-order.test.ts` |
+| `flutter analyze` | ✅ No issues found |
+| `flutter test` | ✅ **96 lulus + 1 dilewati** |
+
+Belum: migrasi `0008` **belum diterapkan** ke basis data mana pun dan worker **belum di-deploy**,
+jadi kartu pengaturan radius ini belum aktif di produksi.
+
+## P21. Radius bawaan (fallback) naik ke 10 km (1 Okt 2026)
+
+### Kenapa
+
+Butir #6 fase 2 (`docs/phase2_radius.md`) meminta jangkauan tawaran diperlebar. Begitu #7 ada,
+angka efektif sudah ditentukan dashboard; yang tersisa hanya menyelaraskan **nilai bawaan**
+(fallback yang dipakai bila baris `offer_settings` belum ada atau gagal dibaca) dengan baris
+bawaan migrasi `0008` — sebelumnya 5 km melawan 10 km, yang berarti perilaku bisa berbeda
+sebelum dan sesudah migrasi diterapkan.
+
+### Yang ditambahkan
+
+- **`src/types/orders.ts`**: `DRIVER_OFFER_RADIUS_METERS` 5.000 → 10.000, dengan komentar
+  diperjelas bahwa konstanta ini kini murni **fallback** (bukan angka aktif).
+- **`driver_app` tidak berubah**: #7 sudah menghapus pengiriman `radius_meters` dan
+  `AppConfig.offerRadiusMeters`, jadi tidak ada salinan angka di klien.
+
+### Keputusan
+
+1. **Fallback = baris bawaan.** Keduanya 10 km, jadi radius tidak pernah berubah hanya karena
+   migrasi belum diterapkan.
+2. **`OFFER_CANDIDATE_LIMIT` tidak dinaikkan.** Kandidat diambil 50 paling lama (FIFO), bukan
+   berdasarkan jarak, lalu disaring radius di memori — jadi batas itu tidak bergantung pada besar
+   radius. Bila kelak terbukti kurang, yang dinaikkan batas kandidatnya, bukan urutannya.
+3. **Tidak ada perubahan kontrak.** Endpoint dan bentuk DTO tetap; hanya nilai bawaan yang bergeser.
+
+### Verifikasi
+
+| Perintah | Hasil |
+| --- | --- |
+| `bun run check` | ✅ 0 errors (254 berkas) |
+| `bun run lint` | ✅ bersih |
+| `bun run test` | ✅ 29 berkas, 303 uji lulus |
+| `flutter analyze` | ✅ No issues found |
+| `flutter test` | ✅ 96 lulus + 1 dilewati |
+
+Belum: worker **belum di-deploy**; `driver_app` tidak berubah sehingga tidak perlu rilis app
+untuk perubahan ini.
+
+## P22. Simulasi perjalanan: armada lengkap, radius, kecepatan dinamis (1 Okt 2026)
+
+### Kenapa
+
+Halaman `/simulasi` hanya menampilkan **satu** driver (driver yang di-ACC) dan radius tidak
+terlihat sama sekali, padahal radius itulah yang menentukan apakah sebuah order muncul di
+layar driver. Kecepatan pergerakan juga dipaku 5 m/detik, sehingga menguji perjalanan jauh terasa
+lambat. Staf tidak punya cara menyiapkan kondisi uji: menempatkan driver di titik tertentu atau
+menyatakan siapa yang online — keduanya hanya bisa dilakukan dari aplikasi driver di ponsel.
+
+### Yang ditambahkan
+
+- **Snapshots opsi membawa radius aktif** — `SimulationOptionsDTO.offer_radius_meters` diisi
+  `getOfferRadiusMeters()`, jadi peta menggambar jangkauan dengan angka yang sama dengan yang
+  dipakai penegakan order (bukan angka kedua).
+- **Lapisan armada di `RouteMap.vue`** — prop `drivers` baru menggambar **semua** driver sebagai
+  marker berwarna (online/offline/terpilih) masing-masing dengan **lingkaran radius**;
+  marker digeser bukan dibuat ulang, dan klik marker memancarkan `driverClick`.
+- **Kontrol driver di `SimulationRunner.vue`** — panel "Armada driver" menampilkan seluruh driver
+  aktif beserta status online, posisi, dan saldonya; tombol **Online/Offline** dan **Lokasi**
+  (klik driver → klik peta = titik lokasinya). Driver yang sedang digerakkan order punya marker
+  sendiri, jadi tidak digambar dua kali.
+- **Kecepatan dinamis** — input kecepatan (m/detik) di kartu pergerakan, disimpan di
+  **localStorage** (`connect.simulation.speed_mps`); `clampSimulationSpeedMps()` menjepit nilai ke
+  1–200 sehingga angka rusak di penyimpanan tidak membuat driver melesat.
+- **Endpoint baru** `POST /api/v1/admin/simulation/drivers/{id}` — schema
+  `simulationDriverUpdateSchema` menerima `is_online` dan/atau `position` (minimal satu).
+- **Service `updateSimulationDriver()`** — memakai jalur produksi yang sama: posisi lewat
+  `recordDriverLocation` (ikut menyiarkan `driver.location` ke order yang dijalani), status online
+  lewat `setDriverAvailability` (aturan `DRIVER_NOT_ACTIVE` yang sama). Audit baru
+  `driver.simulate_state` mencatat nilai sebelum → sesudah.
+- **Daftar "siapa yang bisa mengambil pesanan"** — endpoint baru
+  `GET /api/v1/admin/simulation/orders/{id}/eligible-drivers` + service
+  `listEligibleDriversForSimulationOrder()` menilai **setiap** driver aktif dengan
+  `checkOfferRadius` dan radius dashboard yang sama seperti `driverAcceptOrder`, lengkap dengan
+  jarak dan alasan penolakan (`position_unknown` / `position_stale` / `out_of_range`). Di panel
+  armada, begitu sebuah pesanan masuk, tiap driver ditandai "bisa ambil · x km" (hijau) atau
+  alasannya (redup), daftar diurutkan yang layak dulu lalu terdekat, dan opsi driver di langkah 2
+  diberi akhiran "bisa/tidak bisa ambil".
+
+### Keputusan
+
+1. **Tanpa tabel baru.** Kecepatan adalah setelan tampilan per perangkat → localStorage. Posisi
+   dan status online tidak butuh kolom baru: `drivers.last_lat/last_lng/is_online` sudah ada dan
+   memang dipakai dispatch.
+2. **Satu radius untuk semua.** Radius tawaran berlaku global (pengaturan dashboard), jadi peta
+   tidak menggambar radius per driver yang berbeda — itu akan menyiratkan kemampuan yang tidak
+   ada.
+3. **Perubahan driver lewat jalur asli, bukan jalur peta.** Menyalin logika online/lokasi ke
+   lapisan simulasi akan membuat uji yang lulus di sini tidak membuktikan apa pun di produksi;
+   karena itu hanya `setDriverAvailability`/`recordDriverLocation` yang dipanggil.
+4. **Klik marker tidak dihitung klik peta.** `bubblingMouseEvents: false` supaya "pilih driver"
+   tidak sekaligus memindahkannya ke titiknya sendiri.
+5. **Kelayakan dihitung server, bukan klien.** Klien tidak bisa menilai "basi" karena snapshot
+   opsi tidak membawa `last_seen_at`; memakai `checkOfferRadius` di server membuat daftar ini
+   menyatakan hal yang persis sama dengan yang akan diterima `driverAcceptOrder`.
+
+### Verifikasi
+
+| Perintah | Hasil |
+| --- | --- |
+| `bun run check` | ✅ 0 errors (257 berkas) |
+| `bun run lint` | ✅ bersih |
+| `bun run test` | ✅ **30 berkas, 312 uji lulus** — +9 dari `tests/unit/simulation-driver.test.ts` |
+| `flutter analyze` | ✅ No issues found (tidak berubah) |
+| `flutter test` | ✅ 96 lulus + 1 dilewati (tidak berubah) |
+
+Belum: worker **belum di-deploy**, jadi halaman simulasi versi baru ini belum aktif di produksi.
+
+## P23. Notifikasi order baru untuk driver — backend + jalur pendaftaran (1 Okt 2026)
+
+### Kenapa
+
+Driver hanya tahu ada order baru kalau aplikasinya sedang terbuka dan kanal realtime-nya
+tersambung. Begitu aplikasi di latar belakang, order lewat tanpa satu pun tanda. Butir #3 fase 2
+(`docs/phase2_notifikasi.md`) menutup celah itu **tanpa menambah pembacaan berkala** (aturan
+§5.3): notifikasi dikirim sebagai reaksi di jalur yang sudah menentukan siapa yang menerima
+tawaran.
+
+### Yang ditambahkan
+
+- **Tabel `driver_devices`** (`src/db/schema/devices.ts`) + migrasi
+  `drizzle/0009_messy_magus.sql`. Kunci uniknya **token**, bukan `driver_id`: satu pemasangan
+  aplikasi hanya boleh menunjuk satu driver, dan `ON CONFLICT` membuat ponsel yang berganti
+  pemilik berpindah baris, bukan meninggalkan token yang salah alamat.
+- **`src/server/device.service.ts`** — `registerDriverDevice` (upsert), `removeDriverDevice`
+  (filter driver **dan** token — driver tidak bisa mencabut perangkat orang lain),
+  `listDriverDeviceTokens`.
+- **`src/server/push.service.ts`** — pengiriman FCM HTTP v1 (OAuth service account via `jose`,
+  access token di-cache per-isolate), notifikasi Android kanal `connect_orders`, dan
+  pembersihan token yang ditolak FCM (`UNREGISTERED`). **Tanpa `FCM_SERVICE_ACCOUNT` fungsi ini
+  gagal-diam** (level debug): pendaftaran tetap berhasil, tidak ada yang dikirim, dan fitur inti
+  tidak berubah.
+- **Endpoint** `POST`/`DELETE /api/v1/driver/devices` (realm driver, `schemas/drivers.ts`).
+- **Pemicu menempel di feed tawaran** — `request-feed.service.ts` menghitung jarak **sekali** per
+  kandidat, lalu daftar penerima `order.available` yang sama dipakai untuk notifikasi. Radius
+  dan syarat "masih tersedia" tidak dihitung ulang, jadi tidak ada dua daftar yang bisa berbeda.
+- **`driver_app`** — `DriverRepository.registerDevice/forgetDevice`, `DeviceRegistrar`, dan
+  `DeviceTokenSource` (`lib/core/notifications/device_registrar.dart`). Pendaftaran saat
+  masuk/daftar, pencabutan saat keluar (sebelum token sesi dicabut). Sumber tokennya sementara
+  **id pemasangan lokal** (`install_…`); menggantinya dengan token FCM nanti tidak mengubah
+  endpoint maupun bentuk data di server.
+- **Env baru**: `FCM_SERVICE_ACCOUNT` (isi JSON service account, satu baris) dan
+  `FCM_PROJECT_ID` (opsional). Didokumentasikan di `.env.example`.
+
+### Keputusan
+
+1. **No-op, bukan error, tanpa kredensial.** Fitur inti (kanal realtime) tidak boleh mati hanya
+   karena secret eksternal belum diisi; mengisi `FCM_SERVICE_ACCOUNT` saja sudah menyalakannya.
+2. **Satu daftar penerima.** Notifikasi memakai daftar hasil penyaringan radius yang sama dengan
+   siaran kanal — bukan query kedua yang bisa menyimpang.
+3. **Token perangkat, bukan `driver_id`, yang unik.** Mengikuti cara kerja token FCM; sekaligus
+   menutup kasus ponsel berganti pemilik.
+4. **Sumber token dipisah dari jalur pendaftaran.** `driver_app` belum memasang Firebase, jadi
+   tokennya masih id pemasangan; abstraksi kecil ini membuat penambahan `firebase_messaging`
+   nanti tidak menyentuh repository, endpoint, atau tabel.
+5. **Pendaftaran di momen sesi terbentuk, bukan tiap aplikasi dibuka.** Token tidak berubah;
+   pemanggilan berkala hanya membuang baterai. Pembaruan token nanti datang sebagai event dari
+   pustaka FCM, bukan pembacaan berkala (§5.3).
+6. **FCM Firebase adalah jalur jangka panjang; tanpa-Firebase sengaja tidak dipakai.** Notifikasi
+   lokal dari WebSocket tidak jalan saat OS membunuh aplikasi, foreground service menambah
+   izin/baterai dan iOS tetap membatasi socket latar belakang, UnifiedPush butuh distributor di
+   perangkat (dan tanpa iOS), sedangkan APNs hanya menutup iOS. Perbandingannya dicatat di
+   `docs/phase2_notifikasi.md` §4. Konsekuensinya: hanya `push.service.ts` yang berbicara FCM,
+   jadi kelak berpindah provider tidak menyentuh tabel, endpoint, atau `driver_app`.
+
+### Verifikasi
+
+| Perintah | Hasil |
+| --- | --- |
+| `bun run check` | ✅ 0 errors (263 berkas) |
+| `bun run lint` | ✅ bersih |
+| `bun run test` | ✅ **32 berkas, 323 uji lulus** — +4 `driver-device.test.ts`, +5 `push.service.test.ts` |
+| `flutter analyze` | ✅ No issues found |
+| `flutter test` | ✅ **101 lulus + 1 dilewati** — +2 uji device di `driver_repository_test.dart`, +3 di `device_registrar_test.dart` |
+
+Belum: migrasi `0009` **belum diterapkan** dan worker **belum di-deploy**. Sisi `driver_app`
+yang tersisa (menambah `firebase_messaging`, kanal `connect_orders`, izin saat Online, ketukan
+notifikasi) menunggu project Firebase — dicatat sebagai R4b di `docs/phase2_notifikasi.md`.
+
+## P24. `driver_app` memasang Firebase Messaging (R4b) (1 Okt 2026)
+
+### Kenapa
+
+P23 menutup jalur pendaftaran perangkat, tetapi sumber tokennya masih id pemasangan lokal —
+tidak ada yang bisa menerima push. Langkah ini menyambungkan Firebase Messaging supaya token
+FCM yang asli didaftarkan dan notifikasi benar-benar sampai saat aplikasi tidak di depan.
+
+### Yang ditambahkan
+
+- **Dependensi**: `firebase_core`, `firebase_messaging`, `flutter_local_notifications`, dengan
+alasan tertulis di `pubspec.yaml` (kebiasaan repo untuk dependensi baru).
+- **`lib/core/notifications/push_notifications.dart`** — `PushNotifications`: menyiapkan
+  Firebase, membuat kanal Android `connect_orders` (id-nya sama dengan `DRIVER_OFFER_CHANNEL_ID`
+  di server), `setForegroundNotificationPresentationOptions(alert: false, …)` agar tidak ada
+  notifikasi ganda saat aplikasi di depan, menyimak `onTokenRefresh`, dan membuka beranda pada
+  ketukan (`onMessageOpenedApp` + `getInitialMessage`).
+- **`lib/core/notifications/device_token_source.dart`** (baru) — kontrak `DeviceTokenSource`
+  dipisah dari implementasinya. `PushNotifications` yang mengimplementasikannya, jadi jalur
+  pendaftaran (repository → `/api/v1/driver/devices` → `driver_devices`) **tidak berubah**.
+- **Izin di momen yang tepat**: `AvailabilityController.setOnline(true)` meminta izin setelah
+  Online berhasil — bukan saat aplikasi dibuka. Tidak di-`await`: dialog izin tidak boleh
+  menahan/menggagalkan toggle Online.
+- **Rotasi token ditangani**: `DeviceRegistrar` menyimak `tokenRefresh` dan mendaftar ulang, jadi
+  driver yang lama tidak keluar-masuk tidak diam-diam berhenti menerima notifikasi. Langganannya
+  dibatalkan saat keluar.
+- **Aman tanpa konfigurasi**: `Firebase.initializeApp()` dibungkus try/catch; tanpa
+  `google-services.json`, `isReady` tetap `false` → tidak ada token didaftarkan, tidak ada
+  notifikasi, dan aplikasi berjalan seperti sebelumnya.
+- **Android**: izin `POST_NOTIFICATIONS` + `RECEIVE_BOOT_COMPLETED`; plugin
+  `com.google.gms.google-services` didaftarkan di `settings.gradle.kts` dengan `apply false` lalu
+  diterapkan di `app/build.gradle.kts` **hanya bila** `google-services.json` ada — supaya build
+  tanpa konfigurasi Firebase tetap mungkin (plugin ini menggagalkan build bila berkasnya hilang).
+- **`.gitignore`**: `google-services.json` dan `GoogleService-Info.plist` diabaikan.
+
+### Keputusan
+
+1. **Implementasi tetap FCM** sesuai keputusan P23; jalur tanpa Firebase tidak dibangun berdampingan.
+2. **Kontrak token dipisah** supaya inti `core/` tidak bergantung pada Firebase dan menggantinya
+   kelak hanya menyentuh satu berkas implementasi.
+3. **Router dibagikan lewat `AppRouting.router`** (diisi `ConnectApp`), karena ketukan notifikasi
+   datang dari callback plugin tanpa `BuildContext`; router tetap satu instance.
+4. **Ketukan hanya membuka beranda.** Beranda sudah mengambil snapshot tawaran saat dibuka, jadi
+   tidak ada logika daftar tawaran kedua yang perlu ditambahkan.
+5. **Izin diminta saat Online**, bukan saat aplikasi dibuka — permintaan yang beralasan lebih
+   sering diterima, dan menolak izin tidak mengubah perilaku lama.
+
+### Verifikasi
+
+| Perintah | Hasil |
+| --- | --- |
+| `bun run check` | ✅ 0 errors (263 berkas) — backend tidak berubah di langkah ini |
+| `bun run lint` | ✅ bersih |
+| `bun run test` | ✅ 32 berkas, 323 uji lulus |
+| `flutter analyze` | ✅ No issues found |
+| `flutter test` | ✅ **101 lulus + 1 dilewati** — 3 uji kontrak di `test/push_notifications_test.dart` (id kanal & pemetaan payload ketukan) |
+
+Catatan: `flutter build` Android/iOS **tidak** dijalankan di sini (butuh Android SDK/Xcode dan
+konfigurasi Firebase). Perubahan Gradle dibuat **bersyarat** supaya build tanpa
+`google-services.json` tetap berhasil.
+
+Belum (R4c, tanpa perubahan kode): project Firebase — `android/app/google-services.json`,
+`ios/Runner/GoogleService-Info.plist`, secret `FCM_SERVICE_ACCOUNT` — plus migrasi `0009` dan
+deploy worker. Runbook langkah demi langkahnya (termasuk uji dan penanganan masalah) ada di
+`docs/firebase_setup.md`.
+
+---
+
+## P25. Migrasi diterapkan, Worker di-deploy, dan FCM menyala di backend (1 Okt 2026)
+
+Langkah rilis R4c: menjalankan apa yang selama P19–P24 sengaja ditahan di dokumen saja —
+migrasi ke basis data, deploy Worker, dan mengisi kredensial push. **Tidak ada perubahan kode**
+di entri ini; hasilnya murni keadaan runtime.
+
+### Yang dikerjakan
+
+1. **Migrasi `0007`–`0009` diterapkan** ke Postgres (Supabase, lewat `DATABASE_URL` di
+   `admin_api/.env`). Ketiganya masih tertunda sebelum ini: `0007` (photo_key), `0008`
+   (`offer_settings`), `0009` (`driver_devices`).
+2. **Worker di-deploy** (`astro build && wrangler deploy`).
+3. **`FCM_SERVICE_ACCOUNT` dipasang** sebagai secret Worker: kunci service account project
+   `connect-317df`, dikirim sebagai **satu baris JSON** (`JSON.stringify` dari berkas unduhan)
+   supaya `private_key` tidak perlu dipecah jadi variabel terpisah. `FCM_PROJECT_ID` sengaja
+   **tidak** diisi — server membacanya dari `project_id` di JSON yang sama.
+4. **`.gitignore` `admin_api` diperketat**: pola `*firebase-adminsdk*.json` supaya berkas kunci
+   yang diunduh dari Firebase Console tidak pernah ikut ter-commit kalau disimpan di folder ini.
+
+### Verifikasi
+
+| Pemeriksaan | Hasil |
+| --- | --- |
+| `drizzle.__drizzle_migrations` | ✅ 10 baris (migrasi 0–9); sesudahnya `driver_devices` + `offer_settings` ada |
+| Baris seed `offer_settings` | ✅ `('default', 10000)` — radius bawaan 10 km |
+| Tukar service account → access token | ✅ `oauth2.googleapis.com/token` 200 |
+| Probe `projects/connect-317df/messages:send` (token palsu) | ✅ **400 `INVALID_ARGUMENT`** "registration token is not a valid FCM registration token" — artinya autentikasi, project, dan FCM HTTP v1 semuanya benar; hanya tokennya yang sengaja palsu |
+| `wrangler secret list` | ✅ memuat `FCM_SERVICE_ACCOUNT` |
+| Versi Worker aktif | ✅ `4bc2dd28-7ea7-4820-9bbe-a60de5c476fc` (dibuat saat secret dipasang, jadi secret sudah live) |
+| `driver_devices` | 0 baris — wajar, aplikasi belum pernah jalan dengan Firebase aktif |
+
+### Keputusan
+
+1. **`FCM_PROJECT_ID` tidak diisi.** Nilainya sudah ada di dalam service account JSON; dua
+   sumber untuk satu nilai hanya menambah tempat yang bisa tidak sinkron.
+2. **`lib/firebase_options.dart` hasil `flutterfire configure` tidak dipakai.** Aplikasi tetap
+   mengandalkan berkas native (`google-services.json` / `GoogleService-Info.plist`) yang sudah
+   didaftarkan CLI ke project Xcode, persis seperti yang ditulis di runbook — jadi tidak ada
+   sumber konfigurasi kedua yang bisa menyimpang.
+3. **Kunci service account tetap di luar repo.** Berkas kunci yang dipakai di sini berada di
+   `admin_api/` saat dipasang; polanya sekarang diabaikan git, tetapi tempat yang benar tetap
+   di luar repo (mis. `~/secrets/`).
+
+### Sisa pekerjaan (butuh manusia)
+
+- **iOS**: unggah kunci APNs (`.p8` + Key ID + Team ID) ke Firebase Console — tanpa itu
+  notifikasi iOS tidak akan sampai.
+- **Uji perangkat**: jalankan `driver_app` di perangkat Android asli, nyalakan Online
+  (dialog izin muncul di sini), lalu pastikan `driver_devices` bertambah dan notifikasi tiba
+  saat aplikasi di latar belakang.
+

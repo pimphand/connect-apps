@@ -284,8 +284,13 @@ terpisah: server menulis `driver_arriving → driver_arrived → trip_started` s
 ## 6. Autentikasi Driver (telepon + password)
 
 Keputusan desain: **driver masuk dengan nomor telepon + password**.
-Driver dibuat/didaftarkan oleh admin (dengan dokumen KTP/SIM/STNK yang diverifikasi),
-jadi aplikasi tidak memuat registrasi mandiri — hanya login.
+
+> **Diubah 30 Sep 2026 (D11).** Semula akun driver hanya dibuat admin, sehingga aplikasi tidak
+> memuat registrasi. Atas permintaan pengguna, driver kini boleh **mendaftar sendiri** dari
+> aplikasi (`POST /api/v1/driver/auth/register`: nama, telepon, sandi, plat motor). Akun baru
+> berstatus `pending` dan sesinya langsung diberikan, lalu router menahannya di layar menunggu
+> verifikasi — di sanalah unggah KTP/SIM/STNK tersedia. Kendaraannya dipatok `motor`.
+> Endpoint lama (`login`, `logout`, `me`) tidak berubah.
 
 ### 6.1 Hal yang harus disiapkan backend (lihat daftar lengkap §9)
 
@@ -666,7 +671,8 @@ Tampilkan `GET /driver/me` untuk state `pending` (layar tunggu verifikasi).
 - Field: nomor telepon (regex `^(\+62|62|0)8[1-9][0-9]{6,11}$`), kata sandi (min 8), tombol **Masuk**.
 - State: idle / submitting (tombol nonaktif + spinner) / error inline per `error.code`
   (`LOGIN_FAILED`, `ACCOUNT_LOCKED` dengan hitung mundur, `RATE_LIMITED` + `Retry-After`).
-- Tidak ada link "Daftar" (pendaftaran oleh admin); tautan bantuan ke dukungan saja.
+- Ada tautan **Daftar sekarang** ke layar registrasi (`/register`); pendaftaran mandiri dijelaskan
+  di §6 (diubah 30 Sep 2026).
 
 ### 10.3 Beranda (inti aplikasi)
 
