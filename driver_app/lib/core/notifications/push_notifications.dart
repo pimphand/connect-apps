@@ -17,14 +17,26 @@ import 'device_token_source.dart';
 const driverOfferChannelId = 'connect_orders';
 const driverOfferChannelName = 'Tawaran order';
 
-/// Tujuan navigasi saat notifikasi tawaran diketuk; `null` bila payload bukan tawaran.
+/// Kanal untuk kabar dompet — terpisah dari kanal tawaran.
+///
+/// Android mengelompokkan notifikasi per kanal dan pengguna bisa mematikan salah satunya: kalau
+/// kabar "saldo bertambah" ikut menumpang di kanal tawaran, mematikan notifikasi order berarti
+/// juga tidak diberi tahu soal uang.
+const driverWalletChannelId = 'connect_wallet';
+const driverWalletChannelName = 'Dompet & saldo';
+
+/// Tujuan navigasi saat notifikasi diketuk; `null` bila payload bukan tipe yang dikenal.
 ///
 /// Fungsi murni supaya bisa diuji tanpa Firebase: penentu perilaku ketukan adalah `data.type`
 /// yang dikirim server (lihat `push.service.ts`), bukan teks `notification`.
-String? offerTapTargetFor(Map<String, dynamic> data) {
-  if (data['type'] != 'order.available') return null;
-  return AppRoutes.home;
-}
+String? pushTapTargetFor(Map<String, dynamic> data) => switch (data['type']) {
+  'order.available' => AppRoutes.home,
+  'wallet.topup_credited' => AppRoutes.wallet,
+  // Notifikasi percobaan dari dashboard `/simulasi`: yang diuji adalah "apakah pesannya sampai",
+  // jadi ketukan cukup membuka beranda — sekaligus membuktikan jalur ketukannya ikut hidup.
+  'diagnostic.push_test' => AppRoutes.home,
+  _ => null,
+};
 
 /// Satu-satunya penghubung aplikasi dengan Firebase Messaging.
 ///
@@ -43,6 +55,19 @@ class PushNotifications implements DeviceTokenSource {
 
   bool _ready = false;
   final _tokenRefresh = StreamController<void>.broadcast();
+  final _walletUpdated = StreamController<void>.broadcast();
+
+  /// Sinyal "saldo dompet berubah menurut server".
+  ///
+  /// Dipakai dompet untuk membaca ulang saldonya begitu kabar push tiba — reaksi atas satu
+  /// peristiwa, bukan pembacaan berkala (§5.3). Notifikasi ini bisa datang tanpa driver
+  /// menyentuh aplikasinya sama sekali (staf menekan Sinkronkan di dashboard, atau notifikasi
+  /// gateway yang terlambat), jadi tanpa sinyal ini layar akan terus menampilkan saldo lama.
+  Stream<void> get walletUpdated => _walletUpdated.stream;
+
+  void _announceWalletUpdate() {
+    if (!_walletUpdated.isClosed) _walletUpdated.add(null);
+  }
 
   /// Firebase siap dipakai (konfigurasi native ada dan inisialisasinya berhasil).
   bool get isReady => _ready;
@@ -73,32 +98,46 @@ class PushNotifications implements DeviceTokenSource {
           android: AndroidInitializationSettings('@mipmap/ic_launcher'),
           iOS: DarwinInitializationSettings(),
         ),
-        onDidReceiveNotificationResponse: (_) => openOffersFromNotification(null),
+        onDidReceiveNotificationResponse: (_) => openFromNotification(null),
       );
 
       // Kanalnya dibuat aplikasi agar namanya berbahasa Indonesia; kalau tidak, FCM membuat
       // kanal bawaan bernama "Miscellaneous" dengan prioritas default.
-      await _local
-          .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
-          ?.createNotificationChannel(
-            const AndroidNotificationChannel(
-              driverOfferChannelId,
-              driverOfferChannelName,
-              description: 'Order baru di sekitar Anda.',
-              importance: Importance.high,
-            ),
-          );
+      final android = _local
+          .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+
+      await android?.createNotificationChannel(
+        const AndroidNotificationChannel(
+          driverOfferChannelId,
+          driverOfferChannelName,
+          description: 'Order baru di sekitar Anda.',
+          importance: Importance.high,
+        ),
+      );
+
+      await android?.createNotificationChannel(
+        const AndroidNotificationChannel(
+          driverWalletChannelId,
+          driverWalletChannelName,
+          description: 'Saldo dompet bertambah.',
+          importance: Importance.high,
+        ),
+      );
 
       final messaging = FirebaseMessaging.instance;
 
       // Saat aplikasi di depan, kanal realtime sudah menampilkan tawaran di layar — jadi
       // jangan tampilkan notifikasi kedua (aturan yang sama seperti `docs/phase2_notifikasi.md`
-      // §3). `onMessage` sengaja tidak dipakai untuk apa pun.
+      // §3).
       await messaging.setForegroundNotificationPresentationOptions(
         alert: false,
         badge: false,
         sound: false,
       );
+
+      // Karena bannernya disembunyikan, `onMessage` tetap didengar — untuk **datanya**, bukan
+      // untuk tampilannya: dompet disegarkan seketika sehingga angka di layar ikut berubah.
+      FirebaseMessaging.onMessage.listen(_onForegroundMessage);
 
       // Token FCM bisa dirotasi kapan saja; pemiliknya (`DeviceRegistrar`) yang mendaftar ulang.
       messaging.onTokenRefresh.listen((_) {
@@ -108,12 +147,12 @@ class PushNotifications implements DeviceTokenSource {
 
       // Ketukan saat aplikasi hidup di latar belakang.
       FirebaseMessaging.onMessageOpenedApp.listen((message) {
-        openOffersFromNotification(message.data);
+        openFromNotification(message.data);
       });
 
       // Aplikasi dibuka dari kondisi mati karena notifikasi.
       final initial = await messaging.getInitialMessage();
-      if (initial != null) openOffersFromNotification(initial.data);
+      if (initial != null) openFromNotification(initial.data);
 
       _ready = true;
       return true;
@@ -148,20 +187,42 @@ class PushNotifications implements DeviceTokenSource {
     }
   }
 
-  /// Membuka beranda untuk notifikasi tawaran.
+  /// Notifikasi yang tiba saat aplikasi di depan.
   ///
-  /// Beranda mengambil snapshot tawaran saat dibuka (`OffersController`), jadi membuka rutenya
-  /// sudah cukup untuk menampilkan kartu yang dimaksud — tidak ada logika daftar tawaran kedua
-  /// di sini. Bila aplikasi mati dan dibuka dari notifikasi, beranda memang belum ada, dan
-  /// snapshotnya diambil saat itu juga.
-  void openOffersFromNotification(Map<String, dynamic>? data) {
-    if (data != null && offerTapTargetFor(data) == null) return;
-    AppRouting.router?.go(AppRoutes.home);
+  /// Hanya kabar dompet yang ditindaklanjuti di sini. Untuk tawaran, kanal realtime sudah
+  /// menaruh kartunya di layar, jadi tidak ada yang perlu dilakukan.
+  void _onForegroundMessage(RemoteMessage message) {
+    if (message.data['type'] == 'wallet.topup_credited') _announceWalletUpdate();
+  }
+
+  /// Membuka layar yang dirujuk sebuah notifikasi.
+  ///
+  /// Beranda mengambil snapshot tawaran saat dibuka (`OffersController`) dan layar dompet
+  /// membaca saldonya saat dibuka (`walletProvider`), jadi membuka rutenya sudah cukup — tidak
+  /// ada logika daftar/dompet kedua di sini. Bila aplikasi mati dan dibuka dari notifikasi,
+  /// layar itu memang belum ada, dan datanya diambil saat itu juga.
+  void openFromNotification(Map<String, dynamic>? data) {
+    if (data == null) {
+      AppRouting.router?.go(AppRoutes.home);
+      return;
+    }
+
+    final target = pushTapTargetFor(data);
+    if (target == null) return;
+
+    // Dompet disegarkan juga di jalur ini: layarnya dibuka dari keadaan sebelumnya, dan tanpa
+    // ini angkanya baru berubah setelah pengguna menarik untuk menyegarkan.
+    if (data['type'] == 'wallet.topup_credited') _announceWalletUpdate();
+
+    AppRouting.router?.go(target);
   }
 
   /// Menutup stream; dipakai pengujian dan tidak dipanggil di alur normal (layanan ini hidup
   /// selama aplikasi berjalan).
-  Future<void> dispose() => _tokenRefresh.close();
+  Future<void> dispose() async {
+    await _tokenRefresh.close();
+    await _walletUpdated.close();
+  }
 }
 
 final pushNotificationsProvider = Provider<PushNotifications>((ref) {

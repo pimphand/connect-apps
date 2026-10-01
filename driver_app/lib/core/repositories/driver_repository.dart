@@ -31,15 +31,9 @@ abstract class DriverRepository {
     String vehicleType,
   });
 
-  /// Mengunggah/mengganti foto profil; balasannya profil terbaru.
-  Future<DriverProfile> uploadPhoto({
-    required List<int> bytes,
-    required String filename,
-    String? contentType,
-  });
-
-  /// Menghapus foto profil (kembali ke avatar bawaan).
-  Future<DriverProfile> deletePhoto();
+  // Foto profil tidak punya metode di sini dengan sengaja: ia diatur admin lewat dashboard,
+  // dan aplikasi hanya membacanya (`GET /api/v1/driver/me/photo`) — tidak ada jalur tulis
+  // yang perlu disediakan untuk driver.
 
   /// Mengunggah satu dokumen (`ktp`/`sim`/`stnk`) menggantikan yang lama.
   Future<DriverDetail> uploadDocument({
@@ -204,28 +198,6 @@ class HttpDriverRepository implements DriverRepository {
     );
 
     return DriverAuthSession.fromJson(json);
-  }
-
-  @override
-  Future<DriverProfile> uploadPhoto({
-    required List<int> bytes,
-    required String filename,
-    String? contentType,
-  }) async {
-    final json = await _client.postMultipart(
-      '/api/v1/driver/me/photo',
-      field: 'photo',
-      bytes: bytes,
-      filename: filename,
-      contentType: contentType,
-    );
-
-    return DriverProfile.fromJson(json);
-  }
-
-  @override
-  Future<DriverProfile> deletePhoto() async {
-    return DriverProfile.fromJson(await _client.deleteJson('/api/v1/driver/me/photo'));
   }
 
   @override

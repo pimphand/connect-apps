@@ -39,6 +39,17 @@ class AvailabilityController extends StateNotifier<AvailabilityState> {
     if (state.busy) return false;
     state = const AvailabilityState(busy: true);
 
+    // Izin notifikasi diminta **di sini**, saat niatnya sudah jelas — bukan saat aplikasi
+    // pertama dibuka (permintaan tanpa alasan lebih sering ditolak), dan bukan pula sesudah
+    // server menyetujui (momen itu bisa tidak pernah tiba).
+    //
+    // Kenapa tidak sesudahnya: menyalakan Online bisa ditolak — saldo di bawah batas, izin
+    // lokasi ditolak, jaringan bermasalah — dan izin notifikasi yang menempel pada keberhasilan
+    // berarti driver yang ditolak berkali-kali tidak pernah ditanya sama sekali. Akibatnya
+    // Android 13+ membuang setiap notifikasi tanpa galat, dan penyebabnya tak terlihat.
+    // Tidak di-`await`: toggle Online tidak boleh ikut lambat/gagal hanya karena dialog izin.
+    if (online) unawaited(_push.requestPermission());
+
     try {
       double? lat;
       double? lng;
@@ -55,12 +66,6 @@ class AvailabilityController extends StateNotifier<AvailabilityState> {
       final profile = await _repository.setAvailability(isOnline: online, lat: lat, lng: lng);
       _auth.updateProfile(profile);
       state = const AvailabilityState();
-
-      // Izin notifikasi diminta di sini, bukan saat aplikasi pertama dibuka: momen "sedang
-      // Online" menjelaskan kenapa izinnya berguna (order baru masuk saat aplikasi tidak di
-      // depan), dan permintaan yang beralasan lebih sering diterima. Tidak di-`await`: toggle
-      // Online tidak boleh ikut gagal/lambat hanya karena dialog izin.
-      if (online) unawaited(_push.requestPermission());
 
       return true;
     } on LocationServiceException catch (error) {

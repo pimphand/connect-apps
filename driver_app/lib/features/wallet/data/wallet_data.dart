@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/models/driver_models.dart';
 import '../../../core/network/api_exception.dart';
+import '../../../core/notifications/push_notifications.dart';
 import '../../../core/repositories/driver_repository.dart';
 
 /// Ukuran satu halaman mutasi saldo.
@@ -124,6 +125,15 @@ class WalletController extends StateNotifier<WalletState> {
 final walletProvider = StateNotifierProvider.autoDispose<WalletController, WalletState>((ref) {
   final controller = WalletController(ref.watch(driverRepositoryProvider));
   unawaited(controller.refresh());
+
+  // Saldo bisa bertambah tanpa driver menyentuh aplikasinya: notifikasi gateway yang terlambat,
+  // atau staf menekan **Sinkronkan** di dashboard. Server mengabarkannya lewat push, dan begitu
+  // kabar itu tiba dompet dibaca sekali lagi — reaksi atas satu peristiwa, bukan pembacaan
+  // berkala (§5.3). Tanpa ini, beranda terus menampilkan saldo lama sampai dibuka ulang.
+  final updates = ref.watch(pushNotificationsProvider).walletUpdated.listen((_) {
+    unawaited(controller.refresh());
+  });
+  ref.onDispose(updates.cancel);
 
   return controller;
 });

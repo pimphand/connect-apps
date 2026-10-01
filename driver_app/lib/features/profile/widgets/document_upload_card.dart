@@ -17,10 +17,14 @@ const _documentKinds = <String, String>{'ktp': 'KTP', 'sim': 'SIM', 'stnk': 'STN
 ///
 /// Dipakai di dua tempat yang berbeda keadaan: layar \"menunggu verifikasi\" (driver baru,
 /// dokumen belum ada) dan tab Profil (dokumen sudah ada, mungkin perlu diganti karena ditolak
-/// atau kedaluwarsa). Karena itu barisnya selalu menampilkan **ketiga jenis**, bukan hanya yang
-/// sudah ada — kalau yang tampil hanya dokumen yang sudah diunggah, driver baru tidak pernah
-/// punya tombol untuk mengunggah yang pertama, dan itu justru satu-satunya hal yang bisa ia
-/// lakukan sambil menunggu.
+/// atau kedaluwarsa).
+///
+/// Baris yang ditampilkan **hanya yang masih bisa dikerjakan**: ketiga jenis selama belum ada
+/// berkasnya (driver baru tetap butuh tombol unggah pertamanya), ditambah yang sudah diunggah
+/// tetapi belum terverifikasi atau ditolak. Dokumen yang **sudah terverifikasi tidak tampil**
+/// — tidak ada lagi yang bisa driver lakukan padanya, dan menampilkannya hanya mengundang
+/// klik \"Ganti\" yang justru membatalkan verifikasinya. Kalau ketiganya sudah terverifikasi,
+/// kartunya hilang sama sekali; status akun di atasnya sudah menyatakan hal yang sama.
 ///
 /// Unggahan menggantikan berkas untuk jenis yang sama dan **mereset verifikasinya** (aturan
 /// server): yang berubah isinya tidak boleh tetap dianggap sudah diperiksa.
@@ -114,6 +118,15 @@ class _DocumentUploadCardState extends ConsumerState<DocumentUploadCard> {
   Widget build(BuildContext context) {
     final documents = ref.watch(currentDriverProvider)?.documents ?? const <DriverDocument>[];
 
+    final actionable = _documentKinds.entries.where((entry) {
+      final document = _documentFor(documents, entry.key);
+      return document == null || !document.verified;
+    }).toList();
+
+    // Semuanya sudah terverifikasi: tidak ada yang perlu ditampilkan, jadi kartunya (termasuk
+    // judul dan jaraknya) ikut hilang — bukan tersisa sebagai kotak kosong.
+    if (actionable.isEmpty) return const SizedBox.shrink();
+
     return AppCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -125,7 +138,7 @@ class _DocumentUploadCardState extends ConsumerState<DocumentUploadCard> {
             style: AppTypography.supporting,
           ),
           const SizedBox(height: AppSpacing.md),
-          for (final entry in _documentKinds.entries)
+          for (final entry in actionable)
             _DocumentRow(
               label: entry.value,
               document: _documentFor(documents, entry.key),

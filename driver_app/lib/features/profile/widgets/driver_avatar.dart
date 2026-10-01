@@ -14,32 +14,26 @@ import '../../../core/theme/app_theme.dart';
 ///
 /// Versi foto ada di dalam URL (`?v=…` saat dilayani Worker), jadi mengganti foto menghasilkan
 /// URL baru dan `Image.network` memuatnya ulang tanpa perlu kunci cache manual.
+///
+/// Avatar ini murni tampilan: ia sengaja **tidak** punya `onTap`. Foto profil diatur admin,
+/// jadi satu-satunya aksi yang dulu bisa dipasang di sini — membuka pemilih berkas — sudah
+/// tidak ada, dan membiarkan callback-nya hanya akan mengundang layar lain memasang aksi yang
+/// tidak diizinkan server.
 class DriverAvatar extends ConsumerWidget {
   const DriverAvatar({
     super.key,
     required this.name,
     this.photoUrl,
     this.size = 64,
-    this.onTap,
   });
 
   final String name;
   final String? photoUrl;
   final double size;
-  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final url = photoUrl;
-    final avatar = SizedBox(width: size, height: size, child: _content(ref, url));
-
-    if (onTap == null) return avatar;
-
-    return InkWell(
-      onTap: onTap,
-      customBorder: const CircleBorder(),
-      child: avatar,
-    );
+    return SizedBox(width: size, height: size, child: _content(ref, photoUrl));
   }
 
   Widget _content(WidgetRef ref, String? url) {

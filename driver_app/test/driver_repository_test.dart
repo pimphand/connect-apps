@@ -438,7 +438,12 @@ void main() {
     );
   });
 
-  test('uploadPhoto mengirim multipart ke /me/photo dan membaca URL-nya', () async {
+  // Foto profil tidak diuji di sini sebagai jalur tulis karena memang tidak ada: yang
+  // memutuskan fotonya adalah admin lewat dashboard, dan aplikasi hanya membacanya dari
+  // `photo_url` di `me()`. Menambahkan uji unggah berarti menambahkan jalur yang seharusnya
+  // tidak dimiliki aplikasi ini.
+
+  test('foto profil yang dipasang admin terbaca dari me()', () async {
     final repository = build(
       (_) async => envelopeBody({
         'id': 'drv_1',
@@ -447,28 +452,10 @@ void main() {
       }),
     );
 
-    final profile = await repository.uploadPhoto(
-      bytes: [1, 2, 3],
-      filename: 'profil.webp',
-      contentType: 'image/webp',
-    );
+    final detail = await repository.me();
 
-    expect(adapter.lastRequest.path, '/api/v1/driver/me/photo');
-    expect(adapter.lastRequest.method, 'POST');
-    expect(adapter.lastRequest.data, isA<FormData>());
-    expect(profile.photoUrl, '/api/v1/driver/me/photo?v=abc.webp');
-  });
-
-  test('deletePhoto memakai DELETE /me/photo dan mengosongkan foto', () async {
-    final repository = build(
-      (_) async => envelopeBody({'id': 'drv_1', 'name': 'Budi', 'photo_url': null}),
-    );
-
-    final profile = await repository.deletePhoto();
-
-    expect(adapter.lastRequest.path, '/api/v1/driver/me/photo');
-    expect(adapter.lastRequest.method, 'DELETE');
-    expect(profile.photoUrl, isNull);
+    expect(adapter.lastRequest.path, '/api/v1/driver/me');
+    expect(detail.profile.photoUrl, '/api/v1/driver/me/photo?v=abc.webp');
   });
 
   test('uploadDocument mengirim multipart ke jalur jenis dokumennya', () async {

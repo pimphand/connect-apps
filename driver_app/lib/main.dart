@@ -32,6 +32,10 @@ Future<void> main() async {
       preferencesProvider.overrideWithValue(prefs),
       tokenStoreProvider.overrideWithValue(tokenStore),
       deviceTokenSourceProvider.overrideWithValue(push),
+      // Instance yang sudah diinisialisasi dipakai juga oleh provider: tanpa ini, dompet akan
+      // mendengarkan instance kedua yang tidak pernah menerima pesan FCM, sehingga kabar
+      // "saldo bertambah" tidak pernah menyegarkan layar.
+      pushNotificationsProvider.overrideWithValue(push),
     ],
   );
 

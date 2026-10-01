@@ -339,6 +339,7 @@ class DriverWallet {
   const DriverWallet({
     required this.balance,
     required this.currency,
+    required this.minOnlineBalance,
     required this.topUpAvailable,
     required this.minTopUpAmount,
     required this.maxTopUpAmount,
@@ -346,6 +347,14 @@ class DriverWallet {
 
   final int balance;
   final String currency;
+
+  /// Saldo minimum untuk boleh Online. Dikirim server bersama saldo supaya beranda bisa
+  /// menjelaskan syaratnya sebelum driver menekan sakelar — bukan hanya menampilkan
+  /// penolakan setelahnya.
+  final int minOnlineBalance;
+
+  /// Saldo saat ini tidak cukup untuk mulai Online.
+  bool get belowOnlineMinimum => balance < minOnlineBalance;
 
   /// `false` = gateway pembayaran belum dikonfigurasi di server; tombol top up harus mati.
   final bool topUpAvailable;
@@ -360,6 +369,7 @@ class DriverWallet {
     return DriverWallet(
       balance: parseIntValue(json['balance']),
       currency: '${json['currency'] ?? 'IDR'}',
+      minOnlineBalance: parseIntValue(json['min_online_balance'], fallback: 10_000),
       topUpAvailable: topup['available'] == true,
       minTopUpAmount: parseIntValue(topup['min_amount'], fallback: 10_000),
       maxTopUpAmount: parseIntValue(topup['max_amount'], fallback: 1_000_000),

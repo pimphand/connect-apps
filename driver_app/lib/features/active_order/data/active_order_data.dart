@@ -8,6 +8,7 @@ import '../../../core/network/api_exception.dart';
 import '../../../core/realtime/realtime_service.dart';
 import '../../../core/realtime/ws_realtime_service.dart';
 import '../../../core/repositories/driver_repository.dart';
+import '../../auth/data/auth_controller.dart';
 
 /// Leg rute yang sesuai dengan status order — cerminan `routeLegForStatus()` di server
 /// (`admin_api/src/server/route.service.ts`) supaya app dan server sepakat garis mana yang
@@ -323,7 +324,19 @@ class ActiveOrderController extends StateNotifier<ActiveOrderState> {
     if (legChanged) unawaited(refresh(includeRoute: true));
     if (status == OrderStatus.completed || status == OrderStatus.cancelled) {
       _ref.read(activeOrderIdProvider.notifier).clear();
+      _refreshProfileAfterTrip(status);
     }
+  }
+
+  /// Membaca ulang profil begitu perjalanan berakhir.
+  ///
+  /// Penyelesaian perjalanan bisa mengubah keadaan driver di server: biaya layanan order tunai
+  /// dipotong dari saldonya, dan kalau sisanya di bawah batas, server memaksanya Offline. Kanal
+  /// tawaran sudah tertutup selama ada order — jadi event-nya tidak akan sampai ke sini, dan
+  /// profilnya harus dibaca sekali di momen ini, bukan dengan timer.
+  void _refreshProfileAfterTrip(OrderStatus status) {
+    if (status != OrderStatus.completed) return;
+    unawaited(_ref.read(authControllerProvider.notifier).refreshProfile());
   }
 
   /// Menjalankan satu aksi transisi.
@@ -361,6 +374,7 @@ class ActiveOrderController extends StateNotifier<ActiveOrderState> {
 
       if (order.status == OrderStatus.completed || order.status == OrderStatus.cancelled) {
         _ref.read(activeOrderIdProvider.notifier).clear();
+        _refreshProfileAfterTrip(order.status);
       }
 
       return true;

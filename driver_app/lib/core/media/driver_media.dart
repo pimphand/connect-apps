@@ -2,18 +2,16 @@ import 'dart:typed_data';
 
 import 'package:image_picker/image_picker.dart';
 
-import 'chat_image.dart';
-
-/// Pemilih berkas untuk aset driver: foto profil dan dokumen (KTP/SIM/STNK).
+/// Pemilih berkas untuk dokumen driver (KTP/SIM/STNK).
 ///
-/// Dua-duanya butuh aturan yang **berbeda**, dan perbedaan itulah alasan berkas ini ada:
+/// Hanya dokumen: foto profil tidak lagi dipilih dari aplikasi — admin yang memasangnya lewat
+/// dashboard, jadi tidak ada pengompresan gambar yang perlu diatur di sisi klien. Yang pantas
+/// dijelaskan di sini tinggal aturan dokumennya.
 ///
-/// * **Foto profil** dikompres habis seperti gambar chat (WebP ±70%, sisi terpanjang 1600 px).
-///   Ia hanya dilihat sebagai avatar bulat kecil, jadi menahan resolusi penuh tidak ada gunanya.
-/// * **Dokumen tidak boleh dikompresi habis.** KTP/SIM/STNK berisi teks kecil yang harus tetap
-///   terbaca petugas verifikasi; menurunkannya seperti foto chat akan membuat angka NIK dan
-///   masa berlaku tidak terbaca. Karena itu dokumen dikirim dengan mutu tinggi dan hanya
-///   dibatasi dimensinya, bukan kualitasnya.
+/// **Dokumen tidak boleh dikompresi habis.** KTP/SIM/STNK berisi teks kecil yang harus tetap
+/// terbaca petugas verifikasi; menurunkannya seperti foto chat akan membuat angka NIK dan masa
+/// berlaku tidak terbaca. Karena itu dokumen dikirim dengan mutu tinggi dan hanya dibatasi
+/// dimensinya, bukan kualitasnya.
 class PickedDriverDocument {
   const PickedDriverDocument({
     required this.bytes,
@@ -25,12 +23,6 @@ class PickedDriverDocument {
   final String filename;
   final String mimeType;
 }
-
-/// Memilih foto profil; `null` kalau pengguna membatalkan pemilih.
-///
-/// Memakai ulang pengompresan gambar chat alih-alih menyalinnya: hasilnya sama (WebP ±70%),
-/// dan menyalin kode itu berarti kelak ada dua ambang kualitas yang bisa berbeda.
-Future<PickedChatImage?> pickProfilePhoto(ImageSource source) => pickChatImage(source);
 
 /// Memilih foto dokumen dari kamera/galeri.
 ///

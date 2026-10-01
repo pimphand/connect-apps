@@ -1,4 +1,11 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Jaringan untuk seluruh aplikasi.
+         Template Flutter hanya menaruh izin ini di manifest `debug` dan `profile` (untuk
+         hot reload), sehingga **build rilis tidak punya izin jaringan sama sekali**: peta,
+         order, dompet, dan notifikasi diam-diam gagal di sana padahal `flutter run` normal.
+         Perlu dideklarasikan sendiri di sini supaya rilis sama perilakunya dengan debug. -->
+    <uses-permission android:name="android.permission.INTERNET"/>
+
     <!-- Titik jemput default memakai posisi perangkat (plugin `geolocator`).
          Tanpa izin ini Android menolak permintaan lokasi tanpa pernah menampilkan
          dialog, sehingga peta selalu jatuh ke titik tengah bawaan. -->

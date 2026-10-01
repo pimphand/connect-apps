@@ -118,6 +118,18 @@ final class OfferRemovedEvent extends DriverFeedEvent {
   final String orderId;
 }
 
+/// Server mematikan sendiri status Online driver ini — saat ini satu-satunya sebabnya saldo
+/// dompet jatuh di bawah batas setelah perjalanan selesai.
+///
+/// Saldo dan batasnya ikut dikirim supaya layar bisa menjelaskan alasannya, bukan sekadar
+/// mengubah sakelar menjadi Offline tanpa keterangan.
+final class ForcedOfflineEvent extends DriverFeedEvent {
+  const ForcedOfflineEvent({required this.balance, required this.minBalance});
+
+  final int balance;
+  final int minBalance;
+}
+
 /// Payload kanal feed → event; `null` = tipe yang tidak dikenal (diabaikan, bukan crash).
 ///
 /// Order yang bukan motor juga mengembalikan `null`: versi ini tidak melayaninya, jadi
@@ -133,6 +145,12 @@ DriverFeedEvent? parseDriverFeedEvent(Map<String, dynamic> json) {
 
     case 'order.removed':
       return OfferRemovedEvent('${json['order_id'] ?? ''}');
+
+    case 'driver.offline':
+      return ForcedOfflineEvent(
+        balance: parseIntValue(json['balance']),
+        minBalance: parseIntValue(json['min_balance']),
+      );
 
     default:
       return null;

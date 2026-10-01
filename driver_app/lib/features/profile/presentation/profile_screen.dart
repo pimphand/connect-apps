@@ -1,14 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:image_picker/image_picker.dart';
-
 import '../../../app/router/app_router.dart';
-import '../../../core/media/driver_media.dart';
 import '../../../core/models/driver_models.dart';
 import '../../../core/models/models.dart';
-import '../../../core/network/api_exception.dart';
-import '../../../core/repositories/driver_repository.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/widgets.dart';
@@ -63,7 +58,8 @@ class ProfileScreen extends ConsumerWidget {
                   const SizedBox(height: AppSpacing.md),
                   const DocumentUploadCard(
                     description:
-                        'KTP, SIM, dan STNK kamu. Ganti bila ditolak admin atau sudah kedaluwarsa.',
+                        'KTP, SIM, dan STNK kamu. Ganti bila ditolak admin atau sudah '
+                        'kedaluwarsa; yang sudah terverifikasi tidak lagi muncul di sini.',
                   ),
                   const SizedBox(height: AppSpacing.xxl),
                   const _LogoutButton(),
@@ -74,152 +70,25 @@ class ProfileScreen extends ConsumerWidget {
   }
 }
 
-/// Kartu identitas sekaligus tempat mengganti foto profil.
+/// Kartu identitas — **tanpa** kemampuan mengganti foto.
 ///
-/// Foto dijadikan bagian dari kartu ini, bukan kartu tersendiri, karena keduanya menjelaskan
-/// hal yang sama: "ini kamu". Memisahkannya hanya akan menghasilkan dua kotak yang isinya
-/// saling mengulang.
-class _IdentityCard extends ConsumerStatefulWidget {
+/// Foto profil adalah penanda identitas yang dipakai penumpang untuk mencocokkan orang yang
+/// datang dengan yang terdaftar, jadi yang menentukannya adalah admin lewat dashboard. Aplikasi
+/// hanya menampilkannya (`GET /api/v1/driver/me/photo`), dan itu disebutkan di kartunya supaya
+/// driver tidak mencari tombol yang memang tidak ada.
+class _IdentityCard extends ConsumerWidget {
   const _IdentityCard({required this.profile});
 
   final DriverProfile profile;
 
   @override
-  ConsumerState<_IdentityCard> createState() => _IdentityCardState();
-}
-
-class _IdentityCardState extends ConsumerState<_IdentityCard> {
-  /// Foto sedang diunggah/dihapus — menonaktifkan tombol supaya ketukan kedua tidak
-  /// mengirim dua berkas berbeda yang saling menimpa.
-  bool _busy = false;
-
-  Future<void> _changePhoto() async {
-    if (_busy) return;
-
-    final source = await AppBottomSheet.show<ImageSource>(
-      context: context,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          ListTile(
-            leading: const Icon(Icons.photo_camera_outlined),
-            title: const Text('Ambil dengan kamera'),
-            onTap: () => Navigator.of(context).pop(ImageSource.camera),
-          ),
-          ListTile(
-            leading: const Icon(Icons.photo_library_outlined),
-            title: const Text('Pilih dari galeri'),
-            onTap: () => Navigator.of(context).pop(ImageSource.gallery),
-          ),
-          const SizedBox(height: AppSpacing.sm),
-        ],
-      ),
-    );
-
-    if (source == null) return;
-
-    setState(() => _busy = true);
-
-    try {
-      final picked = await pickProfilePhoto(source);
-      if (picked == null) return; // dibatalkan pengguna
-
-      final profile = await ref
-          .read(driverRepositoryProvider)
-          .uploadPhoto(
-            bytes: picked.bytes,
-            filename: picked.filename,
-            contentType: picked.mimeType,
-          );
-
-      ref.read(authControllerProvider.notifier).updateProfile(profile);
-      _showMessage('Foto profil diperbarui.');
-    } on ApiException catch (error) {
-      _showMessage(error.message, isError: true);
-    } catch (_) {
-      _showMessage('Foto tidak bisa diunggah. Coba lagi.', isError: true);
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  Future<void> _removePhoto() async {
-    if (_busy) return;
-
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Hapus foto profil?'),
-        content: const Text('Foto akan diganti avatar bawaan. Kamu bisa mengunggah lagi kapan saja.'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Batal'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Hapus', style: TextStyle(color: AppColors.error)),
-          ),
-        ],
-      ),
-    );
-
-    if (confirmed != true) return;
-
-    setState(() => _busy = true);
-
-    try {
-      final profile = await ref.read(driverRepositoryProvider).deletePhoto();
-      ref.read(authControllerProvider.notifier).updateProfile(profile);
-      _showMessage('Foto profil dihapus.');
-    } on ApiException catch (error) {
-      _showMessage(error.message, isError: true);
-    } catch (_) {
-      _showMessage('Foto tidak bisa dihapus. Coba lagi.', isError: true);
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  void _showMessage(String message, {bool isError = false}) {
-    if (!mounted) return;
-
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text(message),
-          backgroundColor: isError ? AppColors.error : AppColors.textPrimary,
-        ),
-      );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final profile = widget.profile;
-
+  Widget build(BuildContext context, WidgetRef ref) {
     return AppCard(
       child: Column(
         children: [
           Row(
             children: [
-              Stack(
-                alignment: Alignment.center,
-                children: [
-                  DriverAvatar(
-                    name: profile.name,
-                    photoUrl: profile.photoUrl,
-                    size: 64,
-                    onTap: _busy ? null : _changePhoto,
-                  ),
-                  if (_busy)
-                    const SizedBox(
-                      width: 22,
-                      height: 22,
-                      child: CircularProgressIndicator(strokeWidth: 2.5),
-                    ),
-                ],
-              ),
+              DriverAvatar(name: profile.name, photoUrl: profile.photoUrl, size: 64),
               const SizedBox(width: AppSpacing.lg),
               Expanded(
                 child: Column(
@@ -254,22 +123,11 @@ class _IdentityCardState extends ConsumerState<_IdentityCard> {
           ),
           const SizedBox(height: AppSpacing.sm),
           const Divider(height: 1, color: AppColors.border),
-          Row(
-            children: [
-              TextButton.icon(
-                onPressed: _busy ? null : _changePhoto,
-                icon: const Icon(Icons.photo_camera_outlined, size: 18),
-                label: Text(profile.photoUrl == null ? 'Tambah foto' : 'Ganti foto'),
-              ),
-              if (profile.photoUrl != null) ...[
-                const SizedBox(width: AppSpacing.xs),
-                TextButton.icon(
-                  onPressed: _busy ? null : _removePhoto,
-                  icon: const Icon(Icons.delete_outline, size: 18, color: AppColors.error),
-                  label: const Text('Hapus', style: TextStyle(color: AppColors.error)),
-                ),
-              ],
-            ],
+          Text(
+            profile.photoUrl == null
+                ? 'Foto profil belum ada. Admin akan memasangnya saat verifikasi.'
+                : 'Foto profil diatur admin. Hubungi admin kalau perlu diganti.',
+            style: AppTypography.supporting,
           ),
         ],
       ),

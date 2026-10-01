@@ -67,6 +67,14 @@ class AuthController extends StateNotifier<AuthState> {
 
     try {
       state = AuthSignedIn(await _repository.me());
+
+      // Perangkat didaftarkan juga di sini, bukan hanya saat masuk/daftar.
+      //
+      // Tanpa ini, driver yang sudah masuk sebelum fitur notifikasi ada — atau yang sesinya
+      // pulih dari storage setiap kali aplikasi dibuka tanpa pernah menekan Masuk lagi — tidak
+      // pernah mendaftarkan tokennya. Server lalu tidak punya alamat tujuan, dan gejalanya persis
+      // "notifikasi tidak muncul", tanpa satu pun galat di mana pun.
+      await _devices.register();
     } on ApiException catch (error) {
       if (error.isUnauthorized) {
         await _tokens.clear();
@@ -166,6 +174,21 @@ class AuthController extends StateNotifier<AuthState> {
     if (current is! AuthSignedIn) return;
 
     state = AuthSignedIn(current.driver.copyWith(profile: profile));
+  }
+
+  /// Menandai driver kembali Offline karena keputusan server (kanal tawaran mengabarkan
+  /// `driver.offline`, mis. saldo di bawah batas setelah perjalanan selesai).
+  ///
+  /// Salinannya diperbarui **tanpa** memanggil `GET /driver/me`: keadaannya sudah dikirim
+  /// oleh event itu sendiri, dan permintaannya akan sia-sia — yang berubah hanya satu bit.
+  void markOffline() {
+    final current = state;
+    if (current is! AuthSignedIn) return;
+    if (!current.driver.profile.isOnline) return;
+
+    state = AuthSignedIn(
+      current.driver.copyWith(profile: current.driver.profile.copyWith(isOnline: false)),
+    );
   }
 
   /// Mengganti seluruh detail (mis. hasil unggah dokumen yang membawa status verifikasi

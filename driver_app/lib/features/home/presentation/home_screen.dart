@@ -76,7 +76,8 @@ class HomeScreen extends ConsumerWidget {
 
     // Saldo dompet ikut ditampilkan di beranda karena dari sinilah order tunai dibayarkan
     // biaya layanannya: driver perlu melihat angkanya sebelum menerima order, bukan setelah
-    // penyelesaian ditolak karena saldo kurang.
+    // penyelesaian ditolak karena saldo kurang. Batas untuk Online juga dipakai di sini supaya
+    // sakelarnya tidak bisa dinyalakan saat saldonya masih kurang (server tetap memeriksa).
     final wallet = ref.watch(walletProvider);
 
     return Scaffold(
@@ -112,6 +113,9 @@ class HomeScreen extends ConsumerWidget {
               trailing: _OnlineToggle(
                 online: online,
                 busy: availability.busy,
+                // Sakelarnya sengaja tidak dimatikan saat saldo kurang: penolakannya datang
+                // dari server (`DRIVER_BALANCE_TOO_LOW`) dan pesannya muncul sebagai snackbar —
+                // satu sumber kebenaran, bukan aturan yang disalin ulang di klien.
                 onChanged: (value) =>
                     ref.read(availabilityProvider.notifier).setOnline(value),
               ),
@@ -127,6 +131,7 @@ class HomeScreen extends ConsumerWidget {
               online: online,
               offers: offers,
               balance: wallet.wallet == null ? null : wallet.balance,
+              minOnlineBalance: wallet.wallet?.minOnlineBalance ?? 0,
               onOpenWallet: () => context.push(AppRoutes.wallet),
               distanceUnit: distanceUnit,
               previews: previews,
@@ -212,6 +217,7 @@ class _BottomPanel extends StatelessWidget {
     required this.online,
     required this.offers,
     required this.balance,
+    required this.minOnlineBalance,
     required this.onOpenWallet,
     required this.distanceUnit,
     required this.previews,
@@ -228,6 +234,10 @@ class _BottomPanel extends StatelessWidget {
   /// `null` selama saldonya belum terbaca; barisnya tetap tampil supaya tata letaknya tidak
   /// bergeser saat angkanya tiba.
   final int? balance;
+
+  /// Batas saldo untuk boleh Online, dari server (`GET /driver/wallet`). `0` selama belum
+  /// terbaca — `_OfflineHint` sendiri yang memutuskan kapan angkanya layak ditampilkan.
+  final int minOnlineBalance;
   final VoidCallback onOpenWallet;
   final DistanceUnit distanceUnit;
   final Map<String, OfferRoutePreview> previews;
@@ -272,7 +282,7 @@ class _BottomPanel extends StatelessWidget {
           if (activeOrderId != null)
             _ActiveOrderBanner(orderId: activeOrderId!)
           else if (!online)
-            const _OfflineHint()
+            _OfflineHint(balance: balance, minOnlineBalance: minOnlineBalance)
           else
             _OffersSection(
               offers: offers,
@@ -410,20 +420,34 @@ class _WalletRow extends StatelessWidget {
   }
 }
 
+/// Ajakan menyalakan Online — sekaligus satu-satunya tempat syarat saldonya dijelaskan.
+///
+/// Saldo kurang ditampilkan **sebelum** sakelarnya ditekan: kalau tidak, satu-satunya cara
+/// driver tahu syaratnya adalah menekan tombol, ditolak server, lalu membaca snackbar.
 class _OfflineHint extends StatelessWidget {
-  const _OfflineHint();
+  const _OfflineHint({required this.balance, required this.minOnlineBalance});
+
+  final int? balance;
+  final int minOnlineBalance;
 
   @override
   Widget build(BuildContext context) {
+    final current = balance;
+    final belowMinimum = current != null && current < minOnlineBalance;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
         const Text('Kamu sedang Offline', style: AppTypography.sectionTitle),
         const SizedBox(height: AppSpacing.xs),
-        const Text(
-          'Nyalakan Online untuk mulai menerima order. '
-          'Izin lokasi diperlukan untuk menemukan order terdekat.',
+        Text(
+          belowMinimum
+              ? 'Saldo dompetmu ${formatRupiah(current)} — minimal '
+                    '${formatRupiah(minOnlineBalance)} untuk Online. Top up dulu lewat '
+                    'dompet di atas.'
+              : 'Nyalakan Online untuk mulai menerima order. '
+                    'Izin lokasi diperlukan untuk menemukan order terdekat.',
           style: AppTypography.supporting,
         ),
       ],

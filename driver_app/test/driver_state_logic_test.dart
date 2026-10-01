@@ -1,6 +1,7 @@
 import 'package:connect_driver/core/models/api_models.dart';
 import 'package:connect_driver/core/models/driver_models.dart';
 import 'package:connect_driver/core/models/models.dart';
+import 'package:connect_driver/core/realtime/realtime_service.dart';
 import 'package:connect_driver/features/active_order/data/active_order_data.dart';
 import 'package:connect_driver/features/history/data/history_data.dart';
 import 'package:connect_driver/features/offers/data/offers_data.dart';
@@ -366,6 +367,27 @@ void main() {
     });
   });
 
+  group('kanal feed driver', () {
+    test('driver.offline membawa saldo dan batasnya untuk dijelaskan ke driver', () {
+      final event = parseDriverFeedEvent({
+        'type': 'driver.offline',
+        'reason': 'BALANCE_BELOW_MINIMUM',
+        'balance': 6500,
+        'min_balance': 10000,
+        'at': '2026-10-01T00:00:00.000Z',
+      });
+
+      expect(event, isA<ForcedOfflineEvent>());
+      final offline = event! as ForcedOfflineEvent;
+      expect(offline.balance, 6500);
+      expect(offline.minBalance, 10000);
+    });
+
+    test('tipe yang tidak dikenal diabaikan, bukan dianggap error', () {
+      expect(parseDriverFeedEvent({'type': 'entah.apa'}), isNull);
+    });
+  });
+
   group('dompet: WalletState', () {
     test('tanpa dompet yang terbaca saldo nol dan top up mati', () {
       const state = WalletState();
@@ -380,6 +402,7 @@ void main() {
       const wallet = DriverWallet(
         balance: 45000,
         currency: 'IDR',
+        minOnlineBalance: 10000,
         topUpAvailable: true,
         minTopUpAmount: 10000,
         maxTopUpAmount: 1000000,
@@ -390,6 +413,33 @@ void main() {
 
       expect(next.balance, 45000);
       expect(next.canTopUp, isTrue);
+    });
+
+    test('saldo di bawah batas Online ditandai butuh top up dulu', () {
+      const wallet = DriverWallet(
+        balance: 9500,
+        currency: 'IDR',
+        minOnlineBalance: 10000,
+        topUpAvailable: true,
+        minTopUpAmount: 10000,
+        maxTopUpAmount: 1000000,
+      );
+
+      expect(wallet.belowOnlineMinimum, isTrue);
+      expect(wallet.balance, 9500);
+    });
+
+    test('saldo pas di batas sudah boleh Online', () {
+      const wallet = DriverWallet(
+        balance: 10000,
+        currency: 'IDR',
+        minOnlineBalance: 10000,
+        topUpAvailable: true,
+        minTopUpAmount: 10000,
+        maxTopUpAmount: 1000000,
+      );
+
+      expect(wallet.belowOnlineMinimum, isFalse);
     });
   });
 

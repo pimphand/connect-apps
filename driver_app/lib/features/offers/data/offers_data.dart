@@ -8,6 +8,7 @@ import '../../../core/realtime/realtime_service.dart';
 import '../../../core/realtime/ws_realtime_service.dart';
 import '../../../core/repositories/driver_repository.dart';
 import '../../active_order/data/active_order_data.dart';
+import '../../auth/data/auth_controller.dart';
 
 /// Daftar tawaran order yang sedang tampil untuk driver.
 class OffersState {
@@ -109,6 +110,7 @@ class OffersController extends StateNotifier<OffersState> {
     required this.repository,
     required this.realtime,
     required this.onAccepted,
+    required this.onForcedOffline,
   }) : _enabled = true,
        super(const OffersState());
 
@@ -118,12 +120,18 @@ class OffersController extends StateNotifier<OffersState> {
     : repository = null,
       realtime = null,
       onAccepted = null,
+      onForcedOffline = null,
       _enabled = false,
       super(const OffersState());
 
   final DriverRepository? repository;
   final RealtimeService? realtime;
   final void Function(String orderId)? onAccepted;
+
+  /// Dipanggil saat server mematikan Online sendiri (saldo di bawah batas): profil lokal
+  /// harus ikut menjadi Offline, kalau tidak sakelar di beranda tetap menunjukkan Online
+  /// padahal server sudah berhenti mengirim tawaran.
+  final void Function()? onForcedOffline;
 
   /// `false` untuk [OffersController.disabled]: seluruh jalur jaringan dilewati, tetapi
   /// bentuk state-nya tetap sama supaya layar tidak perlu memeriksa dua jenis controller.
@@ -180,6 +188,12 @@ class OffersController extends StateNotifier<OffersState> {
         state = state.copyWith(offers: _upsert(offer));
       case OfferRemovedEvent(:final orderId):
         state = state.copyWith(offers: _without(orderId));
+      case ForcedOfflineEvent():
+        // Kartu yang tersisa tidak akan pernah bisa diambil lagi; alasannya sendiri sudah
+        // terbaca dari saldo di beranda (`_OfflineHint`), jadi tidak perlu pesan sekali-tampil
+        // yang bisa hilang bersama provider ini.
+        state = state.copyWith(offers: const []);
+        onForcedOffline?.call();
     }
   }
 
@@ -315,6 +329,7 @@ final offersProvider = StateNotifierProvider.autoDispose.family<OffersController
       repository: ref.watch(driverRepositoryProvider),
       realtime: ref.watch(driverOffersRealtimeProvider),
       onAccepted: (orderId) => ref.read(activeOrderIdProvider.notifier).set(orderId),
+      onForcedOffline: () => ref.read(authControllerProvider.notifier).markOffline(),
     );
 
     unawaited(controller.start());
