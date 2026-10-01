@@ -1,0 +1,295 @@
+# Progres — Connect Driver App (Flutter)
+
+> Terakhir diperbarui: 30 Sep 2026
+> Sumber spesifikasi: `docs/flutter_driver_app_prompt.md` (backend §9 sudah live)
+> Backend: worker `connect-admin` (`admin_api`, Astro 7 + Cloudflare Workers) —
+> https://connect-admin.faisaldwiki69.workers.dev
+> Titik awal: salinan `customer_app`, lalu disesuaikan untuk driver (lihat keputusan 1).
+
+## Status ringkas
+
+| Fase | Isi | Status | Bukti |
+| --- | --- | --- | --- |
+| D0 | Pondasi: struktur folder §4, tema, router go_router + guard status akun, `ApiClient` (envelope + refresh 401 single-flight), `TokenStore` | ✅ Selesai | `lib/app/**`, `lib/core/network/**`; `flutter analyze` 0 isu |
+| D1 | Auth driver (§6): login telepon + sandi, hitung mundur `ACCOUNT_LOCKED`/`RATE_LIMITED`, restore sesi, logout | ✅ Selesai | `features/auth/data/auth_controller.dart`, `presentation/login_screen.dart` |
+| D2 | Status akun (§10.3): `pending` → layar menunggu verifikasi + daftar dokumen, `suspended` → layar ditangguhkan + keluar, dijaga `redirect` router | ✅ Selesai | `presentation/account_status_screen.dart`, guard di `app/router/app_router.dart` |
+| D3 | Online & lokasi (§12): toggle, izin lokasi sebelum Online, stream GPS, throttle 5 dtk / 10 m, single-flight | ✅ Selesai (foreground) | `features/driver/data/driver_data.dart`; background service **belum** (celah 2) |
+| D4 | Order masuk (§10.3): kanal feed tawaran + snapshot sekali per sambungan, kartu tawaran, aksi Terima dengan seluruh guard error, pratinjau rute penumpang per kartu | ✅ Selesai | `features/offers/**`, `features/home/presentation/home_screen.dart` |
+| D5 | Order aktif (§10.4): restore saat dibuka, 3 fase, 4 aksi (`arriving`/`pickup-complete`/`start`/`complete`), `409` → baca ulang dari server, ringkasan selesai | ✅ Selesai | `features/active_order/**` |
+| D6 | Riwayat (§10.5): filter Semua/Selesai/Dibatalkan, gulir tak berujung (`next_cursor`), detail + timeline | ✅ Selesai | `features/history/**` |
+| D7 | Profil & pengaturan (§10.6, §10.7): data diri, kendaraan, status akun + artinya, dokumen & verifikasi, keluar, preferensi jarak, kebijakan privasi | ✅ Selesai | `features/profile/**`, `features/settings/**` |
+| D8 | Chat driver ↔ penumpang di kanal order yang sama + badge pesan belum dibaca | ✅ Selesai | `features/chat/**`; aturan §4.5 `docs/chat_api.md` |
+| D9 | Pengujian & dokumentasi | ✅ Selesai | `flutter analyze` 0 isu; `flutter test` **82 lulus** (+1 uji live dilewati) |
+| D10 | Dompet & top up (§10.7): saldo di beranda, layar Dompet (mutasi bergulir), alur top up lewat gateway pembayaran | ✅ Selesai | `features/wallet/**`; endpoint `admin_api/src/pages/api/v1/driver/wallet*`; `flutter analyze` 0 isu |
+| D11 | Pendaftaran mandiri + foto profil + unggah dokumen: layar Daftar, avatar foto di Profil, kartu unggah KTP/SIM/STNK (layar menunggu verifikasi & Profil) | ✅ Selesai¹ | `features/auth/presentation/register_screen.dart`, `features/profile/**`; endpoint `driver/auth/register`, `driver/me/photo`, `driver/me/documents*`; `flutter analyze` 0 isu; `flutter test` **91 lulus** |
+
+## Alur yang sudah tersambung ke API
+
+| Aksi aplikasi | Endpoint |
+| --- | --- |
+| Masuk / keluar | `POST /api/v1/driver/auth/login`, `POST /api/v1/driver/auth/logout` |
+| Daftar mandiri | `POST /api/v1/driver/auth/register` (nama, telepon, sandi, plat → status `pending`) |
+| Profil + dokumen + ringkasan | `GET /api/v1/driver/me` |
+| Foto profil | `POST /api/v1/driver/me/photo` (`photo`), `DELETE …/photo`, `GET …/photo` (penyajian dev) |
+| Unggah dokumen | `POST /api/v1/driver/me/documents/{ktp\|sim\|stnk}` (`document`) |
+| Berkas dokumen | `GET /api/v1/driver/me/documents/{kind}/file` (pemilik), `GET /api/v1/admin/drivers/{id}/documents/{kind}/file` (staf) |
+| Toggle Online | `POST /api/v1/driver/availability` (`is_online`, `lat`, `lng`) |
+| Lapor posisi | `POST /api/v1/driver/location` (throttle 5 dtk, single-flight) |
+| Tawaran order di sekitar | `GET /api/v1/driver/orders/available?lat&lng&radius_meters&limit` |
+| Kanal feed tawaran | `POST /api/v1/driver/orders/channel-ticket` → WS `/api/v1/driver/orders/channel?ticket=` |
+| Riwayat & detail order | `GET /api/v1/driver/orders?status=&cursor=&limit=`, `GET /api/v1/driver/orders/{id}` |
+| Terima order | `POST /api/v1/orders/{id}/accept` |
+| Transisi perjalanan | `POST /api/v1/orders/{id}/arriving`, `…/pickup-complete`, `…/arrive`, `…/start`, `…/complete` |
+| Rute (pratinjau & pelacakan) | `GET /api/v1/orders/{id}/route?leg=&include_route=` |
+| Kanal order | `POST /api/v1/orders/{id}/channel-ticket` → WS `/api/v1/orders/{id}/channel?ticket=` |
+| Chat | `GET /api/v1/orders/{id}/messages?limit=&after=&cursor=` (sekaligus menandai terbaca), `POST …/messages`, `POST …/messages/image` |
+| Saldo dompet + aturan top up | `GET /api/v1/driver/wallet` |
+| Mutasi saldo (bergulir) | `GET /api/v1/driver/wallet/ledger?cursor=&limit=` |
+| Ajukan top up | `POST /api/v1/driver/wallet/topup` (`amount`) |
+| Status satu niat top up | `GET /api/v1/driver/wallet/topup/{id}` |
+| Notifikasi pembayaran (gateway) | `POST /api/v1/webhooks/midtrans` (tanpa auth; diverifikasi tanda tangan) |
+
+## Keputusan teknis penting
+
+1. **Titik awal salinan, lalu dibersihkan — bukan proyek baru.** `driver_app` dibuat dengan
+   menyalin `customer_app` (tema, widget dasar, `ApiClient`, `TokenStore`, model hasil
+   `freezed`, peta Leaflet) supaya dua aplikasi memakai sumber geometri rute dan gaya visual
+   yang sama. Yang **dihapus** karena memang milik penumpang: `booking`, `promo`, `activity`,
+   `driver_tracking`, `order` (layar pencarian), `cancellation`, layar daftar akun, dan
+   `home_data.dart`. Yang **diganti**: repository (`DriverRepository` adalah satu-satunya pintu
+   data driver), controller per fitur, seluruh layar, dan tema judul aplikasi.
+2. **Tidak ada mode mock.** Aturan §18 poin 3 melarang memalsukan data order, jadi
+   `AppConfig.useMockRepository` beserta seluruh mock (`core/data/*`, `mock_realtime_service`,
+   `mock_map_service`) dihapus dan tidak ada flag yang bisa menyalakannya di rilis.
+   Konsekuensinya pengujian memakai *fake* di dalam `test/` (adapter Dio tiruan), bukan jalur
+   kode alternatif — sehingga pengujian tidak bisa berbeda perilaku dengan rilis.
+3. **Router dikendalikan status akun, bukan hanya status sesi.** `redirect` bercabang tiga:
+   belum masuk → `/login`; `pending` → `/pending`; `suspended` → `/suspended`; `active` bebas.
+   Semua rute terdaftar di satu kelas `AppRoutes` (§16) supaya tidak ada layar yang menulis
+   pathnya sendiri lalu berbeda satu karakter.
+4. **Online gagal lebih dulu, bukan setengah jalan.** Menyalakan Online mengambil posisi
+   perangkat lebih dulu; kalau izin ditolak, status **tidak** berubah dan pesannya keluar.
+   Kalau urutannya dibalik, penumpang sempat melihat driver "online" yang posisinya tidak
+   diketahui — persis yang dilarang §12.
+5. **Pelaporan lokasi = data baru, bukan pertanyaan berkala.** `DriverLocationReporter`
+   membaca stream GPS, mengirim paling cepat sekali per 5 detik, membuang laporan saat satu
+   pengiriman masih berjalan (server hanya menyimpan posisi terakhir — antrean hanya akan
+   mengirim posisi basi), dan berhenti begitu driver Offline tanpa order.
+6. **Tawaran datang dari kanal, bukan dari bertanya tiap beberapa detik.** Snapshot
+   `GET /driver/orders/available` diambil sekali saat kanal tersambung, setelah itu
+   `order.available`/`order.removed` yang mendorong perubahannya. Provider-nya dikunci `bool`
+   (`Online && tanpa order aktif`), jadi begitu syaratnya tidak lagi berlaku, socket feed-nya
+   ikut tertutup tanpa logika tambahan di dalam controller.
+7. **Pratinjau rute penumpang diambil sekali per kartu, lalu di-cache.** Rutenya (`leg=trip`)
+   diambil dari server saat driver menekan *Lihat rute* dan disimpan di provider
+   `offerRoutePreviewProvider`; membuka-tutup pratinjau berikutnya memakai geometri yang sama
+   alih-alih mengunduh ulang. Mengambil untuk **semua** kartu sekaligus akan mengunduh
+   polyline untuk pratinjau yang belum tentu dibuka, jadi yang diambil hanya yang diminta.
+8. **Server sumber kebenaran, klien tidak menebak.** Tombol aksi berasal dari
+   `ActiveOrderState.nextAction` (dihitung dari `status` server), dan `409 ORDER_INVALID_STATUS`
+   tidak "diperbaiki" secara lokal: order dibaca ulang lewat `GET /driver/orders/{id}` lalu rute
+   disegarkan. Leg rute pun mengikuti `routeLegForStatus` yang sama dengan server, sehingga
+   bahkan saat klien tidak mengirim `leg`, garis yang digambar tetap sama.
+9. **Riwayat berhenti di ujung halaman.** Halaman berikutnya dimuat hanya ketika pengguna
+   menggulir sampai ±320 px dari ujung daftar — bukan timer, dan bukan pada setiap frame
+   (§5.3). Id yang sudah ada tidak diduplikasi bila sebuah order berpindah status di tengah
+   pengambilan.
+10. **Chat dan badge memakai kanal order yang sama.** Socket tetap milik
+    `orderRealtimeProvider(orderId)` (dipakai bersama layar order aktif), jadi membuka chat
+    tidak menambah koneksi kedua. Peran aplikasi adalah `driver`: `_myRole = driver`,
+    `_counterpartRole = customer`, dan badge hanya menghitung pesan penumpang — pesan sendiri
+    sudah terlihat saat dikirim. Membuka layar chat mereset badge lewat siklus hidup
+    `chatProvider` (`open()`/`close()`), karena pembacaan `GET /messages` sendiri yang menandai
+    terbaca di server.
+11. **Order mobil dibuang dua kali.** `DriverOffer.tryFromJson` mengembalikan `null` untuk
+    `service_type` di luar `{ojek, motor}`, dan `availableOrders` menyaring sekali lagi. Satu
+    lapis saja akan cukup sampai ada jalur baru (kanal, riwayat, layar lain) yang lupa
+    menyaringnya.
+12. **Label status tetap satu sumber.** Diambil dari `orderStatusLabel()` di
+    `core/models/models.dart` (§18 poin 8), sama dengan label yang dipakai dashboard, jadi
+    driver dan admin menamai keadaan yang sama dengan kata yang sama. `OrderStatusBadge` adalah
+    satu-satunya tempat warna status ditentukan.
+13. **Preferensi jarak benar-benar dipakai.** Satuan km/mi disimpan di `SharedPreferences` dan
+    dipakai beranda, order aktif, riwayat, serta detail riwayat lewat `formatDistanceIn()` —
+    bukan sakelar yang tidak berefek apa-apa. Server tetap berbicara meter; konversinya hanya
+    di tepi tampilan.
+14. **Layar Pengaturan tidak lagi memuat hal milik penumpang.** Saldo ConnectPay, metode
+    pembayaran, dan daftar alamat disingkirkan (itu milik `customer_app`); yang tersisa hanya
+    preferensi, versi aplikasi, dan kebijakan privasi. Baris notifikasi sengaja ditandai
+    **Belum aktif** alih-alih menjadi sakelar mati — v1 memang belum punya push (§14).
+15. **Identitas platform dipisah dari aplikasi penumpang.** `applicationId`
+    `id.connect.driver` (Android) dan bundle id yang sama (iOS/macOS), sementara `namespace`
+    Android dibiarkan `com.example.owjek` supaya kelas R dan `MainActivity` tidak perlu
+    dipindahkan. Kedua aplikasi jadi bisa dipasang berdampingan di satu perangkat untuk uji E2E
+    (§19), dan penyimpanan aman token driver tidak bertabrakan dengan milik penumpang.
+    `userAgentPackageName` peta OSM juga disesuaikan ke `id.connect.driver`.
+16. **Versi aplikasi dipegang manual di `AppConfig.appVersion`.** Satu baris teks tidak
+    sebanding dengan dependensi `package_info_plus` beserta izin platformnya (§18 poin 12);
+    nilainya dijaga sinkron dengan `pubspec.yaml`.
+17. **Gambar chat punya jalur cadangan, bukan hanya URL dari server.** URL produksi menunjuk ke
+    bucket publik R2 (di luar Worker), jadi satu host publik yang tidak bisa dibuka dari
+    perangkat membuat **semua** gambar tampil sebagai kotak "Gambar tidak bisa dimuat" —
+    padahal berkasnya baik. `resolveChatImage` karena itu menyiapkan dua percobaan: URL yang
+    dikirim server lebih dulu, lalu endpoint gambar Worker (`/api/v1/orders/{id}/messages/{messageId}/image`)
+    yang menyajikan objek yang sama setelah hak akses diperiksa. Token sengaja **tidak**
+    ditempelkan ke URL publik/CDN; ia hanya dipakai di jalur cadangan. Dikunci
+    `test/chat_image_request_test.dart`.
+18. **Logo Connect dipakai apa adanya, ikon aplikasi dari versi simbolnya.** Sumber tunggal ada
+    di `assets/logo.png` (repo), lalu `assets/images/logo.png` (lockup lengkap, untuk splash &
+    layar masuk) dan `brand/logo_mark.png` (simbolnya saja, dipotong persegi 1024×1024)
+    menjadi sumber semua ikon aplikasi: `android/…/mipmap-*dpi/ic_launcher.png`,
+    `ios/…/AppIcon.appiconset`, `macos/…/app_icon_*`, dan `web/icons` + `web/favicon.png`.
+    Ukurannya diuji `test/brand_assets_test.dart` supaya ikon yang salah ukuran tidak lolos
+    tanpa terlihat.
+
+    Simbolnya **tidak berada di `assets/`**, dan itu disengaja: apa pun yang ada di dalam
+    `assets/images/` ikut dibundel ke tiap perangkat, sedangkan simbol ini hanya dibaca saat
+    ikon aplikasi dibuat — tidak pernah oleh aplikasi yang berjalan. Dulu ia 376 KB di APK
+    yang tidak pernah dimuat siapa pun.
+19. **Kegagalan gateway harus menjelaskan dirinya sendiri.** Pengalaman pertama memakai top up
+    berhenti di `PAYMENT_GATEWAY_ERROR` dengan `{ status: 401 }` — angka yang tidak membedakan
+    kunci salah ketik, client key, dan kunci tertukar antar-lingkungan. Sekarang badan balasan
+    gateway dibaca (`error_messages`/`status_message`) dan dugaan penyebabnya ikut dilaporkan
+    (`details.diagnostic`); penolakan kredensial (`401`/`403`) juga dipisahkan jadi
+    `PAYMENT_GATEWAY_AUTH_FAILED` supaya aplikasi tidak menyuruh "coba lagi" untuk hal yang
+    tidak akan berubah sampai konfigurasinya diperbaiki. Fungsi-fungsinya murni dan diuji,
+    karena kesalahan konfigurasi tidak bisa direproduksi lewat jaringan.
+20. **Saldo driver ditampilkan di beranda, tetapi yang bersumber dari server.** Baris saldo di
+    kartu bawah `home_screen.dart` membaca `walletProvider` — bukan menghitung ulang dari
+    mutasi. Angka yang salah di layar saldo adalah kesalahan yang paling mahal (driver
+    mengira uangnya hilang), jadi tidak ada penjumlahan di klien: `GET /api/v1/driver/wallet`
+    memberi `balance`, dan tiap baris mutasi membawa `balance_after` apa adanya. Aturan
+    top up (`min_amount`/`max_amount`/`available`) pun ikut dari server supaya formulir tidak
+    memvalidasi batas yang sudah berubah.
+21. **Top up memakai gateway, dan saldo hanya berubah dari notifikasinya.** Aplikasi tidak
+    pernah mengklaim pembayaran berhasil sendiri. `POST /driver/wallet/topup` membuat **niat**
+    (baris `driver_topup_intents`) lalu tagihan di Midtrans; saldo baru bertambah ketika
+    gateway mengabarkan ke `POST /api/v1/webhooks/midtrans` dan tanda tangannya terverifikasi
+    (SHA-512 `order_id`+`status_code`+`gross_amount`+server key, dibandingkan konstan-waktu).
+    Penambahan saldo tetap lewat **satu jalur** yang sama dengan penghasilan perjalanan
+    (`applyDriverMutation`), jadi tidak ada aturan uang kedua. Idempotensinya dari klaim baris
+    niat (`pending → paid` lewat satu UPDATE bersyarat), bukan dari ledger — top up tidak punya
+    `order_id`. Klien hanya memeriksa status saat pengguna **kembali** dari halaman pembayaran
+    (`didChangeAppLifecycleState`) atau menekan "Saya sudah bayar" — sekali per tindakan,
+    bukan timer (§5.3).
+22. **Kegagalan top up tidak pernah menyerap uang.** Urutan backend sengaja "baris dulu,
+    tagihan kemudian": kalau pembuatan tagihan gagal, yang tertinggal cuma baris `failed` yang
+    bisa ditelusuri — bukan tagihan tanpa catatan. Sebaliknya, kalau notifikasi sudah masuk
+    tetapi penambahan saldo melempar, statusnya dikembalikan ke `pending` supaya notifikasi
+    ulang dari gateway bisa memprosesnya lagi. Yang tidak boleh terjadi adalah saldo bertambah
+    dua kali, dan itu tertutup karena setiap sukses meninggalkan status `paid` yang tidak bisa
+    diklaim lagi.
+23. **"Ukuran build sangat besar" itu build debug, bukan aplikasinya.** Angka yang dilaporkan
+    berasal dari `flutter build apk` polos:
+
+    | Build | Ukuran |
+    | --- | --- |
+    | `flutter build apk` (debug) | **132 MB** |
+    | `flutter build apk --release --split-per-abi` | **19,3–23,2 MB** per ABI |
+
+    Selisihnya bukan dari kode aplikasi: `kernel_blob.bin` (110 MB) dan
+    `libVkLayer_khronos_validation.so` (15 MB) hanya ada di debug — build debug membawa seluruh
+    kernel Dart untuk JIT, sedangkan rilis dikompilasi AOT ke `libapp.so`. Debug juga memuat
+    ketiga ABI sekaligus, sementara `--split-per-abi` memisahkannya.
+
+    Isi APK rilis arm64 (23,2 MB) sudah wajar: `libflutter.so` 11,7 MB (mesin Flutter, biaya
+    tetap), `libapp.so` 7,7 MB (kode Dart hasil AOT), `classes.dex` 2,6 MB, lalu resource dan
+    satu berkas logo 0,34 MB. Yang masih bisa dikurangi hanya bagian terakhir — karena itu
+    `logo_mark.png` dikeluarkan dari `assets/`, dan `cupertino_icons` dihapus dari `pubspec.yaml`
+    (tidak ada pemakaian `CupertinoIcons` di `lib/`; yang dipakai hanya
+    `GlobalCupertinoLocalizations` dari `flutter_localizations`, dan fontnya toh ter-*tree-shake*
+    jadi 848 B).
+
+    Hasilnya terukur, bukan perkiraan: tiap ABI turun **0,4 MB** (arm64 22,1 → 21,7 MB,
+    armeabi-v7a 19,7 → 19,3 MB, x86_64 23,6 → 23,2 MB) — persis sebesar berkas yang tidak pernah
+    dimuat itu.
+
+    Langkah membangun rilis ada di `README.md`; `tool/build_release.sh` menjalankan appbundle
+    (untuk Play Store) dan APK per-ABI (untuk dibagikan langsung).
+
+24. **Pendaftaran mandiri (D11) — keputusan eksplisit pengguna, mengubah §6 spesifikasi.** Dokumen
+    awal `docs/flutter_driver_app_prompt.md` §6 menyatakan akun driver dibuat admin dan aplikasi
+    **tidak** memuat registrasi. Atas permintaan pengguna, itu diubah: driver boleh mendaftar
+    sendiri (`POST /api/v1/driver/auth/register`) dengan nama, nomor telepon, kata sandi, dan plat.
+    Kendaraannya dipatok `motor` di skema server — aplikasi ini hanya melayani motor, jadi
+    membiarkan pendaftar memilih mobil hanya akan menghasilkan akun yang tidak pernah bisa
+    menerima order. Akun baru lahir `pending` dan sesinya **langsung** diberikan: tanpa itu,
+    driver yang baru mendaftar akan dipantulkan ke layar masuk alih-alih ke langkah berikutnya.
+    Karena router menahan akun `pending` di layar menunggu verifikasi, kartu unggah dokumen
+    ditempatkan **di sana** — kalau tidak, tidak ada satu pun jalan untuk melengkapi KTP/SIM/STNK.
+    Plat dinormalkan di kedua sisi (klien memaksa huruf besar, server menghapus spasi).
+25. **Foto profil di R2; dokumen tidak pernah lewat alamat publik.** Foto memakai bucket yang
+    sama dengan gambar chat (`CHAT_IMAGES`), tetapi **dokumen (KTP/SIM/STNK) tidak**. Kalau
+    ditaruh di alamat publik, siapa pun yang pernah melihat tautannya bisa membuka identitas
+    driver — dan tautan seperti itu tidak pernah kedaluwarsa. Jadi dokumen hanya keluar lewat
+    Worker setelah hak akses diperiksa: jalur pemilik (`/api/v1/driver/me/documents/{kind}/file`)
+    untuk driver, jalur staf (`/api/v1/admin/drivers/{id}/documents/{kind}/file`) untuk admin.
+    Itu sebabnya satu baris `file_url` bisa berarti dua alamat berbeda: `toDriverDocumentDTO`
+    menerima `{ asStaff }`, karena jalur pemilik selalu diartikan "dokumen **saya**" dan tidak
+    boleh dipakai staf. Foto disimpan sebagai **kunci objek**, bukan URL penuh, supaya bucket
+    boleh dipindah tanpa memigrasi baris. Unggahan baru mereset `verified_at` (isi yang berubah
+    tidak boleh tetap dianggap sudah diperiksa) tetapi **tidak** menurunkan status driver yang
+    sudah aktif. Urutan "unggah dulu, baru baris menunjuk yang baru, baru objek lama dibuang"
+    disengaja: kalau dibalik dan unggahannya gagal, driver kehilangan fotonya tanpa gantinya.
+26. **Dokumen tidak dikompresi seperti gambar chat.** Gambar chat dikompres habis (WebP ±70%,
+    sisi 1600 px) karena hanya dilihat sebagai gelembung kecil. KTP/SIM/STNK berisi teks kecil
+    yang harus tetap terbaca petugas verifikasi, jadi dokumen dikirim dengan mutu tinggi dan
+    hanya dibatasi dimensinya (4000 px di klien, batas server 6000 px). Batas ukurannya pun
+    terpisah: foto 5 MB, dokumen 8 MB (`admin_api/src/types/drivers.ts`).
+
+## Hasil verifikasi terakhir
+
+| Perintah | Hasil |
+| --- | --- |
+| `flutter pub get` | ✅ `Got dependencies!` (nama paket berubah menjadi `connect_driver`) |
+| `flutter analyze` | ✅ **No issues found** (termasuk 2 temuan `use_null_aware_elements` yang ikut diperbaiki) |
+| Perbaikan peta beranda | ✅ Posisi GPS selalu tiba **setelah** peta dibangun; sebelumnya kedatangan itu tidak menggerakkan kamera (tanda tangan konten mengabaikan `currentLocation`) sehingga peta tertahan di tampilan netral. `RideMap` kini memusatkan kamera ke posisi perangkat saat konten masih kosong (`centerOnCurrentLocation`), dan hanya berhenti mengikuti saat sudah ada rute/titik. Dikunci `test/map_current_location_test.dart` |
+| `bun run check` (admin_api) | ✅ **0 errors** (246 berkas) — termasuk rute baru `driver/auth/register.ts`, `driver/me/photo.ts`, `driver/me/documents/[kind].ts`, `driver/me/documents/[kind]/file.ts`, `admin/drivers/[id]/documents/[kind]/file.ts` |
+| `bun run lint` (admin_api) | ✅ bersih |
+| `bun run test` (admin_api) | ✅ **26 berkas, 279 uji lulus** — termasuk `tests/unit/driver-assets.test.ts` (skema register, normalisasi plat, alamat aset, `toDriverDocumentDTO` pemilik vs staf) dan `tests/unit/driver-topup.test.ts` (tanda tangan & tamper, pemetaan status notifikasi, nominal, validasi, diagnostik kunci, pembacaan pesan gateway) |
+| Uji langsung ke worker | ✅ `POST /api/v1/driver/wallet/topup` → `PAYMENT_GATEWAY_AUTH_FAILED` dengan `details.diagnostic` = "Kunci yang terpasang adalah CLIENT key…" — penyebab `401` teridentifikasi tanpa menebak |
+| `flutter test` | ✅ **91 lulus**, 1 dilewati (D11 menambah uji `register`/`uploadPhoto`/`deletePhoto`/`uploadDocument`, `photoUrl` + `copyWith`, `AppConfig.absoluteUrl`) — `driver_models_test.dart` (parsing toleran: field hilang, `car` dibuang, payload kanal, sesi bersarang/datar), `driver_repository_test.dart` (path/metode/query/body tiap endpoint, bearer token, `409`/`429` → `ApiException`, logout tetap bersih saat server menolak), `driver_state_logic_test.dart` (mesin fase `nextAction`, leg per status, urutan tawaran, salinan `copyWith`, filter riwayat, konversi jarak), `map_current_location_test.dart` (peta berpusat di posisi yang tiba setelah peta dibangun; posisi tidak diketahui → tampilan netral; ada rute → kamera tidak digeser posisi), `chat_image_request_test.dart` (URL absolut dapat jalur cadangan endpoint Worker tanpa membocorkan token ke CDN; jalur relatif dev langsung ke API; `data:` URI lokal), `brand_assets_test.dart` (logo terdaftar dan bisa didekode; simbolnya **tidak** ikut dibundel — 376 KB yang dulu terkirim ke tiap perangkat tanpa pernah dimuat; simbol berbentuk persegi; ikon Android/iOS/macOS berukuran pas), dompet di `driver_repository_test.dart` (path/metode/body `topup`, kursor ledger, `503 PAYMENT_GATEWAY_UNAVAILABLE` → `ApiException`) dan `driver_state_logic_test.dart` (label mutasi, `DriverWallet` tanpa blok `topup`, `DriverTopUpStatus.fromWire`, `hasPaymentPage`, `WalletState`/`TopUpState`) |
+| `flutter test test/live_driver_api_smoke_test.dart` | ⏭️ **belum dijalankan** — opt-in (`--dart-define=CONNECT_LIVE_API=true`) karena menulis status Online + laporan posisi ke data dev (celah 1) |
+| `flutter build apk --release` / `flutter build web` | ⏭️ belum dijalankan untuk `driver_app` |
+
+## Celah / langkah berikutnya
+
+> **SEBELUM D11 DIPAKAI:** migrasi `admin_api/drizzle/0007_wooden_mac_gargan.sql`
+> (`ALTER TABLE "drivers" ADD COLUMN "photo_key" text`) **belum diterapkan**. Tanpa itu,
+> kolom foto tidak ada dan unggah/penyajian foto profil akan gagal. Jalankan
+> `bun run db:migrate` di `admin_api`, lalu deploy ulang worker (rute baru belum di-deploy).
+> Unggah dokumen **tidak** butuh kolom baru — tabel `driver_documents` sudah ada.
+
+1. **Uji asap live belum dijalankan.** Berkasnya sudah ada dan siap:
+   `flutter test test/live_driver_api_smoke_test.dart --dart-define=CONNECT_LIVE_API=true`
+   (akun `db:seed` `081298765401` / `Connect#2026`). Perlu dijalankan dengan sadar karena
+   menulis status Online dan satu laporan posisi ke data dev — urutannya sudah disusun supaya
+   berakhir Offline + logout.
+2. **Lokasi background belum ada** (§12). Yang berjalan sekarang hanya foreground
+   (`getPositionStream` + throttle 5 dtk); interval 15 dtk di background butuh
+   `flutter_background_service` beserta notifikasi persisten dan izin tambahan
+   (`ACCESS_BACKGROUND_LOCATION` / *location always* di iOS). Dependensi itu **belum**
+   ditambahkan.
+3. **Top up tinggal satu langkah: kunci Midtrans yang benar.** Migrasi
+   `0006_sturdy_firebrand.sql` sudah diterapkan dan `MIDTRANS_SERVER_KEY` sudah terpasang
+   (`GET /driver/wallet` balas `topup.available = true`), tetapi isinya **client key** — Snap
+   memerlukan **server key** (`SB-Mid-server-…`), sehingga pembuatan tagihan selalu ditolak
+   `401`. Sudah diverifikasi langsung ke worker: `details.diagnostic` melaporkannya sendiri.
+   Setelah kuncinya diganti, yang tersisa adalah memastikan URL notifikasi Midtrans menunjuk ke
+   `https://<host-worker>/api/v1/webhooks/midtrans`. Lihat "Menyalakan top up" di `README.md`.
+4. **Tombol "Buka di Google Maps"** (§10.4) belum ada — `url_launcher` sudah ditambahkan
+   (dipakai top up), tinggal `LSApplicationQueriesSchemes` di iOS. Hal yang sama berlaku
+   untuk tombol telepon penumpang di order aktif: nomornya **sudah** tampil (baru tersedia
+   setelah order ditugaskan, §5.4), tetapi belum bisa ditekan.
+5. **Notifikasi push belum ada** (v1 tidak memilikinya); tawaran hanya terdengar/dilihat selama
+aplikasi terbuka dan Online.
+6. **Dokumen hanya bisa dibaca.** Status verifikasi tampil di Profil dan layar menunggu
+verifikasi, tetapi unggahan/perbaikan dokumen belum ada endpointnya.
+7. **Uji widget layar belum ada** — pengujian saat ini unit test (model, repository, logika
+fase). Layar login/beranda/order aktif belum dikunci oleh test widget.
+8. **Uji E2E dua aplikasi** (§19 poin 5: penumpang memesan → driver menerima → penumpang
+melihat lokasi → selesai) belum dijalankan. Kedua aplikasi sudah bisa dipasang berdampingan
+karena identitas platformnya berbeda (keputusan 15).
+9. **Top up belum diuji dengan pembayaran sungguhan** — hanya tanda tangan, pemetaan status,
+   dan validasinya yang diuji unit. Alur ujung-ke-ujung (bayar di sandbox lalu saldo bertambah)
+   perlu dicoba setelah kunci Midtrans diganti dengan server key yang benar.

@@ -1,0 +1,63 @@
+import 'package:flutter/foundation.dart';
+
+/// Centralized environment configuration.
+///
+/// Values can be overridden per build by using `String.fromEnvironment`:
+///
+/// ```bash
+/// flutter run --dart-define=API_BASE_URL=https://connect-admin.example.workers.dev
+/// ```
+///
+/// API keys and secrets must never be hard-coded or committed.
+///
+/// Peta memakai Leaflet/OpenStreetMap (`flutter_map`) sehingga **tidak** butuh
+/// API key peta apa pun: tidak ada kredensial peta yang perlu disimpan di sini.
+/// Keputusan itu diwarisi dari `customer_app` supaya peta driver dan penumpang
+/// memakai sumber geometri yang sama dan tidak ada kredensial yang perlu dibagi.
+///
+/// Aplikasi ini **tidak** punya mode mock: seluruh data order berasal dari API
+/// (aturan di `docs/flutter_driver_app_prompt.md` §18 poin 3 — jangan memalsukan
+/// data order). Yang tersedia untuk pengujian tanpa backend hanyalah *fake* di
+/// dalam test, bukan flag di rilis.
+class AppConfig {
+  const AppConfig._();
+
+  /// Worker `connect-admin` (Astro + Cloudflare Workers).
+  static const String _apiBaseUrl = String.fromEnvironment(
+    'API_BASE_URL',
+    defaultValue: 'https://connect-admin.faisaldwiki69.workers.dev',
+  );
+
+  static String get apiBaseUrl => _apiBaseUrl;
+
+  /// Menjadikan alamat media absolut.
+  ///
+  /// Server kadang mengirim URL penuh (bucket R2 punya alamat publik: `https://…`) dan kadang
+  /// jalur relatif (foto dilayani Worker: `/api/v1/driver/me/photo`). Keduanya harus bisa
+  /// dimuat tanpa pemanggil tahu yang mana — itulah satu-satunya alasan helper ini ada.
+  static String absoluteUrl(String pathOrUrl) =>
+      pathOrUrl.startsWith('http://') || pathOrUrl.startsWith('https://')
+      ? pathOrUrl
+      : '$apiBaseUrl$pathOrUrl';
+
+  static String get appName => 'Connect Driver';
+
+  /// Versi yang ditampilkan di layar Pengaturan.
+  ///
+  /// Dipegang manual dan dijaga sinkron dengan `version:` di `pubspec.yaml`: satu baris teks
+  /// tidak sebanding dengan dependensi `package_info_plus` beserta izin platform yang ikut
+  /// terbawa (aturan §18 poin 12 — dependensi baru perlu alasan).
+  static const String appVersion = '1.0.0+1';
+
+  /// Versi kontrak kanal realtime yang dipahami app ini (`docs/realtime_channel.md`).
+  static const int supportedChannelProtocolVersion = 1;
+
+  /// Interval pengiriman lokasi saat ada order aktif (`docs/flutter_driver_app_prompt.md` §12).
+  /// Batas server 240 request/60 detik, jadi 5 detik jauh di bawah batas.
+  static const Duration locationReportInterval = Duration(seconds: 5);
+
+  /// Jarak minimum sebelum satu posisi baru dianggap perlu dikirim.
+  static const double locationMinDistanceMeters = 10;
+
+  static bool get isRelease => kReleaseMode;
+}

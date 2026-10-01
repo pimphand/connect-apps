@@ -1,0 +1,10 @@
+# Kontrak API memakai snake_case (`vehicle_type`, `driver_location`, `eta_seconds`).
+# Daripada menulis `@JsonKey(name: …)` di setiap field, pemetaan dilakukan sekali di sini.
+targets:
+  $default:
+    builders:
+      json_serializable:
+        options:
+          field_rename: snake
+          explicit_to_json: true
+          include_if_null: false

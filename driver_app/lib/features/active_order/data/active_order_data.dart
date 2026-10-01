@@ -1,0 +1,414 @@
+import 'dart:async';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../core/models/api_models.dart';
+import '../../../core/models/models.dart';
+import '../../../core/network/api_exception.dart';
+import '../../../core/realtime/realtime_service.dart';
+import '../../../core/realtime/ws_realtime_service.dart';
+import '../../../core/repositories/driver_repository.dart';
+
+/// Leg rute yang sesuai dengan status order — cerminan `routeLegForStatus()` di server
+/// (`admin_api/src/server/route.service.ts`) supaya app dan server sepakat garis mana yang
+/// digambar, bahkan saat klien tidak mengirim `leg` sama sekali.
+RouteLeg routeLegForStatus(OrderStatus status) => switch (status) {
+  OrderStatus.pending || OrderStatus.searchingDriver => RouteLeg.trip,
+  OrderStatus.driverAssigned ||
+  OrderStatus.driverArriving ||
+  OrderStatus.driverArrived => RouteLeg.pickup,
+  OrderStatus.tripStarted || OrderStatus.completed || OrderStatus.cancelled => RouteLeg.trip,
+};
+
+/// Aksi transisi yang bisa dilakukan driver pada order aktifnya (§5.2).
+///
+/// Urutannya sengaja mengikuti perjalanan, bukan abjad: dari daftar ini tombol "aksi
+/// berikutnya" dihitung, sehingga satu tempat saja yang mendefinisikan mesin fasenya.
+enum OrderAction { arriving, pickupComplete, start, complete }
+
+extension OrderActionX on OrderAction {
+  String get label => switch (this) {
+    OrderAction.arriving => 'Saya dalam perjalanan',
+    OrderAction.pickupComplete => 'Sudah sampai',
+    OrderAction.start => 'Mulai perjalanan',
+    OrderAction.complete => 'Selesaikan',
+  };
+
+  /// Keterangan singkat di bawah tombol — menjelaskan apa yang terjadi pada status order.
+  String get hint => switch (this) {
+    OrderAction.arriving => 'Penumpang melihatmu sedang menuju titik jemput.',
+    OrderAction.pickupComplete => 'Penumpang menaiki kendaraan; pengantaran langsung dimulai.',
+    OrderAction.start => 'Perjalanan menuju tujuan dimulai.',
+    OrderAction.complete => 'Perjalanan ditutup dan pembayaran diproses.',
+  };
+}
+
+/// Order mana yang sedang dijalankan driver ini; `null` = tidak ada.
+///
+/// Dipisah dari [activeOrderProvider] karena dua pertanyaan berbeda: "apakah saya sedang
+/// bekerja?" (satu nilai untuk seluruh aplikasi — dipakai beranda, pelapor lokasi, dan
+/// penjaga tombol Online) versus "bagaimana keadaan order itu?" (per order).
+class ActiveOrderIdController extends StateNotifier<String?> {
+  ActiveOrderIdController(this._repository) : super(null) {
+    unawaited(restore());
+  }
+
+  final DriverRepository _repository;
+
+  /// Memulihkan order aktif saat aplikasi dibuka (atau dibuka ulang setelah ditutup):
+  /// customer bisa saja membatalkan order selama aplikasi tidur (§11), jadi keadaan ini
+  /// selalu dibaca dari server, bukan dari ingatan lokal.
+  Future<void> restore() async {
+    try {
+      final page = await _repository.listOrders(limit: 20);
+
+      for (final order in page.items) {
+        if (isActiveOrderStatus(order.status)) {
+          if (mounted) state = order.id;
+          return;
+        }
+      }
+
+      if (mounted) state = null;
+    } on ApiException {
+      // Diabaikan: beranda tetap bisa dipakai, dan tawaran order tetap berjalan. Kalau order
+      // memang ada, layar order aktif akan memulihkannya sendiri saat dibuka.
+    }
+  }
+
+  void set(String orderId) {
+    if (mounted) state = orderId;
+  }
+
+  void clear() {
+    if (mounted) state = null;
+  }
+}
+
+final activeOrderIdProvider = StateNotifierProvider<ActiveOrderIdController, String?>(
+  (ref) => ActiveOrderIdController(ref.watch(driverRepositoryProvider)),
+);
+
+class ActiveOrderState {
+  const ActiveOrderState({
+    this.order,
+    this.polyline = const [],
+    this.leg,
+    this.progress,
+    this.connection = RealtimeConnectionState.idle,
+    this.loading = true,
+    this.acting,
+    this.errorMessage,
+    this.notice,
+    this.lastUpdated,
+  });
+
+  final ApiOrder? order;
+
+  /// Geometri rute dari server; dipertahankan saat snapshot berikutnya memakai
+  /// `include_route=false` supaya garis tidak hilang.
+  final List<ApiRoutePoint> polyline;
+  final RouteLeg? leg;
+  final ApiRouteProgress? progress;
+  final RealtimeConnectionState connection;
+  final bool loading;
+
+  /// Aksi yang sedang dikirim ke server (`null` = tidak ada tombol yang berjalan).
+  final OrderAction? acting;
+  final String? errorMessage;
+
+  /// Pesan sekali-tampil untuk keadaan yang bukan kesalahan pengguna (mis. order dibatalkan).
+  final String? notice;
+  final DateTime? lastUpdated;
+
+  OrderStatus get status => order?.status ?? OrderStatus.pending;
+
+  bool get isFinished =>
+      status == OrderStatus.completed || status == OrderStatus.cancelled;
+
+  bool get isBusy => acting != null;
+
+  /// Posisi ikon motor: `progress.snapped` (sudah ditempelkan ke garis), bukan posisi mentah —
+  /// supaya ikon tidak berjalan di luar jalan (§5.5).
+  ApiRoutePoint? get vehicle => progress?.snapped;
+
+  double get bearing => progress?.bearingDegrees ?? 0;
+  int get etaSeconds => progress?.etaSeconds ?? 0;
+  int get remainingMeters => progress?.remainingMeters ?? 0;
+
+  /// Tombol aksi berikutnya menurut **status dari server**.
+  ///
+  /// `driver_arrived` memakai `start` (dua-tombol), sementara jalur satu-tombol
+  /// (`pickup-complete`) dilewati dari `driver_arriving` — keduanya sah menurut server.
+  OrderAction? get nextAction {
+    if (isFinished) return null;
+
+    return switch (status) {
+      OrderStatus.driverAssigned => OrderAction.arriving,
+      OrderStatus.driverArriving => OrderAction.pickupComplete,
+      OrderStatus.driverArrived => OrderAction.start,
+      OrderStatus.tripStarted => OrderAction.complete,
+      // `isFinished` sudah menangkap keduanya di atas; cabang ini ada supaya switch-nya tetap
+      // lengkap kalau nanti ada status baru yang ditambahkan server.
+      OrderStatus.pending ||
+      OrderStatus.searchingDriver ||
+      OrderStatus.completed ||
+      OrderStatus.cancelled => null,
+    };
+  }
+
+  bool get realtimeActive =>
+      connection == RealtimeConnectionState.connected ||
+      connection == RealtimeConnectionState.reconnecting ||
+      connection == RealtimeConnectionState.connecting;
+
+  ActiveOrderState copyWith({
+    ApiOrder? order,
+    List<ApiRoutePoint>? polyline,
+    RouteLeg? leg,
+    ApiRouteProgress? progress,
+    bool clearProgress = false,
+    RealtimeConnectionState? connection,
+    bool? loading,
+    OrderAction? acting,
+    bool clearActing = false,
+    String? errorMessage,
+    bool clearError = false,
+    String? notice,
+    bool clearNotice = false,
+    DateTime? lastUpdated,
+  }) {
+    return ActiveOrderState(
+      order: order ?? this.order,
+      polyline: polyline ?? this.polyline,
+      leg: leg ?? this.leg,
+      progress: clearProgress ? null : (progress ?? this.progress),
+      connection: connection ?? this.connection,
+      loading: loading ?? this.loading,
+      acting: clearActing ? null : (acting ?? this.acting),
+      errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
+      notice: clearNotice ? null : (notice ?? this.notice),
+      lastUpdated: lastUpdated ?? this.lastUpdated,
+    );
+  }
+}
+
+/// Menggabungkan dua sumber untuk satu order yang sedang dijalankan:
+///
+/// 1. **Snapshot** `GET /driver/orders/{id}` + `GET /orders/{id}/route` — detail order dan
+///    geometri rute. Diambil sekali saat layar dibuka dan sekali lagi setiap kali kanal
+///    tersambung (kanal tidak menyimpan riwayat — `docs/realtime_channel.md` §3).
+/// 2. **Kanal WebSocket** order — sumber pembaruan setelahnya (`order.status`,
+///    `driver.location` dari laporannya sendiri).
+///
+/// Tidak ada polling: saat socket putus, layar menandai dirinya sedang menyambung ulang dan
+/// menunggu sambungan berikutnya, bukan meminta data berulang kali.
+class ActiveOrderController extends StateNotifier<ActiveOrderState> {
+  ActiveOrderController(this._ref, this._repository, this._realtime, this.orderId)
+    : super(const ActiveOrderState());
+
+  final Ref _ref;
+  final DriverRepository _repository;
+  final RealtimeService _realtime;
+  final String orderId;
+
+  StreamSubscription<OrderChannelEvent>? _events;
+  StreamSubscription<RealtimeConnectionState>? _connection;
+  bool _started = false;
+
+  Future<void> start() async {
+    if (_started) return;
+    _started = true;
+
+    _events = _realtime.events.listen(_onEvent);
+    _connection = _realtime.connectionState.listen(_onConnectionChange);
+
+    await _loadOrder();
+    await refresh(includeRoute: true);
+  }
+
+  Future<void> _loadOrder() async {
+    try {
+      final order = await _repository.getOrder(orderId);
+      if (!mounted) return;
+
+      state = state.copyWith(order: order, loading: false, clearError: true);
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      state = state.copyWith(loading: false, errorMessage: error.message);
+    }
+  }
+
+  /// Mengambil rute terbaru. `includeRoute: true` hanya saat geometri belum dimiliki atau
+  /// saat leg berganti; panggilan lain cukup `false` dan mempertahankan polyline yang ada.
+  Future<void> refresh({bool includeRoute = false}) async {
+    try {
+      final result = await _repository.getOrderRoute(orderId, includeRoute: includeRoute);
+      if (!mounted) return;
+
+      final fetched = result.route.polyline;
+
+      state = state.copyWith(
+        polyline: fetched.isNotEmpty ? fetched : state.polyline,
+        leg: result.route.leg,
+        progress: result.progress,
+        loading: false,
+        clearError: true,
+        lastUpdated: DateTime.now(),
+      );
+    } on ApiException catch (error) {
+      if (!mounted) return;
+
+      // `ROUTE_UNAVAILABLE` normal sebelum driver melapor posisi pertama; jangan tampilkan
+      // sebagai kesalahan yang menakutkan, cukup biarkan garisnya kosong sementara.
+      state = state.copyWith(
+        loading: false,
+        errorMessage: error.code == 'ROUTE_UNAVAILABLE' ? null : error.message,
+      );
+    }
+  }
+
+  void _onConnectionChange(RealtimeConnectionState connection) {
+    if (!mounted) return;
+    state = state.copyWith(connection: connection);
+
+    if (connection == RealtimeConnectionState.connected) {
+      // Satu snapshot per sambungan — pengganti polling.
+      unawaited(refresh(includeRoute: state.polyline.isEmpty));
+    }
+  }
+
+  void _onEvent(OrderChannelEvent event) {
+    if (!mounted) return;
+
+    switch (event) {
+      case ChannelOrderStatusEvent(:final status):
+        _applyStatus(status);
+
+      case ChannelDriverLocationEvent(:final status, :final route, :final progress):
+        final legChanged = route != null && route.leg != state.leg;
+
+        state = state.copyWith(
+          order: state.order?.copyWith(status: status),
+          polyline: route != null && route.polyline.isNotEmpty ? route.polyline : state.polyline,
+          leg: route?.leg ?? state.leg,
+          // Progres yang hilang hanya menghilangkan angka sisa jarak sesaat; posisi mentah
+          // tidak dipakai supaya ikon tidak melompat keluar garis.
+          progress: progress ?? state.progress,
+          lastUpdated: DateTime.now(),
+        );
+
+        if (legChanged) unawaited(refresh(includeRoute: true));
+
+      case ChannelErrorEvent(:final code):
+        state = state.copyWith(errorMessage: 'Kanal realtime: $code');
+
+      case ChannelChatMessageEvent():
+      case ChannelChatReadEvent():
+      case ChannelReadyEvent():
+      case ChannelPongEvent():
+        break;
+    }
+  }
+
+  void _applyStatus(OrderStatus status) {
+    final legChanged = routeLegForStatus(status) != state.leg;
+
+    state = state.copyWith(
+      order: state.order?.copyWith(status: status),
+      leg: legChanged ? routeLegForStatus(status) : state.leg,
+      lastUpdated: DateTime.now(),
+    );
+
+    if (legChanged) unawaited(refresh(includeRoute: true));
+    if (status == OrderStatus.completed || status == OrderStatus.cancelled) {
+      _ref.read(activeOrderIdProvider.notifier).clear();
+    }
+  }
+
+  /// Menjalankan satu aksi transisi.
+  ///
+  /// Server adalah sumber kebenaran: state diambil dari respons, dan `409 ORDER_INVALID_STATUS`
+  /// tidak ditebak-tebak — ordernya dibaca ulang supaya UI mengikuti keadaan sebenarnya (§10.4).
+  Future<bool> act(OrderAction action) async {
+    if (state.acting != null) return false;
+    state = state.copyWith(acting: action, clearError: true, clearNotice: true);
+
+    try {
+      final order = await switch (action) {
+        OrderAction.arriving => _repository.markArriving(orderId),
+        OrderAction.pickupComplete => _repository.pickupComplete(orderId),
+        OrderAction.start => _repository.startTrip(orderId),
+        OrderAction.complete => _repository.completeTrip(orderId),
+      };
+
+      if (!mounted) return false;
+
+      state = state.copyWith(
+        order: order,
+        clearActing: true,
+        notice: switch (order.status) {
+          OrderStatus.tripStarted => 'Perjalanan dimulai. Antar penumpang ke tujuan.',
+          OrderStatus.completed => 'Perjalanan selesai.',
+          OrderStatus.cancelled => 'Order dibatalkan penumpang.',
+          _ => null,
+        },
+      );
+
+      // Rute bisa berganti leg setelah transisi (penjemputan → pengantaran), dan progresnya
+      // ikut berubah — jadi geometrinya perlu diambil ulang, bukan hanya statusnya.
+      await refresh(includeRoute: true);
+
+      if (order.status == OrderStatus.completed || order.status == OrderStatus.cancelled) {
+        _ref.read(activeOrderIdProvider.notifier).clear();
+      }
+
+      return true;
+    } on ApiException catch (error) {
+      if (!mounted) return false;
+
+      state = state.copyWith(clearActing: true);
+
+      switch (error.code) {
+        case 'ORDER_INVALID_STATUS':
+          // Status di layar sudah tidak cocok dengan server. Bacalah ulang, jangan menebak.
+          state = state.copyWith(notice: error.message);
+          await _loadOrder();
+          await refresh(includeRoute: true);
+        case 'NOT_FOUND':
+          state = state.copyWith(notice: 'Order ini tidak lagi tersedia untukmu.');
+          _ref.read(activeOrderIdProvider.notifier).clear();
+        default:
+          state = state.copyWith(errorMessage: error.message);
+      }
+
+      return false;
+    }
+  }
+
+  /// Menutup pesan sekali-tampil setelah ditampilkan layar.
+  void dismissNotice() {
+    if (mounted) state = state.copyWith(clearNotice: true);
+  }
+
+  @override
+  void dispose() {
+    _events?.cancel();
+    _connection?.cancel();
+    // Socket milik `orderRealtimeProvider` (dipakai bersama layar chat).
+    super.dispose();
+  }
+}
+
+final activeOrderProvider = StateNotifierProvider.autoDispose
+    .family<ActiveOrderController, ActiveOrderState, String>((ref, orderId) {
+      final controller = ActiveOrderController(
+        ref,
+        ref.watch(driverRepositoryProvider),
+        ref.watch(orderRealtimeProvider(orderId)),
+        orderId,
+      );
+
+      unawaited(controller.start());
+      return controller;
+    });

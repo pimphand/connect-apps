@@ -1,0 +1,296 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../core/network/api_exception.dart';
+import '../../../core/theme/app_theme.dart';
+import '../../../core/widgets/widgets.dart';
+import '../data/auth_controller.dart';
+
+/// Pendaftaran driver dari aplikasi (`POST /api/v1/driver/auth/register`).
+///
+/// Akun yang dibuat berstatus **pending** sampai dokumennya diverifikasi admin — dan sesinya
+/// langsung diberikan, jadi begitu formulir ini selesai, driver dibawa ke layar menunggu
+/// verifikasi yang lengkap dengan tombol unggah KTP/SIM/STNK. Tidak ada langkah perantara
+/// "masuk lagi".
+///
+/// Kendaraannya tidak dipilih: aplikasi ini hanya melayani motor (§2 dokumen driver), jadi
+/// pilihan yang tidak ada gunanya justru akan menyesatkan. Plat dinormalkan server (huruf
+/// besar, tanpa spasi), tetapi di sini huruf besar sudah dipaksakan supaya yang tampil sama
+/// dengan yang tersimpan.
+class RegisterScreen extends ConsumerStatefulWidget {
+  const RegisterScreen({super.key});
+
+  @override
+  ConsumerState<RegisterScreen> createState() => _RegisterScreenState();
+}
+
+class _RegisterScreenState extends ConsumerState<RegisterScreen> {
+  final _formKey = GlobalKey<FormState>();
+  final _nameController = TextEditingController();
+  final _phoneController = TextEditingController();
+  final _plateController = TextEditingController();
+  final _passwordController = TextEditingController();
+  final _confirmController = TextEditingController();
+
+  bool _obscurePassword = true;
+  bool _submitting = false;
+  String? _errorMessage;
+
+  /// Sisa waktu tunggu dari `RATE_LIMITED` (detik); selama > 0 tombol Daftar dimatikan.
+  int _retryAfterSeconds = 0;
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    _phoneController.dispose();
+    _plateController.dispose();
+    _passwordController.dispose();
+    _confirmController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (_submitting || _retryAfterSeconds > 0) return;
+    if (!(_formKey.currentState?.validate() ?? false)) return;
+
+    setState(() {
+      _submitting = true;
+      _errorMessage = null;
+    });
+
+    try {
+      await ref
+          .read(authControllerProvider.notifier)
+          .register(
+            name: _nameController.text,
+            phone: _phoneController.text,
+            password: _passwordController.text,
+            plateNumber: _plateController.text,
+          );
+      // Navigasi ditangani `redirect` router begitu state auth berubah (ke layar menunggu
+      // verifikasi, karena akun baru berstatus `pending`).
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _errorMessage = _messageFor(error);
+        _retryAfterSeconds = error.code == 'RATE_LIMITED'
+            ? (int.tryParse(error.retryAfterSeconds ?? '') ?? 60)
+            : 0;
+      });
+      if (_retryAfterSeconds > 0) _startCountdown();
+    } catch (_) {
+      if (mounted) setState(() => _errorMessage = 'Pendaftaran gagal. Coba lagi.');
+    } finally {
+      if (mounted) setState(() => _submitting = false);
+    }
+  }
+
+  void _startCountdown() {
+    Future<void>.delayed(const Duration(seconds: 1), () {
+      if (!mounted || _retryAfterSeconds == 0) return;
+      setState(() => _retryAfterSeconds--);
+      _startCountdown();
+    });
+  }
+
+  /// Bercabang pada `error.code`, bukan teks pesan (§7.1): kode tidak berubah walau kata-kata
+  /// server diperhalus. Pesan server dipakai apa adanya untuk kode yang belum dikenal.
+  String _messageFor(ApiException error) => switch (error.code) {
+    'PHONE_TAKEN' => 'Nomor ini sudah terdaftar. Coba masuk, atau pakai nomor lain.',
+    'RATE_LIMITED' => 'Terlalu banyak percobaan dari jaringan ini. Tunggu sebentar.',
+    _ => error.message,
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: AppColors.background,
+      appBar: AppBar(title: const Text('Daftar sebagai driver')),
+      body: SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(AppSpacing.xl),
+          child: Form(
+            key: _formKey,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('Buat akun driver', style: AppTypography.screenTitle),
+                const SizedBox(height: AppSpacing.xs),
+                const Text(
+                  'Isi data di bawah, lalu unggah KTP, SIM, dan STNK. Setelah admin '
+                  'memverifikasinya, kamu bisa Online dan mulai menerima order.',
+                  style: AppTypography.supporting,
+                ),
+
+                const SizedBox(height: AppSpacing.xl),
+
+                TextFormField(
+                  controller: _nameController,
+                  textInputAction: TextInputAction.next,
+                  textCapitalization: TextCapitalization.words,
+                  decoration: const InputDecoration(
+                    labelText: 'Nama lengkap',
+                    prefixIcon: Icon(Icons.person_outline),
+                  ),
+                  validator: (value) {
+                    final name = (value ?? '').trim();
+                    if (name.isEmpty) return 'Nama wajib diisi';
+                    if (name.length < 3) return 'Nama minimal 3 karakter';
+                    return null;
+                  },
+                ),
+
+                const SizedBox(height: AppSpacing.lg),
+
+                TextFormField(
+                  controller: _phoneController,
+                  keyboardType: TextInputType.phone,
+                  textInputAction: TextInputAction.next,
+                  inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9+]'))],
+                  decoration: const InputDecoration(
+                    labelText: 'Nomor telepon',
+                    hintText: '08123456789',
+                    prefixIcon: Icon(Icons.phone_android),
+                  ),
+                  validator: (value) {
+                    final phone = (value ?? '').trim();
+                    if (phone.isEmpty) return 'Nomor telepon wajib diisi';
+                    final valid = RegExp(r'^(\+62|62|0)8[1-9][0-9]{6,11}$').hasMatch(phone);
+                    return valid ? null : 'Format nomor tidak valid';
+                  },
+                ),
+
+                const SizedBox(height: AppSpacing.lg),
+
+                TextFormField(
+                  controller: _plateController,
+                  textInputAction: TextInputAction.next,
+                  textCapitalization: TextCapitalization.characters,
+                  inputFormatters: [
+                    FilteringTextInputFormatter.allow(RegExp(r'[A-Za-z0-9 ]')),
+                    TextInputFormatter.withFunction(
+                      (oldValue, newValue) =>
+                          newValue.copyWith(text: newValue.text.toUpperCase()),
+                    ),
+                  ],
+                  decoration: const InputDecoration(
+                    labelText: 'Nomor polisi',
+                    hintText: 'D 1234 ABC',
+                    prefixIcon: Icon(Icons.two_wheeler),
+                  ),
+                  validator: (value) {
+                    final plate = (value ?? '').replaceAll(RegExp(r'\s+'), '');
+                    if (plate.isEmpty) return 'Nomor polisi wajib diisi';
+                    final valid = RegExp(r'^[A-Z]{1,2}[0-9]{1,4}[A-Z]{1,3}$').hasMatch(plate);
+                    return valid ? null : 'Contoh yang benar: D 1234 ABC';
+                  },
+                ),
+
+                const SizedBox(height: AppSpacing.lg),
+
+                TextFormField(
+                  controller: _passwordController,
+                  obscureText: _obscurePassword,
+                  textInputAction: TextInputAction.next,
+                  decoration: InputDecoration(
+                    labelText: 'Kata sandi',
+                    prefixIcon: const Icon(Icons.lock_outline),
+                    suffixIcon: IconButton(
+                      tooltip: _obscurePassword ? 'Tampilkan' : 'Sembunyikan',
+                      icon: Icon(
+                        _obscurePassword
+                            ? Icons.visibility_outlined
+                            : Icons.visibility_off_outlined,
+                      ),
+                      onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
+                    ),
+                  ),
+                  validator: (value) {
+                    final password = value ?? '';
+                    if (password.isEmpty) return 'Kata sandi wajib diisi';
+                    if (password.length < 8) return 'Kata sandi minimal 8 karakter';
+                    return null;
+                  },
+                ),
+
+                const SizedBox(height: AppSpacing.lg),
+
+                TextFormField(
+                  controller: _confirmController,
+                  obscureText: _obscurePassword,
+                  textInputAction: TextInputAction.done,
+                  onFieldSubmitted: (_) => _submit(),
+                  decoration: const InputDecoration(
+                    labelText: 'Ulangi kata sandi',
+                    prefixIcon: Icon(Icons.lock_outline),
+                  ),
+                  validator: (value) {
+                    if ((value ?? '').isEmpty) return 'Ulangi kata sandi';
+                    if (value != _passwordController.text) return 'Kata sandi tidak sama';
+                    return null;
+                  },
+                ),
+
+                if (_errorMessage != null) ...[
+                  const SizedBox(height: AppSpacing.lg),
+                  _ErrorPanel(message: _errorMessage!),
+                ],
+
+                const SizedBox(height: AppSpacing.xl),
+
+                AppButton(
+                  label: _retryAfterSeconds > 0
+                      ? 'Tunggu ${_retryAfterSeconds}s'
+                      : 'Daftar',
+                  loading: _submitting,
+                  onPressed: _submitting || _retryAfterSeconds > 0 ? null : _submit,
+                ),
+
+                const SizedBox(height: AppSpacing.lg),
+
+                const Text(
+                  'Dengan mendaftar kamu menyetujui data kendaraan dan dokumenmu '
+                  'diperiksa admin Connect.',
+                  style: AppTypography.supporting,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ErrorPanel extends StatelessWidget {
+  const _ErrorPanel({required this.message});
+
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(AppSpacing.md),
+      decoration: BoxDecoration(
+        color: AppColors.error.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(AppRadius.md),
+        border: Border.all(color: AppColors.error.withValues(alpha: 0.4)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(Icons.error_outline, color: AppColors.error, size: 18),
+          const SizedBox(width: AppSpacing.sm),
+          Expanded(
+            child: Text(
+              message,
+              style: const TextStyle(fontSize: 13, color: AppColors.error),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
