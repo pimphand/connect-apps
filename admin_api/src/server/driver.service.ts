@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+
 import { and, desc, eq, inArray, sql, type SQL } from 'drizzle-orm';
 
 import { db } from '@/db/client';
@@ -5,9 +7,17 @@ import { driverDocuments, drivers, orderEvents, orders } from '@/db/schema';
 import { businessError, conflict, notFound } from '@/lib/http/errors';
 import { buildPage, clampLimit, decodeCursor } from '@/lib/pagination';
 import { publishOrderEvent } from '@/realtime/publish';
+import type { DriverDocumentKind } from '@/types/drivers';
 import { DRIVER_TRACKED_STATUSES } from '@/types/orders';
 
 import { recordAudit } from './audit.service';
+import {
+  discardDriverAsset,
+  imageMimeForKey,
+  isStoredObjectKey,
+  storeDriverDocument,
+  storeDriverPhoto,
+} from './driver-asset.service';
 import { toDriverDTO, toDriverDocumentDTO, type DriverDetailDTO, type DriverDTO, type DriverRow } from './dto';
 import { cursorCondition } from './paging';
 import { buildDriverLocationEvent } from './route.service';
@@ -64,7 +74,14 @@ export async function getDriverById(driverId: string): Promise<DriverRow> {
   return row;
 }
 
-export async function getDriverDetail(driverId: string): Promise<DriverDetailDTO> {
+/**
+ * Profil lengkap driver. `options.asStaff` mengubah alamat berkas dokumen yang dikirim: staf
+ * diarahkan ke jalur staf, pemiliknya ke jalur pemilik (lihat `toDriverDocumentDTO`).
+ */
+export async function getDriverDetail(
+  driverId: string,
+  options: { asStaff?: boolean } = {},
+): Promise<DriverDetailDTO> {
   const driver = await getDriverById(driverId);
 
   const [documents, stats] = await Promise.all([
@@ -86,10 +103,150 @@ export async function getDriverDetail(driverId: string): Promise<DriverDetailDTO
       driver.lastLat !== null && driver.lastLng !== null
         ? { lat: driver.lastLat, lng: driver.lastLng }
         : null,
-    documents: documents.map(toDriverDocumentDTO),
+    documents: documents.map((document) => toDriverDocumentDTO(document, options)),
     completed_orders: counts?.completed ?? 0,
     cancelled_orders: counts?.cancelled ?? 0,
   };
+}
+
+/**
+ * Mengganti foto profil driver.
+ *
+ * Urutannya sengaja: unggah dulu, baru barisnya menunjuk kunci baru, baru objek lama dibuang.
+ * Kalau urutannya dibalik — hapus dulu, unggah kemudian — dan unggahannya gagal, driver
+ * kehilangan fotonya tanpa mendapat gantinya. Objek lama yang tertinggal sesaat jauh lebih
+ * ringan daripada foto yang hilang.
+ */
+export async function updateDriverPhoto(input: {
+  driverId: string;
+  bytes: Uint8Array;
+}): Promise<DriverDTO> {
+  const driver = await getDriverById(input.driverId);
+  const stored = await storeDriverPhoto({ driverId: driver.id, bytes: input.bytes });
+
+  const [updated] = await db
+    .update(drivers)
+    .set({ photoKey: stored.key, updatedAt: new Date() })
+    .where(eq(drivers.id, driver.id))
+    .returning();
+
+  if (!updated) {
+    await discardDriverAsset(stored.key);
+    throw notFound('Driver tidak ditemukan.');
+  }
+
+  await discardDriverAsset(driver.photoKey);
+
+  return toDriverDTO(updated);
+}
+
+/** Menghapus foto profil; aplikasi kembali memakai avatar bawaan. */
+export async function removeDriverPhoto(driverId: string): Promise<DriverDTO> {
+  const driver = await getDriverById(driverId);
+  const previous = driver.photoKey;
+
+  const [updated] = await db
+    .update(drivers)
+    .set({ photoKey: null, updatedAt: new Date() })
+    .where(eq(drivers.id, driver.id))
+    .returning();
+
+  if (!updated) throw notFound('Driver tidak ditemukan.');
+  await discardDriverAsset(previous);
+
+  return toDriverDTO(updated);
+}
+
+/** Foto profil driver sebagai objek bucket, atau `null` kalau belum pernah diunggah. */
+export async function getDriverPhotoAsset(
+  driverId: string,
+): Promise<{ key: string; mime: string } | null> {
+  const driver = await getDriverById(driverId);
+  if (!driver.photoKey) return null;
+
+  return { key: driver.photoKey, mime: imageMimeForKey(driver.photoKey) };
+}
+
+/**
+ * Menyimpan dokumen hasil unggahan driver (mengganti yang lama untuk jenis yang sama).
+ *
+ * Unggahan baru **mereset verifikasi**: dokumen yang berubah isinya tidak boleh tetap
+ * dianggap sudah diperiksa admin. Status akun tidak ikut turun — driver yang sudah aktif
+ * tidak boleh mendadak tidak bisa Online hanya karena memperbarui foto STNK-nya — tetapi
+ * dokumennya kembali menunggu tinjauan.
+ */
+export async function storeDriverDocumentUpload(input: {
+  driverId: string;
+  kind: DriverDocumentKind;
+  bytes: Uint8Array;
+}): Promise<DriverDetailDTO> {
+  const driver = await getDriverById(input.driverId);
+  const stored = await storeDriverDocument({
+    driverId: driver.id,
+    kind: input.kind,
+    bytes: input.bytes,
+  });
+
+  const [existing] = await db
+    .select()
+    .from(driverDocuments)
+    .where(and(eq(driverDocuments.driverId, driver.id), eq(driverDocuments.kind, input.kind)))
+    .limit(1);
+
+  const now = new Date();
+
+  try {
+    if (existing) {
+      await db
+        .update(driverDocuments)
+        .set({
+          fileUrl: stored.key,
+          verifiedAt: null,
+          verifiedBy: null,
+          rejectionReason: null,
+          updatedAt: now,
+        })
+        .where(eq(driverDocuments.id, existing.id));
+    } else {
+      await db.insert(driverDocuments).values({
+        id: randomUUID(),
+        driverId: driver.id,
+        kind: input.kind,
+        fileUrl: stored.key,
+      });
+    }
+  } catch (error) {
+    // Barisnya gagal tersimpan, jadi berkasnya tidak dirujuk siapa pun — buang, jangan menumpuk.
+    await discardDriverAsset(stored.key);
+    throw error;
+  }
+
+  // Objek lama dibuang hanya setelah barisnya menunjuk yang baru, dan hanya kalau ia memang
+  // objek kita: baris lama yang diisi staf berisi URL penuh dan bukan milik bucket ini.
+  if (existing && isStoredObjectKey(existing.fileUrl)) {
+    await discardDriverAsset(existing.fileUrl);
+  }
+
+  return getDriverDetail(driver.id);
+}
+
+/**
+ * Berkas dokumen sebagai objek bucket **hanya kalau** barisnya berisi kunci objek. Baris lama
+ * berupa URL penuh tidak lewat sini — pemanggil memakai URL-nya langsung.
+ */
+export async function getDriverDocumentAsset(input: {
+  driverId: string;
+  kind: DriverDocumentKind;
+}): Promise<{ key: string; mime: string } | null> {
+  const [document] = await db
+    .select()
+    .from(driverDocuments)
+    .where(and(eq(driverDocuments.driverId, input.driverId), eq(driverDocuments.kind, input.kind)))
+    .limit(1);
+
+  if (!document || !isStoredObjectKey(document.fileUrl)) return null;
+
+  return { key: document.fileUrl, mime: imageMimeForKey(document.fileUrl) };
 }
 
 export async function verifyDriverDocument(input: {
@@ -157,7 +314,7 @@ export async function verifyDriverDocument(input: {
     ip: input.ip,
   });
 
-  return getDriverDetail(driver.id);
+  return getDriverDetail(driver.id, { asStaff: true });
 }
 
 export async function setDriverStatus(input: {
@@ -194,7 +351,7 @@ export async function setDriverStatus(input: {
     ip: input.ip,
   });
 
-  return getDriverDetail(driver.id);
+  return getDriverDetail(driver.id, { asStaff: true });
 }
 
 export async function setDriverAvailability(input: {

@@ -19,6 +19,7 @@ import {
 import { APP_TIME_ZONE, parseFromBoundary, parseToBoundary } from '@/lib/datetime';
 import { distanceMeters } from '@/lib/geo';
 import { businessError, conflict, notFound } from '@/lib/http/errors';
+import { checkOfferRadius, isWithinOfferRadius } from '@/lib/offer-radius';
 import { enforceRateLimit } from '@/lib/http/rate-limit';
 import { buildPage, clampLimit, decodeCursor } from '@/lib/pagination';
 import {
@@ -57,6 +58,7 @@ import {
   publishRequestRemoved,
 } from './request-feed.service';
 import { warmOrderRoute } from './route.service';
+import { getOfferRadiusMeters } from './settings.service';
 import { releaseVoucherUsage, reserveVoucherUsage, validateVoucherForUser } from './voucher.service';
 
 export const ACTIVE_ORDER_STATUSES: readonly OrderStatus[] = [
@@ -858,6 +860,42 @@ export async function driverAcceptOrder(input: {
   }
 
   const now = new Date();
+
+  // Batas radius diambil dari pengaturan dashboard (dengan fallback ke konstanta) supaya
+  // penegakan di sini dan penawaran di feed memakai angka yang sama.
+  const radiusMeters = await getOfferRadiusMeters();
+
+  // Batas radius ditegakkan di sisi **penerimaan**, bukan hanya sisi penawaran. Tanpa ini,
+  // driver yang tahu id order bisa mengambilnya dari jarak berapa pun.
+  const radius = checkOfferRadius({
+    position: { lat: driver.lastLat, lng: driver.lastLng, lastSeenAt: driver.lastSeenAt },
+    pickup: { lat: order.pickupLat, lng: order.pickupLng },
+    now,
+    radiusMeters,
+  });
+
+  if (!radius.ok) {
+    if (radius.reason === 'position_unknown') {
+      throw businessError(
+        'DRIVER_POSITION_UNKNOWN',
+        'Posisi Anda belum diketahui. Aktifkan lokasi lalu coba lagi.',
+      );
+    }
+
+    if (radius.reason === 'position_stale') {
+      throw businessError(
+        'DRIVER_POSITION_STALE',
+        'Posisi Anda sudah lama tidak diperbarui. Tunggu aplikasi mengirim lokasi terbaru.',
+        { last_seen_at: driver.lastSeenAt?.toISOString() ?? null },
+      );
+    }
+
+    throw businessError('ORDER_OUT_OF_RANGE', 'Order ini di luar jangkauan radius Anda.', {
+      distance_meters: radius.distanceMeters,
+      max_distance_meters: radiusMeters,
+    });
+  }
+
   const updated = await db
     .update(orders)
     .set({ driverId: driver.id, status: 'driver_assigned', updatedAt: now })
@@ -1020,7 +1058,9 @@ export async function listAvailableOrdersForDriver(input: {
       : null,
   }));
 
-  const inRadius = scored.filter((entry) => entry.distance === null || entry.distance <= input.radiusMeters);
+  // Entri tanpa posisi (`distance === null`) tidak lagi lolos: driver yang lokasinya belum
+  // diketahui tidak boleh melihat kandidat (sejalan dengan penegakan di `driverAcceptOrder`).
+  const inRadius = scored.filter((entry) => isWithinOfferRadius(entry.distance, input.radiusMeters));
 
   inRadius.sort((a, b) =>
     a.distance !== null && b.distance !== null

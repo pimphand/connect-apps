@@ -1,4 +1,5 @@
 ---
+import DetailLink from '@/components/dashboard/DetailLink.astro';
 import EmptyState from '@/components/dashboard/EmptyState.astro';
 import ErrorState from '@/components/dashboard/ErrorState.astro';
 import FlashMessage from '@/components/dashboard/FlashMessage.astro';
@@ -44,7 +45,7 @@ if (parsed.success) {
 <DashboardLayout title="Penumpang">
   <PageHeader
     title="Penumpang"
-    description="Riwayat order dan saldo ConnectPay penumpang. Blokir akun hanya untuk pelanggaran yang jelas."
+    description="Riwayat order dan saldo ConnectPay penumpang."
   />
 
   <FlashMessage />
@@ -87,7 +88,7 @@ if (parsed.success) {
     ) : customers && customers.items.length === 0 ? (
       <EmptyState
         title="Belum ada penumpang yang cocok"
-        description="Coba ubah kata kunci pencarian atau reset filter."
+        description="Ubah kata kunci pencarian atau reset filter."
         actionLabel="Reset filter"
         actionHref="/dashboard/customers"
       />
@@ -104,6 +105,7 @@ if (parsed.success) {
                 <th scope="col" class="px-3 py-2 font-medium">Status</th>
                 <th scope="col" class="px-3 py-2 text-right font-medium">Saldo</th>
                 <th scope="col" class="px-3 py-2 font-medium">Terdaftar</th>
+                <th scope="col" class="px-3 py-2 font-medium">Aksi</th>
               </tr>
             </thead>
             <tbody>
@@ -119,6 +121,12 @@ if (parsed.success) {
                   <td class="px-3 py-2">{USER_STATUS_LABELS[customer.status] ?? customer.status}</td>
                   <td class="px-3 py-2 text-right tabular-nums">{formatRupiah(customer.balance)}</td>
                   <td class="px-3 py-2 text-muted-foreground">{formatAppDateTime(new Date(customer.created_at))}</td>
+                  <td class="px-3 py-2">
+                    <DetailLink
+                      href={`/dashboard/customers/${customer.id}`}
+                      ariaLabel={`Detail penumpang ${customer.name}`}
+                    />
+                  </td>
                 </tr>
               ))}
             </tbody>

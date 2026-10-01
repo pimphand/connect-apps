@@ -133,7 +133,8 @@ describe('filter daftar dari query string', () => {
 
     expect(kosong.lat).toBeUndefined();
     expect(kosong.lng).toBeUndefined();
-    expect(kosong.radius_meters).toBe(5_000);
+    // Radius kosong = ikut pengaturan dashboard, jadi tetap `undefined` (bukan nilai bawaan).
+    expect(kosong.radius_meters).toBeUndefined();
     expect(kosong.limit).toBe(20);
 
     const terisi = driverAvailableOrdersQuerySchema.parse({

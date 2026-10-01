@@ -1,3 +1,4 @@
+import type { DriverTopupStatus } from '@/types/driver-money';
 import type { OrderStatus } from '@/types/orders';
 
 export interface OrderStatusPresentation {
@@ -79,4 +80,19 @@ export const VOUCHER_TYPE_LABELS: Record<string, string> = {
 export const USER_STATUS_LABELS: Record<string, string> = {
   active: 'Aktif',
   blocked: 'Diblokir',
+};
+
+/**
+ * Label & warna status niat top up, satu tempat seperti status order.
+ *
+ * `pending` dibaca "Menunggu pembayaran", bukan "Tertunda": yang ditunggu adalah pembayaran.
+ */
+export const DRIVER_TOPUP_STATUS_PRESENTATION: Record<
+  DriverTopupStatus,
+  { label: string; className: string }
+> = {
+  pending: { label: 'Menunggu pembayaran', className: 'bg-warning text-warning-foreground' },
+  paid: { label: 'Lunas', className: 'bg-success text-success-foreground' },
+  expired: { label: 'Kedaluwarsa', className: 'bg-muted text-muted-foreground' },
+  failed: { label: 'Gagal', className: 'bg-destructive text-destructive-foreground' },
 };

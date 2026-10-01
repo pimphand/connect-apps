@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Ban, ImagePlus, Loader2, Pause, Play, Plus, Send, Wallet } from '@lucide/vue';
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -9,13 +9,21 @@ import {
   SIMULATION_STEPS,
   SIMULATION_ARRIVAL_METERS,
   SIMULATION_REPORT_MS,
+  SIMULATION_SPEED_MAX_MPS,
+  SIMULATION_SPEED_MIN_MPS,
   SIMULATION_SPEED_MPS,
   SIMULATION_TICK_MS,
   advanceAlongPath,
+  clampSimulationSpeedMps,
   simulationReportDue,
 } from '@/lib/simulation';
 import { formatRupiah } from '@/lib/money';
-import type { SimulationOptionsDTO, SimulationStateDTO } from '@/server/simulation.service';
+import type {
+  SimulationDriverOptionDTO,
+  SimulationEligibleDriverDTO,
+  SimulationOptionsDTO,
+  SimulationStateDTO,
+} from '@/server/simulation.service';
 import { CHAT_MESSAGE_MAX_LENGTH, CHAT_WRITABLE_STATUSES } from '@/types/chat';
 import type { ChatMessageDTO } from '@/types/chat';
 import type { ChannelEvent } from '@/types/realtime';
@@ -69,7 +77,31 @@ const channelStatus = ref<ChannelStatus>('idle');
 const feedStatus = ref<ChannelStatus>('idle');
 const logs = ref<LogEntry[]>([]);
 
-const pickMode = ref<'pickup' | 'drop' | 'driver' | null>(null);
+const pickMode = ref<'pickup' | 'drop' | 'driver' | 'fleet' | null>(null);
+
+/**
+ * Driver yang sedang ditunjuk lokasinya lewat peta (alur "klik Lokasi → klik peta").
+ * Diisi saat pickMode = 'fleet', dikosongkan lagi lewat tombol Batal.
+ */
+const fleetPickDriverId = ref<string | null>(null);
+/** Id driver yang sedang menyimpan perubahan (online/lokasi) — mencegah klik ganda. */
+const fleetBusyId = ref<string | null>(null);
+/**
+ * Siapa saja yang bisa mengambil pesanan yang sedang masuk (dihitung server dengan aturan
+ * `driverAcceptOrder`). `null` = belum ada pesanan yang bisa diambil, jadi panel tidak
+ * menampilkan penilaian kelayakan.
+ */
+const eligibleDrivers = ref<SimulationEligibleDriverDTO[] | null>(null);
+
+/**
+ * Kecepatan pergerakan driver (meter/detik), bisa diubah staf.
+ *
+ * Disimpan di **localStorage**, bukan basis data: ini setelan tampilan/uji coba per perangkat,
+ * bukan data yang perlu ikut di audit atau dilihat staf lain. Nilai yang tidak masuk akal
+ * dijepit lewat `clampSimulationSpeedMps` saat dibaca.
+ */
+const SPEED_STORAGE_KEY = 'connect.simulation.speed_mps';
+const speedMps = ref(SIMULATION_SPEED_MPS);
 
 const form = reactive({
   customerId: '',
@@ -112,6 +144,95 @@ const driverMarker = computed<LatLng | null>(() => {
   if (running.value && localDriver.value) return localDriver.value;
   return localDriver.value ?? state.value?.driver_location ?? null;
 });
+
+/**
+ * Lapisan armada untuk peta: semua driver aktif yang sudah punya posisi, kecuali driver yang
+ * sedang digerakkan simulasi (itu punya marker sendiri) supaya tidak ada dua ikon bertumpuk.
+ *
+ * Radius datang dari pengaturan dashboard (`offer_radius_meters`) — satu angka untuk semua
+ * driver, karena radius tawaran memang berlaku global, bukan per driver.
+ */
+const fleetMapDrivers = computed(() => {
+  const radiusMeters = options.value?.offer_radius_meters ?? null;
+  const simulatedDriverId = order.value?.driver?.id ?? null;
+
+  return (options.value?.drivers ?? [])
+    .filter(
+      (driver) =>
+        driver.id !== simulatedDriverId && driver.last_lat !== null && driver.last_lng !== null,
+    )
+    .map((driver) => ({
+      id: driver.id,
+      lat: driver.last_lat as number,
+      lng: driver.last_lng as number,
+      label: `${driver.name} · ${driver.plate_number}`,
+      isOnline: driver.is_online,
+      radiusMeters,
+      selected: driver.id === fleetPickDriverId.value,
+    }));
+});
+
+/** Kelayakan per id driver, supaya baris daftar bisa mencarinya tanpa loop bersarang. */
+const eligibleById = computed(() => {
+  const map = new Map<string, SimulationEligibleDriverDTO>();
+  for (const entry of eligibleDrivers.value ?? []) map.set(entry.driver_id, entry);
+  return map;
+});
+
+const eligibleCount = computed(
+  () => (eligibleDrivers.value ?? []).filter((entry) => entry.eligible).length,
+);
+
+/** Akhiran pada opsi driver di langkah 2: tandai siapa yang bisa mengambil pesanan ini. */
+function eligibilitySuffix(driverId: string): string {
+  const entry = eligibleById.value.get(driverId);
+  if (!entry) return '';
+  return entry.eligible ? ' · bisa ambil' : ' · tidak bisa ambil';
+}
+
+/**
+ * Baris panel armada: driver beserta kelayakannya untuk pesanan yang sedang masuk.
+ *
+ * Ketika ada penilaian, daftar diurutkan seperti balasan server (yang layak dulu, lalu
+ * terdekat) supaya staf langsung melihat siapa yang bisa mengambil; tanpa pesanan, urutannya
+ * kembali alfabetis dari `options.drivers`.
+ */
+const fleetRows = computed<
+  { driver: SimulationDriverOptionDTO; eligibility: SimulationEligibleDriverDTO | null }[]
+>(() => {
+  if (eligibleDrivers.value === null) {
+    return (options.value?.drivers ?? []).map((driver) => ({ driver, eligibility: null }));
+  }
+
+  // Urutan dari server dipertahankan (layak dulu, lalu terdekat); hasil ini juga membuang
+  // driver yang tidak lagi ada di daftar opsi.
+  return eligibleDrivers.value.flatMap((entry) => {
+    const driver = options.value?.drivers.find((candidate) => candidate.id === entry.driver_id);
+    return driver ? [{ driver, eligibility: entry }] : [];
+  });
+});
+
+/** Kalimat singkat kelayakan seorang driver untuk pesanan yang sedang masuk. */
+function eligibilityLabel(entry: SimulationEligibleDriverDTO): string {
+  if (entry.eligible) {
+    return entry.distance_meters !== null
+      ? `bisa ambil · ${(entry.distance_meters / 1000).toFixed(1)} km`
+      : 'bisa ambil';
+  }
+
+  switch (entry.reason) {
+    case 'position_unknown':
+      return 'tidak bisa · posisi belum ada';
+    case 'position_stale':
+      return 'tidak bisa · posisi basi';
+    case 'out_of_range':
+      return entry.distance_meters !== null
+        ? `tidak bisa · ${(entry.distance_meters / 1000).toFixed(1)} km (luar radius)`
+        : 'tidak bisa · luar radius';
+    default:
+      return 'tidak bisa';
+  }
+}
 
 /** Urutan langkah yang sudah dilalui — dipakai untuk menandai daftar langkah di UI. */
 const activeStep = computed(() => state.value?.current_step ?? null);
@@ -212,9 +333,7 @@ async function loadMessages() {
     // `created_at` supaya sama seperti urutan server (lama → baru).
     const merged = new Map(messages.value.map((message) => [message.id, message]));
     for (const message of snapshot) merged.set(message.id, { ...message });
-    messages.value = [...merged.values()].sort((a, b) =>
-      a.created_at.localeCompare(b.created_at),
-    );
+    messages.value = [...merged.values()].sort((a, b) => a.created_at.localeCompare(b.created_at));
 
     chatError.value = '';
     void scrollChatToLatest();
@@ -390,6 +509,9 @@ function applyState(next: SimulationStateDTO, note?: string) {
   if (previousStatus && previousStatus !== next.order.status) {
     log(`Status order: ${previousStatus} → ${next.order.status}`);
   }
+
+  // Pesanan baru masuk (atau status berubah) → perbarui siapa saja yang bisa mengambilnya.
+  void refreshEligibleDrivers();
 }
 
 /** Langkah yang belum tercapai — dipakai untuk meredupkan daftar langkah di UI. */
@@ -416,6 +538,8 @@ function resetSimulation() {
   driverChoice.driverId = '';
   driverChoice.lat = 0;
   driverChoice.lng = 0;
+  fleetPickDriverId.value = null;
+  eligibleDrivers.value = null;
 
   void loadOptions();
 }
@@ -711,7 +835,7 @@ function startEngine() {
   legArrived.value = false;
   running.value = true;
   log(
-    `Driver mulai bergerak: ${SIMULATION_SPEED_MPS} meter per detik. Posisi dilaporkan ke server tiap ${
+    `Driver mulai bergerak: ${speedMps.value} meter per detik. Posisi dilaporkan ke server tiap ${
       SIMULATION_REPORT_MS / 1_000
     } detik supaya peta penumpang ikut bergerak.`,
   );
@@ -749,7 +873,7 @@ function tick() {
   const advance = advanceAlongPath({
     points,
     traveledMeters: traveled.value,
-    meters: SIMULATION_SPEED_MPS,
+    meters: speedMps.value,
   });
   traveled.value = advance.traveled_meters;
   localDriver.value = advance.point;
@@ -906,9 +1030,7 @@ async function connectChannel() {
 
         // Leg berpindah (mis. penjemputan selesai) berarti geometri yang digambar sekarang
         // sudah bukan geometri leg yang benar — ambil sekali, jangan tunggu berkala.
-        const nextRouteKey = event.route
-          ? `${event.route.leg}:${event.route.computed_at}`
-          : null;
+        const nextRouteKey = event.route ? `${event.route.leg}:${event.route.computed_at}` : null;
         if (nextRouteKey && nextRouteKey !== routeKey.value) void refreshState();
       }
 
@@ -1055,7 +1177,107 @@ function disconnectRequestsFeed() {
   }
 }
 
-function onMapPick(position: LatLng) {
+/* --------------------------------- armada driver --------------------------------- */
+
+/**
+ * Menyegarkan daftar opsi tanpa menyentuh formulir.
+ *
+ * Dipisah dari `loadOptions` karena perubahan armada (online/lokasi) hanya perlu data driver
+ * yang baru — memanggil `loadOptions` akan mengulang pesan log titik pangkal dan menyalakan
+ * kembali indikator "memuat".
+ */
+async function refreshOptions() {
+  try {
+    options.value = await request<SimulationOptionsDTO>('/api/v1/admin/simulation/options');
+  } catch (error) {
+    log(error instanceof Error ? error.message : 'Gagal menyegarkan daftar driver.', 'error');
+  }
+}
+
+/** Status order yang pesanannya masih "terbuka" — inilah saat kelayakan driver relevan. */
+const OFFERABLE_STATUSES: ReadonlySet<string> = new Set(['pending', 'searching_driver']);
+
+/**
+ * Memuat daftar driver yang **bisa mengambil** pesanan yang sedang simulasi.
+ *
+ * Dihitung server (`eligible-drivers`) dengan aturan `driverAcceptOrder` yang sama — jarak
+ * radius aktif, posisi diketahui & tidak basi — jadi penilaian di daftar ini tidak pernah
+ * berbeda dari apa yang benar-benar diterima saat order di-ACC. Tanpa pesanan yang bisa
+ * diambil, penilaian dikosongkan (panel kembali menampilkan daftar biasa).
+ */
+async function refreshEligibleDrivers() {
+  const current = state.value?.order;
+  if (!current || !OFFERABLE_STATUSES.has(current.status)) {
+    eligibleDrivers.value = null;
+    return;
+  }
+
+  try {
+    const data = await request<{ drivers: SimulationEligibleDriverDTO[] }>(
+      `/api/v1/admin/simulation/orders/${current.id}/eligible-drivers`,
+    );
+    eligibleDrivers.value = data.drivers;
+  } catch (error) {
+    eligibleDrivers.value = null;
+    log(
+      error instanceof Error ? error.message : 'Gagal memuat driver yang bisa mengambil pesanan.',
+      'error',
+    );
+  }
+}
+
+/**
+ * Mengirim perubahan satu driver (status online dan/atau posisi) lalu menyegarkan daftarnya.
+ * Mengembalikan `true` hanya kalau server menerimanya — pemanggil memakai itu untuk memutuskan
+ * apakah pesan sukses layak dicatat di log.
+ */
+async function updateFleetDriver(
+  driverId: string,
+  body: Record<string, unknown>,
+): Promise<boolean> {
+  if (fleetBusyId.value) return false;
+  fleetBusyId.value = driverId;
+
+  try {
+    await request(`/api/v1/admin/simulation/drivers/${driverId}`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+    await refreshOptions();
+    // Posisi/status online berubah → siapa yang bisa mengambil pesanan juga bisa berubah.
+    await refreshEligibleDrivers();
+    return true;
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : 'Gagal memperbarui driver.';
+    log(errorMessage.value, 'error');
+    return false;
+  } finally {
+    fleetBusyId.value = null;
+  }
+}
+
+function startFleetPick(driverId: string) {
+  fleetPickDriverId.value = driverId;
+  pickMode.value = 'fleet';
+}
+
+function cancelFleetPick() {
+  fleetPickDriverId.value = null;
+  pickMode.value = null;
+}
+
+/** Klik marker driver di peta = pilih dia sebagai sasaran titik lokasi berikutnya. */
+function onFleetDriverClick(driverId: string) {
+  startFleetPick(driverId);
+}
+
+async function toggleDriverOnline(driver: SimulationDriverOptionDTO, next: boolean) {
+  const ok = await updateFleetDriver(driver.id, { is_online: next });
+  if (ok)
+    log(`${driver.name} (${driver.plate_number}) → ${next ? 'online' : 'offline'}.`, 'action');
+}
+
+async function onMapPick(position: LatLng) {
   if (pickMode.value === 'pickup') {
     form.pickupLat = position.lat;
     form.pickupLng = position.lng;
@@ -1067,17 +1289,54 @@ function onMapPick(position: LatLng) {
   } else if (pickMode.value === 'driver') {
     driverChoice.lat = position.lat;
     driverChoice.lng = position.lng;
+  } else if (pickMode.value === 'fleet' && fleetPickDriverId.value) {
+    const target = fleetPickDriverId.value;
+    const name = options.value?.drivers.find((driver) => driver.id === target)?.name ?? 'Driver';
+
+    pickMode.value = null;
+
+    const ok = await updateFleetDriver(target, { position });
+    if (ok) {
+      log(
+        `Lokasi ${name} ditetapkan ke ${position.lat.toFixed(5)}, ${position.lng.toFixed(5)}.`,
+        'action',
+      );
+    }
+    return;
   }
 
   pickMode.value = null;
 }
 
 onMounted(async () => {
+  // Kecepatan simulasi tersimpan per perangkat di browser; ini setelan tampilan, bukan data
+  // yang perlu ikut di audit atau dibagi ke staf lain. Dibaca saat mount (bukan saat setup)
+  // supaya island yang dirender tanpa `window` tidak menyentuh localStorage.
+  try {
+    const stored = window.localStorage.getItem(SPEED_STORAGE_KEY);
+    if (stored !== null) speedMps.value = clampSimulationSpeedMps(Number.parseInt(stored, 10));
+  } catch {
+    // localStorage bisa diblokir (mode privat); kecepatan bawaan tetap dipakai.
+  }
+
   // Opsi (penumpang/driver) dan permintaan masuk dari aplikasi penumpang dimuat bersamaan:
   // keduanya dibutuhkan sebelum langkah 1 bisa dikerjakan. Setelahnya kanal feed yang
   // menjaga daftar permintaan tetap segar — tidak ada timer yang memanggil server.
   await Promise.all([loadOptions(), loadRequests()]);
   void connectRequestsFeed();
+});
+
+// Setiap perubahan kecepatan langsung disimpan, dan nilainya selalu dijepit ke rentang sah —
+// jadi mengetik angka aneh di form tidak bisa membuat driver melesat di luar batas.
+watch(speedMps, (value) => {
+  const clamped = clampSimulationSpeedMps(Number(value));
+  if (clamped !== value) speedMps.value = clamped;
+
+  try {
+    window.localStorage.setItem(SPEED_STORAGE_KEY, String(clamped));
+  } catch {
+    // Tanpa localStorage pun simulasi tetap berjalan; hanya tidak diingat antar-muat.
+  }
 });
 
 onBeforeUnmount(() => {
@@ -1096,11 +1355,13 @@ onBeforeUnmount(() => {
         :route-points="routePoints"
         :route-key="routeKey"
         :driver="driverMarker"
+        :drivers="fleetMapDrivers"
         :pickup="order ? { lat: order.pickup.lat, lng: order.pickup.lng } : null"
         :drop="order ? { lat: order.drop.lat, lng: order.drop.lng } : null"
         :center="options?.default_center ?? { lat: -6.9175, lng: 107.6191 }"
         :pick-mode="pickMode"
         @pick="onMapPick"
+        @driver-click="onFleetDriverClick"
       />
 
       <div class="flex flex-wrap items-center gap-2">
@@ -1125,7 +1386,7 @@ onBeforeUnmount(() => {
         </span>
       </div>
 
-      <div v-if="canMove" class="flex flex-wrap items-center gap-2 rounded-lg border bg-card p-3">
+      <div v-if="canMove" class="flex flex-wrap items-center gap-3 rounded-lg border bg-card p-3">
         <Button v-if="!running" size="sm" :disabled="busy" @click="startEngine">
           <Play />
           {{ traveled > 0 ? 'Lanjutkan pergerakan' : 'Mulai pergerakan' }}
@@ -1135,11 +1396,23 @@ onBeforeUnmount(() => {
           Jeda
         </Button>
 
+        <label class="flex items-center gap-1.5 text-xs text-muted-foreground">
+          Kecepatan
+          <Input
+            v-model.number="speedMps"
+            type="number"
+            :min="SIMULATION_SPEED_MIN_MPS"
+            :max="SIMULATION_SPEED_MAX_MPS"
+            class="h-8 w-20"
+            aria-label="Kecepatan simulasi (meter per detik)"
+          />
+          m/detik
+        </label>
+
         <span class="text-xs text-muted-foreground">
-          Otomatis {{ SIMULATION_SPEED_MPS }} meter/detik, digerakkan di browser. Posisi dilaporkan
-          ke server tiap {{ SIMULATION_REPORT_MS / 1000 }} detik. Dianggap tiba
-          pada sisa ≤ {{ SIMULATION_ARRIVAL_METERS }} meter — di titik itu saja posisi dikirim
-          ke server (yang mengubah status order), bukan tiap detik.
+          Digerakkan di browser, tersimpan di perangkat ini. Posisi dilaporkan ke server tiap
+          {{ SIMULATION_REPORT_MS / 1000 }} detik. Dianggap tiba pada sisa ≤
+          {{ SIMULATION_ARRIVAL_METERS }} meter.
         </span>
       </div>
 
@@ -1168,8 +1441,8 @@ onBeforeUnmount(() => {
             v-else-if="messages.length === 0"
             class="rounded-md border border-dashed px-3 py-4 text-center text-xs text-muted-foreground"
           >
-            Belum ada pesan. Begitu driver di-ACC, sapaan otomatisnya muncul di sini — dan
-            balasan penumpang datang lewat kanal realtime, bukan hasil penyegaran berkala.
+            Belum ada pesan. Begitu driver di-ACC, sapaan otomatisnya muncul di sini — dan balasan
+            penumpang datang lewat kanal realtime, bukan hasil penyegaran berkala.
           </p>
 
           <div
@@ -1287,6 +1560,117 @@ onBeforeUnmount(() => {
 
     <!-- Panel langkah -->
     <section class="space-y-4">
+      <!-- Armada: semua driver beserta radius & kontrol online/lokasi -->
+      <div class="space-y-3 rounded-lg border bg-card p-3">
+        <div class="flex items-center justify-between gap-2">
+          <h2 class="text-sm font-semibold">Armada driver</h2>
+          <span class="text-xs text-muted-foreground">
+            radius {{ ((options?.offer_radius_meters ?? 0) / 1000).toFixed(1) }} km
+          </span>
+        </div>
+        <p class="text-xs text-muted-foreground">
+          Semua driver aktif tampil di peta beserta lingkaran jangkauannya (radius dari pengaturan
+          dashboard). Klik “Lokasi” lalu klik peta untuk memindahkan driver; “Online”/“Offline”
+          mengubah kesiapannya menerima order. Perubahan ini memakai jalur yang sama dengan aplikasi
+          driver, jadi driver yang dinyalakan di sini benar-benar ikut penawaran order.
+        </p>
+
+        <!-- Begitu ada pesanan masuk, tandai siapa saja yang bisa mengambilnya (dihitung
+             server dengan aturan penerimaan order yang sama). -->
+        <p
+          v-if="eligibleDrivers"
+          class="rounded-md border px-2.5 py-1.5 text-xs"
+          :class="
+            eligibleCount > 0
+              ? 'border-emerald-500/40 bg-emerald-500/5 text-emerald-700'
+              : 'border-destructive/40 bg-destructive/10 text-destructive'
+          "
+        >
+          Pesanan <span class="font-mono">{{ order?.code }}</span
+          >: {{ eligibleCount }} dari {{ eligibleDrivers.length }} driver bisa mengambil.
+        </p>
+
+        <p
+          v-if="fleetPickDriverId"
+          class="flex items-center justify-between gap-2 rounded-md border border-primary/40 bg-primary/5 px-2.5 py-1.5 text-xs"
+        >
+          <span>
+            Klik peta untuk menetapkan lokasi
+            {{
+              options?.drivers.find((driver) => driver.id === fleetPickDriverId)?.name ?? 'driver'
+            }}.
+          </span>
+          <button type="button" class="font-medium underline" @click="cancelFleetPick">
+            Batal
+          </button>
+        </p>
+
+        <p
+          v-if="(options?.drivers?.length ?? 0) === 0"
+          class="rounded-md border border-dashed px-3 py-4 text-center text-xs text-muted-foreground"
+        >
+          Belum ada driver aktif. Aktifkan driver lebih dulu dari halaman Driver.
+        </p>
+
+        <ul v-else class="max-h-64 space-y-1.5 overflow-y-auto pr-1">
+          <li
+            v-for="row in fleetRows"
+            :key="row.driver.id"
+            class="flex items-center justify-between gap-2 rounded-md border px-2.5 py-1.5 text-xs"
+            :class="{
+              'border-primary bg-primary/5': row.driver.id === fleetPickDriverId,
+              'border-emerald-500/40': row.eligibility?.eligible,
+            }"
+          >
+            <div class="min-w-0">
+              <p class="truncate font-medium">
+                {{ row.driver.name }}
+                <span class="font-mono text-muted-foreground">{{ row.driver.plate_number }}</span>
+              </p>
+              <p class="text-muted-foreground">
+                <span :class="row.driver.is_online ? 'text-emerald-600' : ''">
+                  {{ row.driver.is_online ? 'online' : 'offline' }}
+                </span>
+                ·
+                <template v-if="row.driver.last_lat !== null && row.driver.last_lng !== null">
+                  {{ row.driver.last_lat.toFixed(4) }}, {{ row.driver.last_lng.toFixed(4) }}
+                </template>
+                <template v-else>belum ada posisi</template>
+                · {{ formatRupiah(row.driver.balance) }}
+              </p>
+              <p
+                v-if="row.eligibility"
+                class="font-medium"
+                :class="row.eligibility.eligible ? 'text-emerald-600' : 'text-muted-foreground'"
+              >
+                {{ eligibilityLabel(row.eligibility) }}
+              </p>
+            </div>
+
+            <div class="flex shrink-0 items-center gap-1">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                :disabled="fleetBusyId === row.driver.id"
+                @click="startFleetPick(row.driver.id)"
+              >
+                Lokasi
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                :variant="row.driver.is_online ? 'outline' : 'default'"
+                :disabled="fleetBusyId === row.driver.id"
+                @click="toggleDriverOnline(row.driver, !row.driver.is_online)"
+              >
+                {{ row.driver.is_online ? 'Offline' : 'Online' }}
+              </Button>
+            </div>
+          </li>
+        </ul>
+      </div>
+
       <p
         v-if="errorMessage"
         role="alert"
@@ -1353,8 +1737,8 @@ onBeforeUnmount(() => {
               class="rounded-md border border-dashed px-3 py-5 text-center text-sm text-muted-foreground"
             >
               Belum ada permintaan yang menunggu. Pesan perjalanan dari
-              <strong>aplikasi penumpang</strong> di ponsel, lalu daftar ini terisi sendiri
-              lewat kanal realtime — tidak ada penyegaran berkala yang perlu ditunggu.
+              <strong>aplikasi penumpang</strong> di ponsel, lalu daftar ini terisi sendiri lewat
+              kanal realtime — tidak ada penyegaran berkala yang perlu ditunggu.
             </p>
 
             <ul v-else class="space-y-2">
@@ -1559,7 +1943,7 @@ onBeforeUnmount(() => {
               <option value="" disabled>Pilih driver</option>
               <option v-for="driver in options?.drivers ?? []" :key="driver.id" :value="driver.id">
                 {{ driver.name }} · {{ driver.plate_number }} · saldo
-                {{ formatRupiah(driver.balance) }}
+                {{ formatRupiah(driver.balance) }}{{ eligibilitySuffix(driver.id) }}
               </option>
             </select>
           </div>

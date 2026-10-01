@@ -1,6 +1,10 @@
 import { z } from 'zod';
 
-import { SERVICE_TYPES } from '@/types/orders';
+import {
+  DRIVER_OFFER_RADIUS_MAX_METERS,
+  DRIVER_OFFER_RADIUS_MIN_METERS,
+  SERVICE_TYPES,
+} from '@/types/orders';
 
 import { cursorQuerySchema, optionalQuery } from './orders';
 
@@ -18,5 +22,18 @@ export const fareConfigSchema = z.object({
   effective_from: z.coerce.date(),
 });
 
+/**
+ * Form pengaturan radius tawaran. Diisi dalam **km** (satuan yang dibaca operator), disimpan
+ * dalam **meter** (satuan yang dipakai seluruh API & perhitungan jarak).
+ */
+export const offerRadiusSchema = z.object({
+  radius_km: z.coerce
+    .number()
+    .min(DRIVER_OFFER_RADIUS_MIN_METERS / 1000, 'Radius minimal 1 km.')
+    .max(DRIVER_OFFER_RADIUS_MAX_METERS / 1000, 'Radius maksimal 20 km.')
+    .transform((km) => Math.round(km * 1000)),
+});
+
 export type AuditLogQuery = z.infer<typeof auditLogQuerySchema>;
 export type FareConfigBody = z.infer<typeof fareConfigSchema>;
+export type OfferRadiusBody = z.infer<typeof offerRadiusSchema>;

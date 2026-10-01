@@ -34,6 +34,23 @@ describe('RBAC staff', () => {
     expect(hasPermission('support', 'refund:approve')).toBe(false);
   });
 
+  it('ops boleh melihat top up driver tetapi tidak mengubah statusnya', () => {
+    // Ops yang menerima keluhan "sudah bayar tapi saldo tidak masuk", jadi harus bisa melihat.
+    // Yang mengubah uang tetap finance.
+    expect(hasPermission('ops', 'topup:read')).toBe(true);
+    expect(hasPermission('ops', 'topup:manage')).toBe(false);
+  });
+
+  it('finance boleh menyinkronkan top up driver', () => {
+    expect(hasPermission('finance', 'topup:read')).toBe(true);
+    expect(hasPermission('finance', 'topup:manage')).toBe(true);
+  });
+
+  it('support tidak melihat halaman top up sama sekali', () => {
+    expect(hasPermission('support', 'topup:read')).toBe(false);
+    expect(hasPermission('support', 'topup:manage')).toBe(false);
+  });
+
   it('menolak izin dengan error 403', () => {
     expect(() => assertPermission('support', 'refund:approve')).toThrow(AppError);
     try {

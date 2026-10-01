@@ -20,13 +20,43 @@ export const customerLoginSchema = z.object({
   password: z.string().min(1, 'Kata sandi wajib diisi.'),
 });
 
-/** Login aplikasi driver: telepon + password (pendaftaran dilakukan admin). */
+/** Login aplikasi driver: telepon + password. */
 export const driverLoginSchema = z.object({
   phone: z
     .string()
     .trim()
     .regex(/^(\+62|62|0)8[1-9][0-9]{6,11}$/, 'Nomor telepon Indonesia tidak valid.'),
   password: z.string().min(1, 'Kata sandi wajib diisi.'),
+});
+
+/**
+ * Pendaftaran mandiri driver dari aplikasi.
+ *
+ * Berbeda dari penumpang, driver tidak memakai email — masuknya dengan nomor telepon, jadi
+ * hanya nomor itu yang unik. Kendaraannya dipatok `motor`: aplikasi ini memang hanya melayani
+ * motor (§2 dokumen driver), jadi membiarkan pendaftar memilih mobil akan membuat akun yang
+ * tidak pernah bisa menerima satu order pun.
+ *
+ * Plat dinormalkan di klien (huruf besar, tanpa spasi) sebelum divalidasi, dan polanya
+ * longgar — yang penting bentuknya masuk akal, bukan plat mana pun yang valid di Samsat.
+ */
+export const registerDriverSchema = z.object({
+  name: z.string().trim().min(3, 'Nama minimal 3 karakter.').max(80),
+  phone: z
+    .string()
+    .trim()
+    .regex(/^(\+62|62|0)8[1-9][0-9]{6,11}$/, 'Nomor telepon Indonesia tidak valid.'),
+  password: passwordSchema,
+  vehicle_type: z.enum(['motor']),
+  plate_number: z
+    .string()
+    .trim()
+    .transform((value) => value.replace(/\s+/g, '').toUpperCase())
+    .pipe(
+      z
+        .string()
+        .regex(/^[A-Z]{1,2}[0-9]{1,4}[A-Z]{1,3}$/, 'Nomor polisi tidak valid (contoh: D 1234 ABC).'),
+    ),
 });
 
 export const refreshTokenSchema = z.object({
@@ -46,3 +76,4 @@ export const createStaffSchema = z.object({
 });
 
 export type RegisterCustomerBody = z.infer<typeof registerCustomerSchema>;
+export type RegisterDriverBody = z.infer<typeof registerDriverSchema>;

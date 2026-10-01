@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import {
+  BadgeDollarSign,
   LayoutDashboard,
   ScrollText,
   Settings,
@@ -32,6 +33,7 @@ const ICONS: Record<NavIcon, Component> = {
   customers: Users,
   vouchers: Ticket,
   payments: Wallet,
+  topups: BadgeDollarSign,
   settings: Settings,
   audit: ScrollText,
 };

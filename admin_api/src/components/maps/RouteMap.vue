@@ -13,6 +13,25 @@ interface LatLng {
   lng: number;
 }
 
+/**
+ * Satu driver di lapisan armada (halaman `/simulasi`).
+ *
+ * Terpisah dari `driver` (marker tunggal yang sedang digerakkan): lapisan ini boleh berisi
+ * banyak driver sekaligus, masing-masing dengan lingkaran radius tawarannya sendiri.
+ */
+interface MapDriver {
+  id: string;
+  lat: number;
+  lng: number;
+  /** Nama yang muncul di tooltip. */
+  label?: string;
+  isOnline?: boolean;
+  /** Radius jangkauan dalam meter; `null`/0 = tidak digambar. */
+  radiusMeters?: number | null;
+  /** Sedang dipilih di daftar armada — digambar dengan warna berbeda. */
+  selected?: boolean;
+}
+
 const props = defineProps<{
   /** Geometri rute yang sedang dipakai (null = belum ada rute). */
   routePoints?: LatLng[] | null;
@@ -24,12 +43,16 @@ const props = defineProps<{
   center: LatLng;
   /** Ikuti pergerakan driver (peta menggeser sendiri saat marker mendekati tepi). */
   follow?: boolean;
-  /** Mode pemilihan titik di peta: `pickup` / `drop` / `driver`. */
+  /** Mode pemilihan titik di peta: `pickup` / `drop` / `driver` / `fleet`. */
   pickMode?: string | null;
+  /** Lapisan armada: semua driver beserta lingkaran radius tawarannya. */
+  drivers?: MapDriver[] | null;
 }>();
 
 const emit = defineEmits<{
   pick: [position: { lat: number; lng: number }];
+  /** Sebuah marker driver di lapisan armada diklik. */
+  driverClick: [id: string];
 }>();
 
 const container = ref<HTMLDivElement | null>(null);
@@ -59,6 +82,112 @@ let dropMarker: import('leaflet').CircleMarker | null = null;
 let drawnRouteKey: string | null = null;
 
 const DRIVER_ICON_HTML = `<div style="width:34px;height:34px;border-radius:9999px;background:#2563eb;border:3px solid #ffffff;box-shadow:0 2px 8px rgba(15,23,42,.4);display:flex;align-items:center;justify-content:center;font-size:17px;line-height:1">🛵</div>`;
+
+/** Warna lapisan armada: dipilih > online > offline. */
+const FLEET_SELECTED_COLOR = '#2563eb';
+const FLEET_ONLINE_COLOR = '#16a34a';
+const FLEET_OFFLINE_COLOR = '#64748b';
+
+let fleetLayer: import('leaflet').LayerGroup | null = null;
+/** Marker + lingkaran radius per id driver, dibedakan agar bisa digeser tanpa dibuat ulang. */
+const fleetEntries = new Map<
+  string,
+  { marker: import('leaflet').Marker; circle: import('leaflet').Circle | null }
+>();
+
+function fleetColor(driver: MapDriver): string {
+  if (driver.selected) return FLEET_SELECTED_COLOR;
+  return driver.isOnline ? FLEET_ONLINE_COLOR : FLEET_OFFLINE_COLOR;
+}
+
+function driverFleetIcon(driver: MapDriver): import('leaflet').DivIcon | null {
+  if (!L) return null;
+
+  const color = fleetColor(driver);
+
+  return L.divIcon({
+    className: '',
+    html: `<div style="width:26px;height:26px;border-radius:9999px;background:${color};border:3px solid #ffffff;box-shadow:0 2px 6px rgba(15,23,42,.4);display:flex;align-items:center;justify-content:center;font-size:13px;line-height:1">🛵</div>`,
+    iconSize: [26, 26],
+    iconAnchor: [13, 13],
+  });
+}
+
+/**
+ * Menggambar ulang lapisan armada dari data terbaru.
+ *
+ * Marker & lingkaran digeser/diperbarui, bukan dibuat ulang, supaya tidak berkedip; hanya
+ * driver yang benar-benar hilang dari daftar yang dibuang. Radiusnya datang dari data
+ * (pengaturan dashboard) — peta tidak menghitung jangkauan sendiri.
+ */
+function drawFleet(drivers: MapDriver[] | null) {
+  if (!L || !map) return;
+  if (!fleetLayer) fleetLayer = L.layerGroup().addTo(map);
+
+  const list = drivers ?? [];
+  const present = new Set(list.map((driver) => driver.id));
+
+  for (const [id, entry] of fleetEntries) {
+    if (present.has(id)) continue;
+    entry.marker.remove();
+    entry.circle?.remove();
+    fleetEntries.delete(id);
+  }
+
+  for (const driver of list) {
+    const latlng: [number, number] = [driver.lat, driver.lng];
+    const icon = driverFleetIcon(driver);
+    let entry = fleetEntries.get(driver.id);
+
+    if (!entry) {
+      const marker = L.marker(latlng, {
+        icon: icon ?? undefined,
+        zIndexOffset: 300,
+        keyboard: false,
+        // Klik marker tidak boleh ikut terhitung sebagai klik peta — kalau tidak,
+        // memilih driver langsung "memindahkannya" ke titiknya sendiri.
+        bubblingMouseEvents: false,
+      });
+      marker.on('click', () => emit('driverClick', driver.id));
+      marker.addTo(fleetLayer);
+      entry = { marker, circle: null };
+      fleetEntries.set(driver.id, entry);
+    } else {
+      entry.marker.setLatLng(latlng);
+      if (icon) entry.marker.setIcon(icon);
+    }
+
+    const radius = driver.radiusMeters ?? 0;
+    const color = fleetColor(driver);
+
+    if (radius > 0) {
+      if (entry.circle) {
+        entry.circle.setLatLng(latlng);
+        entry.circle.setRadius(radius);
+        entry.circle.setStyle({ color, fillColor: color });
+      } else {
+        entry.circle = L.circle(latlng, {
+          radius,
+          color,
+          weight: 1,
+          opacity: 0.5,
+          fillColor: color,
+          fillOpacity: 0.07,
+        }).addTo(fleetLayer);
+      }
+    } else if (entry.circle) {
+      entry.circle.remove();
+      entry.circle = null;
+    }
+
+    entry.marker.bindTooltip(
+      `${driver.label ?? 'Driver'} · ${driver.isOnline ? 'online' : 'offline'}${
+        radius > 0 ? ` · radius ${(radius / 1000).toFixed(1)} km` : ''
+      }`,
+      { direction: 'top', offset: [0, -10] },
+    );
+  }
+}
 
 function setPoint(kind: 'pickup' | 'drop', position: LatLng | null) {
   if (!L || !map) return;
@@ -188,6 +317,7 @@ onMounted(async () => {
   setDriver(props.driver ?? null);
   drawnRouteKey = props.routeKey ?? null;
   drawRoute(props.routePoints ?? null);
+  drawFleet(props.drivers ?? null);
 });
 
 watch(
@@ -219,6 +349,12 @@ watch(
   { deep: true },
 );
 
+watch(
+  () => props.drivers,
+  (value) => drawFleet(value ?? null),
+  { deep: true },
+);
+
 function retryTiles() {
   tileError.value = false;
   tiles?.redraw();
@@ -232,6 +368,8 @@ onBeforeUnmount(() => {
   driverMarker = null;
   pickupMarker = null;
   dropMarker = null;
+  fleetLayer = null;
+  fleetEntries.clear();
 });
 </script>
 
@@ -266,7 +404,9 @@ onBeforeUnmount(() => {
           ? 'titik jemput'
           : pickMode === 'drop'
             ? 'titik tujuan'
-            : 'titik awal driver'
+            : pickMode === 'fleet'
+              ? 'lokasi driver'
+              : 'titik awal driver'
       }}
     </p>
 

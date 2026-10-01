@@ -7,6 +7,7 @@ import { parseWithSchema, readSearchParams } from '@/lib/http/validate';
 import { driverAvailableOrdersQuerySchema } from '@/schemas/drivers';
 import { getDriverById } from '@/server/driver.service';
 import { listAvailableOrdersForDriver } from '@/server/order.service';
+import { getOfferRadiusMeters } from '@/server/settings.service';
 
 export const prerender = false;
 
@@ -33,10 +34,14 @@ export const GET: APIRoute = async ({ request, url }) => {
     throw conflict('DRIVER_NOT_ACTIVE', 'Akun driver belum aktif sehingga belum bisa menerima order.');
   }
 
+  // Klien tidak perlu (dan tidak boleh) memegang angka radius: kalau tidak dikirim, server
+  // memakai pengaturan dashboard yang sedang berlaku.
+  const radiusMeters = input.radius_meters ?? (await getOfferRadiusMeters());
+
   const page = await listAvailableOrdersForDriver({
     lat: input.lat,
     lng: input.lng,
-    radiusMeters: input.radius_meters,
+    radiusMeters,
     limit: input.limit,
   });
 

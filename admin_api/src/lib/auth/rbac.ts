@@ -7,8 +7,20 @@ const PERMISSIONS: Record<StaffRole, readonly string[]> = {
   admin: ['*'],
   // 'simulation:run' terpisah dari 'order:*' karena halaman simulasi menjalankan
   // perjalanan lengkap (termasuk menggerakkan driver) atas nama penumpang & driver.
-  ops: ['order:*', 'driver:*', 'voucher:*', 'user:read', 'user:block', 'simulation:run'],
-  finance: ['payment:*', 'order:read', 'refund:approve'],
+  // ops dapat 'topup:read' saja: mereka menerima keluhan driver, tapi uang tetap milik finance.
+  ops: [
+    'order:*',
+    'driver:*',
+    'voucher:*',
+    'user:read',
+    'user:block',
+    'simulation:run',
+    'topup:read',
+    // Radius tawaran boleh dibaca ops (mereka yang menerima keluhan driver), tetapi
+    // hanya admin yang boleh mengubahnya karena angkanya berlaku untuk semua driver.
+    'settings:read',
+  ],
+  finance: ['payment:*', 'topup:*', 'order:read', 'refund:approve'],
   support: ['order:read', 'order:note', 'user:read'],
 };
 

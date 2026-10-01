@@ -43,6 +43,34 @@
       "when": 1790728401062,
       "tag": "0005_chemical_mordo",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1790780682128,
+      "tag": "0006_sturdy_firebrand",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1790784794216,
+      "tag": "0007_wooden_mac_gargan",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1790816701948,
+      "tag": "0008_clammy_invisible_woman",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1790822937158,
+      "tag": "0009_messy_magus",
+      "breakpoints": true
     }
   ]
 }

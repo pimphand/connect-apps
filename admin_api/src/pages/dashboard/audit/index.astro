@@ -41,7 +41,7 @@ if (parsed.success) {
 <DashboardLayout title="Audit log">
   <PageHeader
     title="Audit log"
-    description="Semua aksi mutasi oleh staff. Isinya hanya bisa dibaca, tidak bisa diubah atau dihapus."
+    description="Semua perubahan yang dilakukan staff. Hanya bisa dibaca."
   />
 
   <form method="get" class="grid gap-3 rounded-lg border bg-card p-3 sm:grid-cols-3">
@@ -87,7 +87,7 @@ if (parsed.success) {
     ) : logs && logs.items.length === 0 ? (
       <EmptyState
         title="Belum ada catatan audit dengan filter ini"
-        description="Catatan muncul setiap kali staff mengubah order, driver, penumpang, voucher, atau tarif."
+        description="Catatan baru muncul setiap kali staff mengubah data."
         actionLabel="Reset filter"
         actionHref="/dashboard/audit"
       />

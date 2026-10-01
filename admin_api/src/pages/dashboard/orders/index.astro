@@ -1,4 +1,5 @@
 ---
+import DetailLink from '@/components/dashboard/DetailLink.astro';
 import EmptyState from '@/components/dashboard/EmptyState.astro';
 import ErrorState from '@/components/dashboard/ErrorState.astro';
 import FlashMessage from '@/components/dashboard/FlashMessage.astro';
@@ -63,7 +64,7 @@ function buildPageHref(cursor: string | null): string {
 <DashboardLayout title="Order">
   <PageHeader
     title="Order"
-    description="Semua order penumpang, terbaru di atas. Filter tersimpan di URL sehingga bisa dibagikan ke rekan tim."
+    description="Semua order penumpang, terbaru di atas."
   />
 
   <FlashMessage />
@@ -151,7 +152,7 @@ function buildPageHref(cursor: string | null): string {
         title={hasActiveFilter ? 'Belum ada order dengan filter ini' : 'Belum ada order sama sekali'}
         description={
           hasActiveFilter
-            ? 'Coba longgarkan rentang tanggal atau hapus sebagian filter.'
+            ? 'Longgarkan rentang tanggal atau hapus sebagian filter.'
             : 'Order baru dari aplikasi penumpang akan muncul di sini.'
         }
         actionLabel={hasActiveFilter ? 'Reset filter' : undefined}
@@ -172,6 +173,7 @@ function buildPageHref(cursor: string | null): string {
                 <th scope="col" class="px-3 py-2 text-right font-medium">Jarak</th>
                 <th scope="col" class="px-3 py-2 text-right font-medium">Total</th>
                 <th scope="col" class="px-3 py-2 font-medium">Dibuat</th>
+                <th scope="col" class="px-3 py-2 font-medium">Aksi</th>
               </tr>
             </thead>
             <tbody>
@@ -191,6 +193,12 @@ function buildPageHref(cursor: string | null): string {
                   </td>
                   <td class="px-3 py-2 text-right tabular-nums">{formatRupiah(order.total)}</td>
                   <td class="px-3 py-2 text-muted-foreground">{formatAppDateTime(new Date(order.created_at))}</td>
+                  <td class="px-3 py-2">
+                    <DetailLink
+                      href={`/dashboard/orders/${order.id}`}
+                      ariaLabel={`Detail order ${order.code}`}
+                    />
+                  </td>
                 </tr>
               ))}
             </tbody>

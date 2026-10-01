@@ -47,7 +47,7 @@ const now = new Date();
 <DashboardLayout title="Voucher">
   <PageHeader
     title="Voucher"
-    description="Kode diskon yang bisa dipakai penumpang. Kuota dan masa berlaku dicek di server setiap kali order dibuat."
+    description="Kode diskon yang bisa dipakai penumpang."
   />
 
   <FlashMessage />
@@ -88,7 +88,7 @@ const now = new Date();
     ) : vouchers && vouchers.items.length === 0 ? (
       <EmptyState
         title="Belum ada voucher"
-        description="Buat voucher pertama untuk mendorong penumpang mencoba layanan ini."
+        description="Buat voucher pertama."
       />
     ) : vouchers ? (
       <div class="overflow-x-auto rounded-lg border">

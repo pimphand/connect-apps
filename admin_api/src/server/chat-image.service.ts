@@ -1,4 +1,3 @@
-import { env } from '@/env';
 import { businessError, AppError } from '@/lib/http/errors';
 import {
   CHAT_IMAGE_MAX_DIMENSION,
@@ -9,63 +8,19 @@ import {
 import type { ChatMessageImageDTO } from '@/types/chat';
 
 import type { OrderMessageRow } from './dto';
+import {
+  deleteImageObject,
+  imagesBucket,
+  publicImageBaseUrl,
+  readImageObject,
+} from './image-bucket.service';
 
 /**
  * Penyimpanan gambar chat di R2 (lihat docs/chat_api.md).
  *
- * Kenapa R2 dan bukan database: gambar chat adalah data besar yang ditulis sekali lalu dibaca
- * berulang, dan R2 menyajikannya lewat CDN tanpa membebani Worker maupun koneksi database —
- * sedangkan Postgres (Supabase) akan ikut membengkak hanya karena lampiran percakapan.
- *
- * Binding `CHAT_IMAGES` diambil **dinamis**, sama seperti binding Durable Object di
- * `realtime/publish.ts`: modul ini ikut dirantai oleh kode yang juga dipakai di luar Worker
- * (skrip `db:seed`, unit test), dan di runtime Node `cloudflare:workers` tidak ada — import
- * statis akan mematahkan skrip itu.
+ * Akses bucketnya sendiri ada di `image-bucket.service.ts` — dipakai bersama aset driver.
+ * Yang khusus di sini hanya penamaan kunci dan bentuk URL-nya.
  */
-
-/** Binding Cloudflare yang dibutuhkan modul ini. */
-export interface ChatImageRuntimeEnv {
-  CHAT_IMAGES?: R2Bucket | undefined;
-}
-
-/** Bentuk minimal permukaan R2Bucket yang dipakai — cukup untuk put/get/delete. */
-export interface ChatImageBucket {
-  put(
-    key: string,
-    value: ArrayBuffer | Uint8Array,
-    options?: { httpMetadata?: { contentType?: string; cacheControl?: string } },
-  ): Promise<unknown>;
-  get(key: string): Promise<{ body: ReadableStream; size: number } | null>;
-  delete(key: string): Promise<void>;
-}
-
-let cached: ChatImageBucket | null | undefined;
-
-async function imagesBucket(): Promise<ChatImageBucket | null> {
-  if (cached !== undefined) return cached;
-
-  try {
-    const { env: cloudflareEnv } = await import('cloudflare:workers');
-    cached = (cloudflareEnv as ChatImageRuntimeEnv).CHAT_IMAGES ?? null;
-  } catch {
-    cached = null;
-  }
-
-  return cached;
-}
-
-/**
- * Alamat publik bucket, kalau dikonfigurasi (`CHAT_IMAGE_PUBLIC_BASE_URL`).
- *
- * Kosong berarti gambar disajikan **lewat Worker** (`GET /orders/{id}/messages/{id}/image`).
- * Itu keadaan dev: `wrangler dev` menyimpan objek R2 secara lokal, sehingga alamat publik
- * bucket produksi tidak akan menemukan apa-apa. Produksi mengisi variabel ini, jadi penumpang
- * dan driver langsung dilayani CDN dan Worker-nya tidak ikut bekerja saat gambar dibuka.
- */
-function publicBaseUrl(): string | null {
-  const base = env.CHAT_IMAGE_PUBLIC_BASE_URL?.trim();
-  return base ? base.replace(/\/+$/, '') : null;
-}
 
 /**
  * Bentuk URL-nya dipisah dari pembacaan env supaya dua cabangnya bisa diuji tanpa
@@ -83,7 +38,7 @@ export function chatImageUrlFor(
 
 /** URL gambar untuk dikirim ke klien — satu tempat yang tahu soal perbedaan dev/produksi itu. */
 export function chatImageUrl(input: { orderId: string; messageId: string; key: string }): string {
-  return chatImageUrlFor(publicBaseUrl(), input);
+  return chatImageUrlFor(publicImageBaseUrl(), input);
 }
 
 /** Gambar yang menempel pada satu baris pesan, atau null untuk pesan teks biasa. */
@@ -168,19 +123,10 @@ export async function readChatImage(key: string): Promise<{
   body: ReadableStream;
   size: number;
 } | null> {
-  const bucket = await imagesBucket();
-  if (!bucket) return null;
-
-  return await bucket.get(key);
+  return readImageObject(key);
 }
 
 /** Menghapus objek yang barisnya gagal disimpan, supaya tidak menumpuk tanpa rujukan. */
 export async function discardChatImage(key: string): Promise<void> {
-  const bucket = await imagesBucket();
-
-  try {
-    await bucket?.delete(key);
-  } catch {
-    // Objek yatim lebih baik daripada kegagalan yang menutupi kegagalan aslinya.
-  }
+  return deleteImageObject(key);
 }

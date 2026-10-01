@@ -197,6 +197,76 @@ function phoneCandidates(value: string): string[] {
   return [...new Set([raw, local, e164])];
 }
 
+export interface RegisterDriverInput {
+  name: string;
+  phone: string;
+  password: string;
+  vehicleType: string;
+  plateNumber: string;
+  ip: string;
+}
+
+/**
+ * Pendaftaran mandiri driver dari aplikasi (`POST /api/v1/driver/auth/register`).
+ *
+ * Akun lahir berstatus `pending`: dokumennya belum ada, jadi tidak ada yang boleh ia lakukan
+ * selain masuk dan mengunggah KTP/SIM/STNK. Sesi tetap diberikan supaya aplikasi bisa
+ * membawa driver langsung ke layar unggah dokumen, bukan menyuruhnya masuk lagi dengan akun
+ * yang baru saja ia buat.
+ *
+ * Nomor telepon disimpan ternormalisasi (`08xx`) dan dicek lewat kandidat format, karena
+ * `+62`/`62`/`0` untuk nomor yang sama harus dianggap sudah terdaftar.
+ */
+export async function registerDriver(input: RegisterDriverInput): Promise<DriverSession> {
+  await enforceRateLimit({
+    bucket: `auth:driver-register:ip:${input.ip}`,
+    limit: 10,
+    windowSeconds: 60,
+  });
+
+  const phone = normalizeIndonesianPhone(input.phone);
+
+  const [phoneTaken] = await db
+    .select({ id: drivers.id })
+    .from(drivers)
+    .where(inArray(drivers.phone, phoneCandidates(phone)))
+    .limit(1);
+  if (phoneTaken) {
+    throw conflict('PHONE_TAKEN', 'Nomor telepon ini sudah terdaftar. Masuk dengan nomor tersebut.');
+  }
+
+  const passwordHash = await hashPassword(input.password);
+
+  const [created] = await db
+    .insert(drivers)
+    .values({
+      id: randomUUID(),
+      name: input.name.trim(),
+      phone,
+      passwordHash,
+      vehicleType: input.vehicleType,
+      plateNumber: input.plateNumber,
+      status: 'pending',
+    })
+    .returning();
+
+  if (!created) {
+    throw businessError('REGISTER_FAILED', 'Pendaftaran gagal. Coba lagi sebentar lagi.');
+  }
+
+  const [accessToken, refreshToken] = await Promise.all([
+    signAccessToken({ subjectId: created.id, role: 'driver' }),
+    issueRefreshToken('driver', created.id),
+  ]);
+
+  return {
+    driver: toDriverDTO(created),
+    access_token: accessToken,
+    refresh_token: refreshToken,
+    expires_in: ACCESS_TOKEN_TTL_SECONDS,
+  };
+}
+
 /**
  * Login aplikasi driver (telepon + password, realm `connect-driver`).
  * `status: 'pending'` tetap boleh masuk supaya aplikasi bisa menampilkan layar

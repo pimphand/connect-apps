@@ -29,6 +29,12 @@ export const drivers = pgTable(
     passwordHash: text('password_hash'),
     vehicleType: text('vehicle_type').notNull(),
     plateNumber: text('plate_number').notNull(),
+    /**
+     * Foto profil driver di R2. Disimpan sebagai **kunci objek**, bukan URL penuh: alamat
+     * publiknya tergantung konfigurasi bucket (`CHAT_IMAGE_PUBLIC_BASE_URL`), dan kunci yang
+     * tersimpan membuat bucket boleh dipindah atau alamatnya berubah tanpa memigrasi baris.
+     */
+    photoKey: text('photo_key'),
     status: driverStatus('status').notNull().default('pending'),
     isOnline: boolean('is_online').notNull().default(false),
     lastLat: doublePrecision('last_lat'),
@@ -52,6 +58,15 @@ export const driverDocuments = pgTable(
       .notNull()
       .references(() => drivers.id, { onDelete: 'cascade' }),
     kind: driverDocumentKind('kind').notNull(),
+    /**
+     * Kunci objek di R2 (atau URL bebas untuk baris lama yang diisi staf).
+     *
+     * **Sengaja kunci, bukan URL publik.** Isinya KTP/SIM/STNK — kalau ditaruh di alamat publik
+     * bucket, siapa pun yang pernah melihat tautannya bisa membuka identitas driver, dan
+     * tautan seperti itu tidak pernah kedaluwarsa. Karena itu berkasnya disajikan lewat Worker
+     * setelah hak akses diperiksa (`/api/v1/driver/me/documents/{kind}/file` untuk pemiliknya,
+     * `/api/v1/admin/drivers/{id}/documents/{kind}/file` untuk staf).
+     */
     fileUrl: text('file_url').notNull(),
     verifiedAt: timestamp('verified_at', { withTimezone: true }),
     verifiedBy: uuid('verified_by').references(() => staffUsers.id, { onDelete: 'set null' }),

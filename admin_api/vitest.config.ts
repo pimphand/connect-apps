@@ -19,6 +19,10 @@ const testEnv: Record<string, string> = {
   // Origin web yang diizinkan (lihat tests/unit/cors.test.ts): satu rapi, satu
   // sengaja ditulis dengan huruf besar untuk memverifikasi normalisasi casing.
   CORS_ALLOWED_ORIGINS: 'https://app.connect.id,HTTPS://STAGING.CONNECT.ID',
+  // Server key Midtrans khusus uji: dipakai menghitung & memeriksa tanda tangan notifikasi.
+  // Tidak ada request jaringan di unit test, jadi key ini tidak pernah keluar dari proses.
+  MIDTRANS_SERVER_KEY: 'SB-Mid-server-unitTestKey',
+  MIDTRANS_IS_PRODUCTION: 'false',
 };
 
 export default defineConfig({

@@ -23,7 +23,8 @@ let driver: Awaited<ReturnType<typeof getDriverDetail>> | null = null;
 let loadError: string | null = null;
 
 try {
-  driver = await getDriverDetail(driverId);
+  // asStaff: tautan dokumen harus mengarah ke jalur staf, bukan jalur pemilik.
+  driver = await getDriverDetail(driverId, { asStaff: true });
 } catch (error) {
   if (!isAppError(error)) throw error;
   loadError = error.message;
@@ -31,13 +32,17 @@ try {
 
 const canVerify = hasPermission(staff.role, 'driver:verify_document');
 const canSuspend = hasPermission(staff.role, 'driver:suspend');
+// Jalan pintas ke daftar top up driver yang sedang dibuka.
+const canReadTopUps = hasPermission(staff.role, 'topup:read');
 ---
 
 <DashboardLayout title={driver ? `Driver ${driver.name}` : 'Driver'}>
   <PageHeader
     title={driver ? driver.name : 'Detail driver'}
-    description="Periksa dokumen sebelum mengaktifkan driver. Setiap keputusan tercatat di audit log."
+    description="Periksa dokumen sebelum mengaktifkan driver."
     crumbs={[{ label: 'Driver', href: '/dashboard/drivers' }, ...(driver ? [{ label: driver.name }] : [])]}
+    actionLabel={driver && canReadTopUps ? 'Lihat top up' : undefined}
+    actionHref={driver && canReadTopUps ? `/dashboard/topups?driver_id=${driver.id}` : undefined}
   />
 
   <FlashMessage />
@@ -47,6 +52,30 @@ const canSuspend = hasPermission(staff.role, 'driver:suspend');
       <ErrorState message={loadError ?? 'Driver tidak ditemukan.'} retryHref="/dashboard/drivers" />
     ) : (
       <div class="space-y-6">
+        <section class="flex items-center gap-4 rounded-lg border bg-card p-4">
+          {
+            driver.photo_url ? (
+              <img
+                src={driver.photo_url}
+                alt={`Foto profil ${driver.name}`}
+                class="h-16 w-16 shrink-0 rounded-full border object-cover"
+              />
+            ) : (
+              <div class="flex h-16 w-16 shrink-0 items-center justify-center rounded-full border bg-muted text-muted-foreground">
+                <span class="text-lg font-semibold">
+                  {driver.name.slice(0, 1).toUpperCase()}
+                </span>
+              </div>
+            )
+          }
+          <div>
+            <p class="text-sm font-medium">{driver.name}</p>
+            <p class="text-xs text-muted-foreground">
+              {driver.photo_url ? 'Foto profil diperbarui driver' : 'Driver belum mengunggah foto profil'}
+            </p>
+          </div>
+        </section>
+
         <section class="grid gap-4 rounded-lg border bg-card p-4 sm:grid-cols-2 xl:grid-cols-4">
           <div>
             <p class="text-xs text-muted-foreground">Status</p>
@@ -106,13 +135,21 @@ const canSuspend = hasPermission(staff.role, 'driver:suspend');
                     </span>
                   </div>
 
+                  <a href={document.file_url} target="_blank" rel="noreferrer noopener">
+                    <img
+                      src={document.file_url}
+                      alt={`Berkas ${DOCUMENT_LABELS[document.kind] ?? document.kind}`}
+                      class="h-32 w-full rounded-md border bg-muted object-cover"
+                    />
+                  </a>
+
                   <a
                     class="block truncate text-xs text-muted-foreground underline-offset-4 hover:underline"
                     href={document.file_url}
                     target="_blank"
                     rel="noreferrer noopener"
                   >
-                    {document.file_url}
+                    Buka berkas ukuran penuh
                   </a>
 
                   {document.rejection_reason && (

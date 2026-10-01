@@ -29,7 +29,11 @@
     // menunjuk langsung ke bucket ini (dilayani CDN). Dikosongkan = disajikan lewat
     // endpoint Worker; itu yang dibutuhkan saat dev, karena binding R2-nya lokal.
     // Nilai ini bisa ditimpa per-mesin lewat .dev.vars (lihat docs/chat_api.md §9).
-    "CHAT_IMAGE_PUBLIC_BASE_URL": "https://pub-b53b6aab88414ab69d7892789173c6f5.r2.dev"
+    "CHAT_IMAGE_PUBLIC_BASE_URL": "https://pub-b53b6aab88414ab69d7892789173c6f5.r2.dev",
+    // Sandbox vs produksi untuk top up saldo driver. "true" memindahkan uang sungguhan,
+    // jadi bawaan produksi sengaja tetap `false` sampai sengaja diubah. Kunci rahasianya
+    // (MIDTRANS_SERVER_KEY, MIDTRANS_CLIENT_KEY) via `wrangler secret put`.
+    "MIDTRANS_IS_PRODUCTION": "false"
   },
   // Gambar chat: data besar tulis-sekali-baca-berulang, jadi tempatnya di R2 — bukan di
   // database, dan bukan di aset statis Worker yang ikut setiap deploy.

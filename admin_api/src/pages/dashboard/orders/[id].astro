@@ -128,7 +128,7 @@ function routeSummary(snapshot: Awaited<ReturnType<typeof getOrderRouteSnapshot>
 <DashboardLayout title={order ? `Order ${order.code}` : 'Order'}>
   <PageHeader
     title={order ? `Order ${order.code}` : 'Detail order'}
-    description="Peta rute, percakapan penumpang-driver, rincian tarif, riwayat status, dan catatan internal untuk penanganan oleh tim ops."
+    description="Rute, percakapan penumpang-driver, tarif, riwayat status, dan catatan internal."
     crumbs={[
       { label: 'Order', href: '/dashboard/orders' },
       ...(order ? [{ label: order.code }] : []),
@@ -325,7 +325,7 @@ function routeSummary(snapshot: Awaited<ReturnType<typeof getOrderRouteSnapshot>
           ) : !chat || chat.items.length === 0 ? (
             <EmptyState
               title="Belum ada percakapan"
-              description="Percakapan dibuka setelah order punya driver dan ditutup saat perjalanan selesai; riwayatnya tetap bisa dibaca di sini."
+              description="Percakapan penumpang dan driver untuk order ini."
             />
           ) : (
             <div class="space-y-2">
@@ -415,7 +415,7 @@ function routeSummary(snapshot: Awaited<ReturnType<typeof getOrderRouteSnapshot>
           {order.notes.length === 0 ? (
             <EmptyState
               title="Belum ada catatan internal"
-              description="Catatan membantu tim lain memahami penanganan order ini. Hanya staff yang bisa melihatnya."
+              description="Catatan internal. Hanya staff yang bisa melihat."
             />
           ) : (
             <ul class="space-y-2">

@@ -1,0 +1,36 @@
+---
+/**
+ * Tombol "Detail" untuk baris tabel. Dipakai bersama supaya daftar-daftar tetap seragam.
+ *
+ * `ariaLabel` wajib berisi konteks barisnya (mis. "Detail order ORD-1234"); kalau tidak,
+ * pembaca layar mengumumkan "Detail" berulang tanpa tahu milik siapa.
+ */
+interface Props {
+  href: string;
+  /** Konteks baris untuk pembaca layar, mis. "Detail order ORD-1234". */
+  ariaLabel: string;
+  label?: string;
+}
+
+const { href, ariaLabel, label = 'Detail' } = Astro.props;
+---
+
+<a
+  href={href}
+  aria-label={ariaLabel}
+  class="inline-flex h-8 items-center justify-center gap-1 rounded-md border border-input bg-background px-3 text-xs font-medium shadow-sm transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+>
+  {label}
+  <svg
+    aria-hidden="true"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    stroke-width="2"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+    class="size-3.5"
+  >
+    <path d="m9 18 6-6-6-6"></path>
+  </svg>
+</a>

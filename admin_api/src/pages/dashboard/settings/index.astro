@@ -10,6 +10,7 @@ import { isAppError } from '@/lib/http/errors';
 import { formatRupiah } from '@/lib/money';
 import { SERVICE_TYPE_LABELS } from '@/lib/order-status';
 import { listFareConfigs } from '@/server/fare.service';
+import { getOfferRadiusSetting } from '@/server/settings.service';
 import { SERVICE_TYPES } from '@/types/orders';
 
 export const prerender = false;
@@ -30,7 +31,18 @@ try {
 }
 
 const canEdit = hasPermission(staff.role, 'fare:update');
+const canManageOffer = hasPermission(staff.role, 'settings:update');
 const now = new Date();
+
+// Kartu radius berdiri sendiri: kalau pengaturannya belum ada (migrasi belum diterapkan),
+// halaman tarif tetap tampil apa adanya.
+let offerRadius: Awaited<ReturnType<typeof getOfferRadiusSetting>> | null = null;
+try {
+  offerRadius = await getOfferRadiusSetting();
+} catch (error) {
+  if (!isAppError(error)) throw error;
+  offerRadius = null;
+}
 
 // listFareConfigs mengurutkan per layanan dengan effective_from terbaru di atas,
 // jadi konfigurasi pertama yang sudah berlaku adalah yang sedang dipakai.
@@ -51,7 +63,7 @@ function configStatus(config: { id: string; service_type: string; effective_from
 <DashboardLayout title="Pengaturan tarif">
   <PageHeader
     title="Pengaturan tarif"
-    description="Tarif hanya dihitung di server memakai konfigurasi aktif. Menambah konfigurasi baru tidak mengubah perhitungan order lama."
+    description="Tarif dihitung di server dari konfigurasi aktif. Konfigurasi baru tidak mengubah order lama."
   />
 
   <FlashMessage />
@@ -62,7 +74,7 @@ function configStatus(config: { id: string; service_type: string; effective_from
     ) : configs && configs.length === 0 ? (
       <EmptyState
         title="Belum ada konfigurasi tarif"
-        description="Tanpa konfigurasi tarif, penumpang tidak bisa memesan. Tambahkan konfigurasi untuk setiap layanan."
+        description="Tanpa konfigurasi tarif, penumpang tidak bisa memesan."
       />
     ) : configs ? (
       <div class="overflow-x-auto rounded-lg border">
@@ -102,7 +114,7 @@ function configStatus(config: { id: string; service_type: string; effective_from
       <section class="space-y-3 rounded-lg border bg-card p-4">
         <h2 class="text-sm font-semibold">Tambah konfigurasi tarif</h2>
         <p class="text-sm text-muted-foreground">
-          Konfigurasi baru selalu menjadi versi terbaru untuk layanan tersebut mulai tanggal yang dipilih.
+          Konfigurasi baru berlaku mulai tanggal yang dipilih.
         </p>
 
         <form method="post" action="/api/dashboard/fares" class="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
@@ -146,6 +158,61 @@ function configStatus(config: { id: string; service_type: string; effective_from
             </button>
           </div>
         </form>
+      </section>
+    )
+  }
+
+  {
+    offerRadius && (
+      <section class="space-y-3 rounded-lg border bg-card p-4">
+        <h2 class="text-sm font-semibold">Radius tawaran</h2>
+        <p class="text-sm text-muted-foreground">
+          Driver hanya melihat dan boleh menerima order di dalam radius ini. Satu angka berlaku
+          untuk penawaran dan penerimaan, jadi memperlebarnya tidak bisa dipakai untuk mengambil
+          order yang jauh.
+        </p>
+
+        <p class="text-sm">
+          Sekarang:{' '}
+          <span class="font-medium tabular-nums">{offerRadius.radius_meters / 1000} km</span>
+          {offerRadius.updated_at ? (
+            <span class="text-muted-foreground">
+              {' '}
+              — terakhir diubah {formatAppDateTime(new Date(offerRadius.updated_at))}
+            </span>
+          ) : (
+            <span class="text-muted-foreground"> — masih nilai bawaan</span>
+          )}
+        </p>
+
+        {
+          canManageOffer ? (
+            <form method="post" action="/api/dashboard/settings/radius" class="flex flex-wrap items-end gap-3">
+              <div class="space-y-1">
+                <label for="radius_km" class="text-xs font-medium">Radius (km)</label>
+                <input
+                  id="radius_km"
+                  name="radius_km"
+                  type="number"
+                  min="1"
+                  max="20"
+                  step="0.5"
+                  required
+                  value={offerRadius.radius_meters / 1000}
+                  class="h-9 w-32 rounded-md border bg-background px-2 text-sm"
+                />
+              </div>
+              <button
+                type="submit"
+                class="h-9 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground hover:bg-primary/90"
+              >
+                Simpan radius
+              </button>
+            </form>
+          ) : (
+            <p class="text-xs text-muted-foreground">Hanya admin yang bisa mengubah radius.</p>
+          )
+        }
       </section>
     )
   }

@@ -1,4 +1,5 @@
 ---
+import DetailLink from '@/components/dashboard/DetailLink.astro';
 import EmptyState from '@/components/dashboard/EmptyState.astro';
 import ErrorState from '@/components/dashboard/ErrorState.astro';
 import FlashMessage from '@/components/dashboard/FlashMessage.astro';
@@ -51,7 +52,7 @@ function pageHref(cursor: string | null): string {
 <DashboardLayout title="Driver">
   <PageHeader
     title="Driver"
-    description="Verifikasi dokumen, pantau status online, dan suspend driver yang melanggar prosedur."
+    description="Verifikasi dokumen, pantau status online, dan suspend driver."
   />
 
   <FlashMessage />
@@ -108,7 +109,7 @@ function pageHref(cursor: string | null): string {
     ) : drivers && drivers.items.length === 0 ? (
       <EmptyState
         title="Belum ada driver yang cocok"
-        description="Ubah kata kunci pencarian atau reset filter untuk melihat semua driver."
+        description="Ubah kata kunci pencarian atau reset filter."
         actionLabel="Reset filter"
         actionHref="/dashboard/drivers"
       />
@@ -125,6 +126,7 @@ function pageHref(cursor: string | null): string {
                 <th scope="col" class="px-3 py-2 font-medium">Status</th>
                 <th scope="col" class="px-3 py-2 font-medium">Online</th>
                 <th scope="col" class="px-3 py-2 font-medium">Terakhir aktif</th>
+                <th scope="col" class="px-3 py-2 font-medium">Aksi</th>
               </tr>
             </thead>
             <tbody>
@@ -143,6 +145,12 @@ function pageHref(cursor: string | null): string {
                   <td class="px-3 py-2">{driver.is_online ? 'Online' : 'Offline'}</td>
                   <td class="px-3 py-2 text-muted-foreground">
                     {driver.last_seen_at ? formatAppRelative(new Date(driver.last_seen_at)) : 'Belum pernah'}
+                  </td>
+                  <td class="px-3 py-2">
+                    <DetailLink
+                      href={`/dashboard/drivers/${driver.id}`}
+                      ariaLabel={`Detail driver ${driver.name}`}
+                    />
                   </td>
                 </tr>
               ))}

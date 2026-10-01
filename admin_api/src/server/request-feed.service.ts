@@ -7,12 +7,14 @@ import { logger } from '@/lib/logging';
 import { publishDriverOffersEvent, publishStaffRequestsEvent } from '@/realtime/publish';
 import {
   AVAILABLE_ORDER_STATUSES,
-  DRIVER_OFFER_RADIUS_METERS,
   OFFERABLE_SERVICE_TYPES,
   isAvailableOrder,
 } from '@/types/orders';
 import type { ChannelOrderOffer } from '@/types/realtime';
 import type { SimulationRequestDTO, SimulationRequestRemovalReason } from '@/types/simulation';
+
+import { notifyDriversOfferAvailable } from './push.service';
+import { getOfferRadiusMeters } from './settings.service';
 
 /**
  * Feed realtime untuk **daftar** order, bukan untuk satu perjalanan.
@@ -54,7 +56,10 @@ function requestRowSelection() {
 }
 
 function requestQuery() {
-  return db.select(requestRowSelection()).from(orders).innerJoin(users, eq(users.id, orders.customerId));
+  return db
+    .select(requestRowSelection())
+    .from(orders)
+    .innerJoin(users, eq(users.id, orders.customerId));
 }
 
 type RequestRow = Awaited<ReturnType<typeof requestQuery>>[number];
@@ -149,10 +154,15 @@ async function driversWithPosition(): Promise<{ id: string; lat: number; lng: nu
   const rows = await db
     .select({ id: drivers.id, lat: drivers.lastLat, lng: drivers.lastLng })
     .from(drivers)
-    .where(and(eq(drivers.isOnline, true), eq(drivers.status, 'active'), isNull(drivers.deletedAt)));
+    .where(
+      and(eq(drivers.isOnline, true), eq(drivers.status, 'active'), isNull(drivers.deletedAt)),
+    );
 
   return rows
-    .filter((row): row is { id: string; lat: number; lng: number } => row.lat !== null && row.lng !== null)
+    .filter(
+      (row): row is { id: string; lat: number; lng: number } =>
+        row.lat !== null && row.lng !== null,
+    )
     .map((row) => ({ id: row.id, lat: row.lat, lng: row.lng }));
 }
 
@@ -206,19 +216,39 @@ export async function publishOrderOfferAvailable(orderId: string): Promise<void>
     const candidates = await driversWithPosition();
     const pickup = { lat: row.order.pickupLat, lng: row.order.pickupLng };
     const at = new Date().toISOString();
+    // Radius dibaca sekali per order (bukan per driver) dan memakai sumber yang sama dengan
+    // penegakan di `driverAcceptOrder` — pengaturan dashboard, fallback konstanta.
+    const radiusMeters = await getOfferRadiusMeters();
+
+    // Jarak dihitung sekali per kandidat, lalu daftar penerima yang sama dipakai untuk kanal
+    // **dan** notifikasi push — supaya tidak ada dua perhitungan radius yang bisa berbeda.
+    const recipients = candidates
+      .map((driver) => ({
+        driver,
+        distance: distanceMeters({ lat: driver.lat, lng: driver.lng }, pickup),
+      }))
+      .filter((entry) => entry.distance <= radiusMeters);
 
     await Promise.all(
-      candidates.map((driver) => {
-        const distance = distanceMeters({ lat: driver.lat, lng: driver.lng }, pickup);
-        if (distance > DRIVER_OFFER_RADIUS_METERS) return Promise.resolve();
-
-        return publishDriverOffersEvent(driver.id, {
+      recipients.map((entry) =>
+        publishDriverOffersEvent(entry.driver.id, {
           type: 'order.available',
-          offer: toOffer(row, distance),
+          offer: toOffer(row, entry.distance),
           at,
-        });
-      }),
+        }),
+      ),
     );
+
+    // Notifikasi push menempel di titik yang sudah menentukan penerima tawaran. Best-effort:
+    // `notifyDriversOfferAvailable` gagal-diam (mis. tanpa kredensial FCM), dan kegagalannya
+    // tidak boleh menggagalkan order — kanal tetap jalur utamanya.
+    await notifyDriversOfferAvailable({
+      driverIds: recipients.map((entry) => entry.driver.id),
+      orderId: row.order.id,
+      code: row.order.code,
+      pickupAddress: row.order.pickupAddress,
+      total: row.order.total,
+    });
   } catch (error) {
     logger.warn('driver_feed_publish_failed', {
       order_id: orderId,
@@ -245,11 +275,14 @@ export async function publishOrderOfferRemoved(orderId: string): Promise<void> {
     const candidates = await driversWithPosition();
     const pickup = { lat: row.order.pickupLat, lng: row.order.pickupLng };
     const at = new Date().toISOString();
+    // Penerima `order.removed` harus dihitung dengan radius yang sama seperti saat ditawarkan,
+    // supaya driver yang tadinya menerima tawaran pasti menerima pencabutannya.
+    const radiusMeters = await getOfferRadiusMeters();
 
     await Promise.all(
       candidates.map((driver) => {
         const distance = distanceMeters({ lat: driver.lat, lng: driver.lng }, pickup);
-        if (distance > DRIVER_OFFER_RADIUS_METERS) return Promise.resolve();
+        if (distance > radiusMeters) return Promise.resolve();
 
         return publishDriverOffersEvent(driver.id, {
           type: 'order.removed',

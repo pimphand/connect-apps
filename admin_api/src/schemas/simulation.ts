@@ -55,6 +55,27 @@ export const simulationActionSchema = z.discriminatedUnion('action', [
   }),
 ]);
 
+/**
+ * Perubahan satu driver dari halaman simulasi: mengonlinekan/mematikannya dan/atau
+ * memindahkan posisi terakhirnya.
+ *
+ * Keduanya opsional, tetapi minimal satu harus ada — permintaan kosong hanya membuang
+ * query dan menulis audit yang tidak berarti. Bentuk ini sengaja bukan
+ * `discriminatedUnion`: aksi "online di titik ini" adalah satu perubahan yang sah.
+ */
+export const simulationDriverUpdateSchema = z
+  .object({
+    is_online: z.boolean().optional(),
+    position: positionSchema.optional(),
+  })
+  .refine((value) => value.is_online !== undefined || value.position !== undefined, {
+    message: 'Kirim status online atau posisi yang baru.',
+  });
+
+export const simulationDriverParamSchema = z.object({
+  id: z.string().uuid('ID driver tidak valid.'),
+});
+
 export const simulationTopUpSchema = z.object({
   target: z.enum(['driver', 'customer']),
   id: z.string().uuid('Pilih dulu pemilik dompet yang akan diisi.'),
@@ -67,4 +88,5 @@ export const simulationTopUpSchema = z.object({
 
 export type SimulationCreateBody = z.infer<typeof simulationCreateSchema>;
 export type SimulationActionBody = z.infer<typeof simulationActionSchema>;
+export type SimulationDriverUpdateBody = z.infer<typeof simulationDriverUpdateSchema>;
 export type SimulationTopUpBody = z.infer<typeof simulationTopUpSchema>;

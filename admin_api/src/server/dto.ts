@@ -16,6 +16,13 @@ import type {
 } from '@/db/schema';
 import type { ChatMessageDTO, ChatMessageImageDTO } from '@/types/chat';
 import type { OrderStatus } from '@/types/orders';
+
+import {
+  driverDocumentFileUrl,
+  driverPhotoUrl,
+  isStoredObjectKey,
+  staffDriverDocumentFileUrl,
+} from './driver-asset.service';
 import { CANCELLABLE_STATUSES, STAFF_CANCELLABLE_STATUSES, nextStatuses } from '@/types/orders';
 import { routeLegLabel, type RouteLeg, type RoutePoint, type RouteProgress, type RouteProvider, type StoredOrderRoute } from '@/types/routes';
 
@@ -293,6 +300,8 @@ export interface DriverDTO {
   phone: string;
   vehicle_type: string;
   plate_number: string;
+  /** Foto profil; `null` = belum pernah diunggah, jadi aplikasi memakai avatar bawaan. */
+  photo_url: string | null;
   status: DriverRow['status'];
   is_online: boolean;
   last_seen_at: string | null;
@@ -321,6 +330,7 @@ export function toDriverDTO(driver: DriverRow): DriverDTO {
     phone: driver.phone,
     vehicle_type: driver.vehicleType,
     plate_number: driver.plateNumber,
+    photo_url: driverPhotoUrl(driver.photoKey),
     status: driver.status,
     is_online: driver.isOnline,
     last_seen_at: driver.lastSeenAt ? driver.lastSeenAt.toISOString() : null,
@@ -328,11 +338,31 @@ export function toDriverDTO(driver: DriverRow): DriverDTO {
   };
 }
 
-export function toDriverDocumentDTO(document: DriverDocumentRow): DriverDocumentDTO {
+/**
+ * Dokumen driver dengan alamat berkas yang sesuai **siapa yang membacanya**.
+ *
+ * Jalur pemilik (`/api/v1/driver/me/...`) selalu diartikan "dokumen saya", jadi staf tidak
+ * boleh menerimanya walau hanya untuk ditautkan dari dashboard — ia diarahkan ke jalur staf
+ * (`/api/v1/admin/drivers/{id}/documents/{kind}/file`), yang hak aksesnya diperiksa di sisi
+ * staf, bukan di sisi driver.
+ */
+export function toDriverDocumentDTO(
+  document: DriverDocumentRow,
+  options: { asStaff?: boolean } = {},
+): DriverDocumentDTO {
+  // Berkas yang diunggah driver adalah **kunci objek**, dan kunci tidak bisa dibuka apa adanya.
+  // Baris lama yang diisi staf berisi URL penuh, dan itu diteruskan apa adanya supaya data lama
+  // tetap terbaca.
+  const stored = isStoredObjectKey(document.fileUrl);
+
   return {
     id: document.id,
     kind: document.kind,
-    file_url: document.fileUrl,
+    file_url: !stored
+      ? document.fileUrl
+      : options.asStaff
+        ? staffDriverDocumentFileUrl(document.driverId, document.kind)
+        : driverDocumentFileUrl(document.kind),
     verified_at: document.verifiedAt ? document.verifiedAt.toISOString() : null,
     rejection_reason: document.rejectionReason,
   };

@@ -20,7 +20,10 @@ export const AUDIT_ACTIONS = [
   'order.simulate_pickup',
   'order.simulate_complete',
   'order.simulate_message',
+  // Halaman /simulasi juga bisa mengonlinekan driver dan memindahkan posisinya (armada uji).
+  'driver.simulate_state',
   'driver.wallet_topup',
+  'driver.topup_sync',
   'customer.wallet_topup',
   'driver.verify_document',
   'driver.reject_document',
@@ -32,6 +35,7 @@ export const AUDIT_ACTIONS = [
   'voucher.create',
   'voucher.update',
   'fare.update',
+  'settings.update',
   'staff.create',
   'staff.revoke',
   'staff.login',

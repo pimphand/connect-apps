@@ -4,6 +4,7 @@ import { db } from '@/db/client';
 import { driverWallets, drivers, orders } from '@/db/schema';
 import type { StaffRole } from '@/lib/auth/rbac';
 import { businessError, conflict, notFound } from '@/lib/http/errors';
+import { checkOfferRadius, type OfferRadiusReason } from '@/lib/offer-radius';
 import {
   SIMULATION_ARRIVAL_METERS,
   SIMULATION_SPEED_MPS,
@@ -31,7 +32,7 @@ import {
   type ChatMessagePage,
 } from './chat.service';
 import { listCustomers } from './customer.service';
-import { recordDriverLocation } from './driver.service';
+import { recordDriverLocation, setDriverAvailability } from './driver.service';
 import {
   driverSettlementForOrder,
   getDriverBalance,
@@ -54,6 +55,7 @@ import {
 } from './order.service';
 import { creditWallet, getWalletBalance } from './payment.service';
 import { resolveOrderRoute, routeLegForStatus, warmOrderRoute } from './route.service';
+import { getOfferRadiusMeters } from './settings.service';
 import type { OrderDetailDTO, OrderRouteDTO, OrderRow, RouteProgressDTO } from './dto';
 import type { ChatMessageDTO } from '@/types/chat';
 
@@ -116,6 +118,13 @@ export interface SimulationOptionsDTO {
   tick_ms: number;
   arrival_meters: number;
   /**
+   * Radius tawaran yang **sedang berlaku** (dari pengaturan dashboard) — dipakai peta
+   * simulasi untuk menggambar lingkaran jangkauan tiap driver. Dibaca sekali per snapshot
+   * lewat `getOfferRadiusMeters()`, jadi peta tidak pernah memakai angka yang berbeda dari
+   * yang dipakai penegakan order.
+   */
+  offer_radius_meters: number;
+  /**
    * Kanal feed permintaan masuk. Halaman ini **tidak** menyegarkan daftarnya berkala:
    * ia menyambung ke kanal ini, dan setiap `request.available`/`request.removed` yang
    * datang langsung mengubah daftarnya.
@@ -164,7 +173,7 @@ async function resolveDefaultCenter(): Promise<SimulationCenterDTO> {
 }
 
 export async function getSimulationOptions(): Promise<SimulationOptionsDTO> {
-  const [customers, driverRows, defaultCenter] = await Promise.all([
+  const [customers, driverRows, defaultCenter, offerRadiusMeters] = await Promise.all([
     listCustomers({ limit: 50 }),
     db
       .select({
@@ -183,6 +192,7 @@ export async function getSimulationOptions(): Promise<SimulationOptionsDTO> {
       .where(and(eq(drivers.status, 'active'), sql`${drivers.deletedAt} IS NULL`))
       .orderBy(drivers.name),
     resolveDefaultCenter(),
+    getOfferRadiusMeters(),
   ]);
 
   return {
@@ -210,6 +220,7 @@ export async function getSimulationOptions(): Promise<SimulationOptionsDTO> {
     speed_mps: SIMULATION_SPEED_MPS,
     tick_ms: SIMULATION_TICK_MS,
     arrival_meters: SIMULATION_ARRIVAL_METERS,
+    offer_radius_meters: offerRadiusMeters,
     requests_channel: {
       path: channelPathFor('staff-requests', STAFF_REQUESTS_CHANNEL_KEY),
       ticket_path: '/api/v1/admin/simulation/requests/channel-ticket',
@@ -218,6 +229,156 @@ export async function getSimulationOptions(): Promise<SimulationOptionsDTO> {
       protocol_version: CHANNEL_PROTOCOL_VERSION,
       heartbeat_seconds: CHANNEL_HEARTBEAT_SECONDS,
     },
+  };
+}
+
+/**
+ * Menyiapkan armada di halaman `/simulasi`: mengonlinekan driver dan/atau memindahkan
+ * posisi terakhirnya tanpa membuat order.
+ *
+ * Kenapa perlu: peta simulasi menampilkan **semua** driver beserta lingkaran radius
+ * tawarannya, dan staf perlu bisa menempatkan tiap driver di titik yang diinginkan serta
+ * menyatakan siapa yang online — sama seperti driver menekan "Online" di aplikasinya.
+ *
+ * Dua hal itu memakai jalur yang sudah ada, bukan salinannya: posisi lewat
+ * `recordDriverLocation` (menyiarkan `driver.location` ke order yang sedang dijalani, persis
+ * seperti laporan aplikasi driver) dan status online lewat `setDriverAvailability` (aturan
+ * `DRIVER_NOT_ACTIVE` yang sama). Yang ditambahkan hanyalah pembacaan state sebelum
+ * perubahan supaya audit memuat before → after dan supaya memindahkan posisi tidak
+ * diam-diam mengubah status online.
+ */
+export async function updateSimulationDriver(input: {
+  staffId: string;
+  driverId: string;
+  isOnline?: boolean | undefined;
+  position?: RoutePoint | undefined;
+  ip: string | null;
+}): Promise<{
+  id: string;
+  is_online: boolean;
+  last_lat: number | null;
+  last_lng: number | null;
+}> {
+  const [current] = await db
+    .select({ isOnline: drivers.isOnline, lastLat: drivers.lastLat, lastLng: drivers.lastLng })
+    .from(drivers)
+    .where(and(eq(drivers.id, input.driverId), sql`${drivers.deletedAt} IS NULL`))
+    .limit(1);
+
+  if (!current) throw notFound('Driver tidak ditemukan.');
+
+  if (input.isOnline !== undefined) {
+    await setDriverAvailability({
+      driverId: input.driverId,
+      isOnline: input.isOnline,
+      ...(input.position ? { lat: input.position.lat, lng: input.position.lng } : {}),
+    });
+  } else if (input.position) {
+    await recordDriverLocation({
+      driverId: input.driverId,
+      lat: input.position.lat,
+      lng: input.position.lng,
+    });
+  }
+
+  const nextOnline = input.isOnline ?? current.isOnline;
+  const nextLat = input.position?.lat ?? current.lastLat;
+  const nextLng = input.position?.lng ?? current.lastLng;
+
+  await recordAudit({
+    staffUserId: input.staffId,
+    action: 'driver.simulate_state',
+    entityType: 'driver',
+    entityId: input.driverId,
+    before: { is_online: current.isOnline, last_lat: current.lastLat, last_lng: current.lastLng },
+    after: { is_online: nextOnline, last_lat: nextLat, last_lng: nextLng },
+    ip: input.ip,
+  });
+
+  return { id: input.driverId, is_online: nextOnline, last_lat: nextLat, last_lng: nextLng };
+}
+
+/**
+ * Satu driver di daftar "siapa yang bisa mengambil pesanan ini".
+ *
+ * `distance_meters` tetap dibawa walau tidak layak — operator perlu tahu seberapa jauh, bukan
+ * hanya "tidak bisa". `reason` memakai nama yang sama dengan penegakan di `driverAcceptOrder`.
+ */
+export interface SimulationEligibleDriverDTO {
+  driver_id: string;
+  name: string;
+  plate_number: string;
+  is_online: boolean;
+  distance_meters: number | null;
+  eligible: boolean;
+  reason: 'ok' | OfferRadiusReason;
+}
+
+/**
+ * Daftar driver yang **bisa mengambil** satu order, dihitung dengan aturan yang sama persis
+ * dengan `driverAcceptOrder` (`checkOfferRadius` + driver aktif), bukan perkiraan dari sisi klien.
+ *
+ * Dipakai halaman `/simulasi` supaya staf langsung tahu siapa saja yang layak ketika sebuah
+ * pesanan masuk — termasuk yang ditolak beserta alasannya (posisi belum ada, posisi basi, atau
+ * di luar radius). Urutannya: yang layak lebih dulu, lalu terdekat.
+ */
+export async function listEligibleDriversForSimulationOrder(orderId: string): Promise<{
+  order_id: string;
+  status: OrderRow['status'];
+  radius_meters: number;
+  drivers: SimulationEligibleDriverDTO[];
+}> {
+  const order = await loadSimulationOrder(orderId);
+
+  const rows = await db
+    .select({
+      id: drivers.id,
+      name: drivers.name,
+      plateNumber: drivers.plateNumber,
+      isOnline: drivers.isOnline,
+      lastLat: drivers.lastLat,
+      lastLng: drivers.lastLng,
+      lastSeenAt: drivers.lastSeenAt,
+    })
+    .from(drivers)
+    .where(and(eq(drivers.status, 'active'), sql`${drivers.deletedAt} IS NULL`))
+    .orderBy(drivers.name);
+
+  const radiusMeters = await getOfferRadiusMeters();
+  const now = new Date();
+
+  const evaluated: SimulationEligibleDriverDTO[] = rows.map((row) => {
+    const check = checkOfferRadius({
+      position: { lat: row.lastLat, lng: row.lastLng, lastSeenAt: row.lastSeenAt },
+      pickup: { lat: order.pickupLat, lng: order.pickupLng },
+      now,
+      radiusMeters,
+    });
+
+    return {
+      driver_id: row.id,
+      name: row.name,
+      plate_number: row.plateNumber,
+      is_online: row.isOnline,
+      distance_meters: check.distanceMeters,
+      eligible: check.ok,
+      reason: check.ok ? 'ok' : check.reason,
+    };
+  });
+
+  evaluated.sort((a, b) => {
+    if (a.eligible !== b.eligible) return a.eligible ? -1 : 1;
+    return (
+      (a.distance_meters ?? Number.POSITIVE_INFINITY) -
+      (b.distance_meters ?? Number.POSITIVE_INFINITY)
+    );
+  });
+
+  return {
+    order_id: order.id,
+    status: order.status,
+    radius_meters: radiusMeters,
+    drivers: evaluated,
   };
 }
 
@@ -319,7 +480,9 @@ export async function getSimulationState(orderId: string): Promise<SimulationSta
 
   const [money, ledger, driverLocation] = await Promise.all([
     buildMoney(order),
-    order.driverId ? listDriverLedger(order.driverId, 10) : Promise.resolve([]),
+    order.driverId
+      ? listDriverLedger({ driverId: order.driverId, limit: 10 }).then((page) => page.items)
+      : Promise.resolve([]),
     order.driverId
       ? db
           .select({ lat: drivers.lastLat, lng: drivers.lastLng, seenAt: drivers.lastSeenAt })

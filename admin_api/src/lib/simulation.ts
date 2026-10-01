@@ -15,8 +15,26 @@ import type { RoutePoint } from '@/types/routes';
  * browser sebagai island Vue.
  */
 
-/** Kecepatan simulasi: 5 meter per detik (keputusan produk). */
+/**
+ * Kecepatan simulasi **bawaan**: 5 meter per detik. Halaman `/simulasi` boleh mengubahnya
+ * (kecepatan dinamis) dan menyimpannya di browser — lihat `clampSimulationSpeedMps`.
+ */
 export const SIMULATION_SPEED_MPS = 5;
+
+/** Batas kecepatan yang boleh dipilih di halaman simulasi (meter/detik). */
+export const SIMULATION_SPEED_MIN_MPS = 1;
+export const SIMULATION_SPEED_MAX_MPS = 200;
+
+/**
+ * Membulatkan kecepatan yang diminta ke rentang yang sah; nilai tak masuk akal jatuh ke
+ * bawaan. Dipakai halaman simulasi saat membaca setelan tersimpan di browser, supaya nilai
+ * localStorage yang rusak (atau dari versi lama) tidak membuat driver melesat tak terkendali.
+ */
+export function clampSimulationSpeedMps(value: number): number {
+  if (!Number.isFinite(value)) return SIMULATION_SPEED_MPS;
+  return Math.min(Math.max(Math.round(value), SIMULATION_SPEED_MIN_MPS), SIMULATION_SPEED_MAX_MPS);
+}
+
 /** Satu langkah = satu detik. */
 export const SIMULATION_TICK_MS = 1_000;
 /**
@@ -172,7 +190,7 @@ export const SIMULATION_STEPS: readonly SimulationStepDefinition[] = [
   {
     id: 3,
     title: 'Driver menuju titik jemput',
-    description: `Driver berjalan otomatis ${SIMULATION_SPEED_MPS} meter per detik sampai tiba di titik jemput.`,
+    description: 'Driver berjalan otomatis (kecepatannya bisa diatur) sampai tiba di titik jemput.',
   },
   {
     id: 4,

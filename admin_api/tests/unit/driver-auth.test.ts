@@ -35,9 +35,11 @@ describe('skema login driver', () => {
 });
 
 describe('skema query order masuk driver', () => {
-  it('mengisi default radius 5 km dan limit 20', () => {
+  it('membiarkan radius kosong dan mengisi default limit 20', () => {
     const parsed = driverAvailableOrdersQuerySchema.parse({});
-    expect(parsed.radius_meters).toBe(5000);
+    // Radius tidak punya default di klien/skema: kosong = ikut pengaturan dashboard
+    // (`getOfferRadiusMeters`), supaya angkanya tidak dipatok di dua tempat.
+    expect(parsed.radius_meters).toBeUndefined();
     expect(parsed.limit).toBe(20);
   });
 

@@ -19,7 +19,13 @@ const SUCCESS_MESSAGES: Record<string, string> = {
   'voucher.created': 'Voucher dibuat.',
   'voucher.updated': 'Perubahan voucher disimpan.',
   'fare.created': 'Konfigurasi tarif baru disimpan.',
+  'settings.radius_updated': 'Radius tawaran disimpan dan langsung berlaku.',
   'payment.refunded': 'Refund diproses dan tercatat di audit log.',
+  'driver.topup_credited': 'Pembayaran diterima. Saldo driver sudah ditambahkan.',
+  'driver.topup_already_settled': 'Top up ini sudah diproses sebelumnya.',
+  'driver.topup_expired': 'Tagihan kedaluwarsa di penyedia. Status diperbarui.',
+  'driver.topup_failed': 'Pembayaran gagal di penyedia. Status diperbarui.',
+  'driver.topup_synced': 'Status diperiksa ke penyedia. Saldo tidak berubah.',
   'staff.activated': 'Akun staff diaktifkan.',
   'staff.deactivated': 'Akun staff dinonaktifkan dan sesinya dicabut.',
 };
@@ -49,10 +55,18 @@ const ERROR_MESSAGES: Record<string, string> = {
   VOUCHER_NOT_APPLICABLE: 'Voucher tidak berlaku untuk transaksi ini.',
   REFUND_NOT_ALLOWED: 'Hanya transaksi berstatus dibayar yang bisa direfund.',
   REFUND_AMOUNT_INVALID: 'Nominal refund harus antara Rp1 dan nilai transaksi.',
+  OFFER_RADIUS_INVALID: 'Radius tawaran di luar batas yang diizinkan.',
   STAFF_STATUS_UNCHANGED: 'Status akun ini sudah sesuai.',
   STAFF_SELF_DEACTIVATION: 'Anda tidak bisa menonaktifkan akun sendiri.',
   STAFF_EMAIL_TAKEN: 'Email staff ini sudah terdaftar.',
   INVALID_CURSOR: 'Penanda halaman tidak valid. Muat ulang daftar.',
+  PAYMENT_GATEWAY_UNAVAILABLE: 'Gateway pembayaran belum dikonfigurasi.',
+  PAYMENT_GATEWAY_AUTH_FAILED: 'Kunci Midtrans ditolak penyedia. Pasang server key yang benar.',
+  PAYMENT_GATEWAY_ERROR: 'Penyedia pembayaran tidak bisa dihubungi. Coba lagi.',
+  INVALID_SIGNATURE: 'Balasan penyedia tidak valid. Status tidak diubah.',
+  TOPUP_AMOUNT_MISMATCH:
+    'Nominal penyedia berbeda dengan tagihan. Saldo tidak diubah, periksa manual.',
+  TOPUP_NOT_PENDING: 'Top up ini sudah selesai.',
 };
 
 export function successMessage(code: string): string | null {

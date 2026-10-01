@@ -102,11 +102,22 @@ export const DRIVER_TRACKED_STATUSES: readonly OrderStatus[] = [
 ];
 
 /**
- * Radius default penawaran order ke driver (meter). Klien boleh meminta radius lain saat
- * mengambil snapshot (`?radius_meters=`); feed memakai angka ini karena event tidak punya
- * parameter dari klien.
+ * Radius **bawaan** penawaran order ke driver (meter).
+ *
+ * Sejak butir #7 fase 2 angka efektifnya dibaca dari pengaturan dashboard
+ * (`offer_settings.radius_meters`); konstanta ini hanya berlaku sebagai **fallback** bila baris
+ * pengaturan belum ada atau gagal dibaca. Klien yang mengirim `?radius_meters=` eksplisit tetap
+ * dihormati (nilai itu dipakai apa adanya, tidak menimpa pengaturan).
  */
-export const DRIVER_OFFER_RADIUS_METERS = 5_000;
+export const DRIVER_OFFER_RADIUS_METERS = 10_000;
+
+/**
+ * Batas nilai radius yang boleh disimpan lewat dashboard (lihat `server/settings.service.ts`).
+ * Atasnya disamakan dengan maksimum `radius_meters` yang boleh diminta klien pada snapshot
+ * (`schemas/drivers.ts`) supaya tidak ada dua batas yang berbeda.
+ */
+export const DRIVER_OFFER_RADIUS_MIN_METERS = 1_000;
+export const DRIVER_OFFER_RADIUS_MAX_METERS = 20_000;
 
 /** Order bisa diambil driver: belum ada driver dan statusnya masih menunggu. */
 export function isAvailableOrder(status: OrderStatus, driverId: string | null): boolean {

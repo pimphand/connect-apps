@@ -6,9 +6,12 @@ import { db } from '@/db/client';
 import { driverLedger, driverWallets, orders, payments } from '@/db/schema';
 import { businessError, notFound } from '@/lib/http/errors';
 import { assertRupiah } from '@/lib/money';
+import { buildPage, clampLimit, type Cursor } from '@/lib/pagination';
+import type { DriverLedgerEntryDTO } from '@/types/driver-money';
 import type { ServiceType } from '@/types/orders';
 
 import { getActiveFareConfig } from './fare.service';
+import { cursorCondition } from './paging';
 
 export const DRIVER_LEDGER_REASONS = [
   'trip_earning',
@@ -341,37 +344,50 @@ async function loadSettlementContext(orderId: string): Promise<{
   };
 }
 
-export interface DriverLedgerEntryDTO {
-  id: string;
-  delta: number;
-  reason: string;
-  ref_order_id: string | null;
-  balance_after: number;
-  created_at: string;
-}
+export type { DriverLedgerEntryDTO };
 
-export async function listDriverLedger(
-  driverId: string,
-  limit = 20,
-): Promise<DriverLedgerEntryDTO[]> {
-  const wallet = await findDriverWallet(driverId);
-  if (!wallet) return [];
+/**
+ * Mutasi saldo driver, terbaru dulu, dengan halaman berbasis cursor.
+ *
+ * Kurang dari satu halaman bukan "tidak ada mutasi": dompet yang belum pernah dipakai memang
+ * belum punya baris, dan itu keadaan normal (bukan error).
+ */
+export async function listDriverLedger(input: {
+  driverId: string;
+  limit?: number;
+  cursor?: Cursor | null;
+}): Promise<{ items: DriverLedgerEntryDTO[]; hasMore: boolean; nextCursor: string | null }> {
+  const limit = clampLimit(input.limit ?? 20);
+  const wallet = await findDriverWallet(input.driverId);
+  if (!wallet) return { items: [], hasMore: false, nextCursor: null };
 
   const rows = await db
     .select()
     .from(driverLedger)
-    .where(eq(driverLedger.driverWalletId, wallet.id))
-    .orderBy(desc(driverLedger.createdAt))
-    .limit(Math.min(limit, 100));
+    .where(
+      and(
+        eq(driverLedger.driverWalletId, wallet.id),
+        cursorCondition(driverLedger.createdAt, driverLedger.id, input.cursor ?? null),
+      ),
+    )
+    .orderBy(desc(driverLedger.createdAt), desc(driverLedger.id))
+    // Satu baris ekstra: itulah cara tahu masih ada halaman berikutnya tanpa COUNT.
+    .limit(limit + 1);
 
-  return rows.map((row) => ({
-    id: row.id,
-    delta: row.delta,
-    reason: row.reason,
-    ref_order_id: row.refOrderId,
-    balance_after: row.balanceAfter,
-    created_at: row.createdAt.toISOString(),
-  }));
+  const page = buildPage(rows, limit);
+
+  return {
+    items: page.items.map((row) => ({
+      id: row.id,
+      delta: row.delta,
+      reason: row.reason,
+      ref_order_id: row.refOrderId,
+      balance_after: row.balanceAfter,
+      created_at: row.createdAt.toISOString(),
+    })),
+    hasMore: page.hasMore,
+    nextCursor: page.nextCursor,
+  };
 }
 
 /**

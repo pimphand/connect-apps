@@ -46,7 +46,7 @@ const canRefund = hasPermission(staff.role, 'refund:approve');
 <DashboardLayout title="Pembayaran">
   <PageHeader
     title="Pembayaran"
-    description="Transaksi ConnectPay dan tunai. Refund hanya bisa dijalankan oleh role Finance atau Admin."
+    description="Transaksi ConnectPay dan tunai. Refund hanya untuk Finance dan Admin."
   />
 
   <FlashMessage />
@@ -96,7 +96,7 @@ const canRefund = hasPermission(staff.role, 'refund:approve');
     ) : payments && payments.items.length === 0 ? (
       <EmptyState
         title="Belum ada transaksi dengan filter ini"
-        description="Coba longgarkan filter status atau metode pembayaran."
+        description="Longgarkan filter status atau metode."
         actionLabel="Reset filter"
         actionHref="/dashboard/payments"
       />

@@ -49,6 +49,27 @@ const EnvSchema = z.object({
       'CHAT_IMAGE_PUBLIC_BASE_URL harus diawali http:// atau https://, atau dikosongkan.',
     )
     .optional(),
+  // --- Pembayaran (top up saldo driver) ---------------------------------------------
+  // Midtrans Snap. Kosong = fitur top up mati dengan pesan yang jelas
+  // (`PAYMENT_GATEWAY_UNAVAILABLE`), bukan gagal dengan cara yang menyesatkan — saldo dan
+  // mutasi tetap berfungsi, karena keduanya tidak butuh gateway.
+  MIDTRANS_SERVER_KEY: z.string().trim().optional(),
+  MIDTRANS_CLIENT_KEY: z.string().trim().optional(),
+  // Sandbox vs produksi. Dikosongkan = sandbox, karena salah pilih ke produksi berarti
+  // transaksi nyata; aman-nya adalah default yang tidak memindahkan uang siapa pun.
+  MIDTRANS_IS_PRODUCTION: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((value) => value === 'true'),
+  // --- Notifikasi push (FCM) ---------------------------------------------------------
+  // Kredensial service account Firebase (isi JSON, satu baris). Kosong = pengiriman push
+  // dimatikan dengan aman: token perangkat tetap boleh didaftarkan, tetapi tidak ada
+  // notifikasi yang dikirim — driver tetap menerima tawaran lewat kanal realtime seperti
+  // sebelumnya. Ini sengaja bukan error, karena fitur inti tidak boleh mati hanya karena
+  // kredensial eksternal belum diisi.
+  FCM_SERVICE_ACCOUNT: z.string().trim().optional(),
+  /** Project id Firebase; kalau kosong diambil dari `project_id` di service account. */
+  FCM_PROJECT_ID: z.string().trim().optional(),
 });
 
 export type Env = z.infer<typeof EnvSchema>;
