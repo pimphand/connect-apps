@@ -12,6 +12,8 @@ const SUCCESS_MESSAGES: Record<string, string> = {
   'order.note': 'Catatan internal ditambahkan.',
   'driver.document_verified': 'Dokumen driver diverifikasi.',
   'driver.document_rejected': 'Dokumen driver ditolak.',
+  'driver.photo_updated': 'Foto profil driver diperbarui.',
+  'driver.photo_removed': 'Foto profil driver dihapus. Aplikasi menampilkan avatar bawaan.',
   'driver.suspended': 'Driver disuspend dan tidak menerima order baru.',
   'driver.activated': 'Driver diaktifkan kembali.',
   'customer.blocked': 'Akun penumpang diblokir.',
@@ -45,6 +47,9 @@ const ERROR_MESSAGES: Record<string, string> = {
   ORDER_INVALID_STATUS: 'Order pada tahap ini tidak bisa diubah. Muat ulang halaman order.',
   ORDER_STATUS_CHANGED: 'Status order sudah berubah oleh proses lain. Muat ulang halaman.',
   DRIVER_NOT_ACTIVE: 'Driver ini belum aktif atau sedang disuspend.',
+  DRIVER_PHOTO_ADMIN_ONLY:
+    'Foto profil diatur admin, tidak bisa diganti dari aplikasi driver.',
+  PAYLOAD_TOO_LARGE: 'Ukuran berkas melebihi batas yang diizinkan.',
   DRIVER_ALREADY_SUSPENDED: 'Driver ini sudah disuspend.',
   DOCUMENT_ALREADY_VERIFIED: 'Dokumen ini sudah diverifikasi sebelumnya.',
   REJECTION_REASON_REQUIRED: 'Alasan penolakan wajib diisi.',

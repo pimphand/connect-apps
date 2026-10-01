@@ -29,6 +29,16 @@ export const DRIVER_TOPUP_MAX_AMOUNT = 1_000_000;
 export const DRIVER_TOPUP_EXPIRY_MINUTES = 60;
 
 /**
+ * Saldo minimum yang harus dimiliki driver sebelum boleh **Online**.
+ *
+ * Alasannya bukan administratif: order tunai menagih biaya layanan ke saldo driver, dan
+ * penagihan yang gagal baru ketahuan di ujung perjalanan — saat penumpang sudah diantar.
+ * Menahan driver di Offline sampai saldonya cukup membuat masalah itu muncul sebelum
+ * perjalanan dimulai, bukan sesudahnya.
+ */
+export const DRIVER_MIN_BALANCE_TO_ONLINE = 10_000;
+
+/**
  * Saldo dompet driver. `balance` dalam rupiah utuh.
  *
  * Aturan top up ikut dikirim di sini supaya aplikasi tidak perlu menyalin batas nominalnya:
@@ -39,6 +49,11 @@ export interface DriverWalletDTO {
   driver_id: string;
   balance: number;
   currency: 'IDR';
+  /**
+   * Saldo minimum untuk boleh Online. Dikirim bersama saldo supaya aplikasi bisa menjelaskan
+   * syaratnya sebelum tombolnya ditekan, bukan hanya menampilkan penolakan server.
+   */
+  min_online_balance: number;
   topup: {
     /** `false` = gateway pembayaran belum dikonfigurasi; tombol top up harus mati. */
     available: boolean;
@@ -86,4 +101,12 @@ export interface DriverTopUpAdminDTO extends DriverTopUpIntentDTO {
   driver_name: string;
   driver_phone: string;
   provider_ref: string | null;
+  /**
+   * Saldo dompet driver saat ini — bukan saldo saat baris ini dibuat.
+   *
+   * Ditampilkan berdampingan dengan nominal dan kolom aksi supaya staf yang menekan
+   * **Sinkronkan** bisa langsung melihat hasilnya: pesan sukses saja pernah terbaca sebagai
+   * "berhasil" padahal tidak ada angka yang berubah.
+   */
+  driver_balance: number;
 }

@@ -1,11 +1,12 @@
 import { and, desc, eq, type SQL } from 'drizzle-orm';
 
 import { db } from '@/db/client';
-import { drivers, driverTopupIntents } from '@/db/schema';
+import { drivers, driverTopupIntents, driverWallets } from '@/db/schema';
 import { AppError, businessError, notFound } from '@/lib/http/errors';
 import { assertRupiah, formatRupiah } from '@/lib/money';
 import { buildPage, clampLimit, decodeCursor, type Cursor } from '@/lib/pagination';
 import {
+  DRIVER_MIN_BALANCE_TO_ONLINE,
   DRIVER_TOPUP_MAX_AMOUNT,
   DRIVER_TOPUP_MIN_AMOUNT,
   isDriverTopupStatus,
@@ -23,6 +24,7 @@ import {
   listDriverLedger,
 } from './driver-wallet.service';
 import { cursorCondition } from './paging';
+import { notifyDriverTopUpCredited } from './push.service';
 import {
   createTopUpCharge,
   fetchTransactionStatus,
@@ -66,7 +68,7 @@ function toDriverTopUpIntentDTO(row: TopUpIntentRow, now = new Date()): DriverTo
 /** Satu baris niat top up + identitas drivernya, untuk dashboard staf. */
 function toDriverTopUpAdminDTO(
   row: TopUpIntentRow,
-  driver: { name: string; phone: string },
+  driver: { name: string; phone: string; balance: number },
   now = new Date(),
 ): DriverTopUpAdminDTO {
   return {
@@ -75,6 +77,8 @@ function toDriverTopUpAdminDTO(
     driver_name: driver.name,
     driver_phone: driver.phone,
     provider_ref: row.providerRef,
+    // Dompet yang belum pernah dipakai memang belum punya baris — saldonya nol, bukan galat.
+    driver_balance: driver.balance,
   };
 }
 
@@ -84,6 +88,7 @@ export async function getDriverWallet(driverId: string): Promise<DriverWalletDTO
     driver_id: driverId,
     balance: await getDriverBalance(driverId),
     currency: 'IDR',
+    min_online_balance: DRIVER_MIN_BALANCE_TO_ONLINE,
     topup: {
       available: paymentGatewayConfigured(),
       min_amount: DRIVER_TOPUP_MIN_AMOUNT,
@@ -281,6 +286,8 @@ export async function settleDriverTopUpFromNotification(input: {
 
   if (!claimed) return { outcome: 'already_settled' };
 
+  let creditedBalance: number;
+
   try {
     const result = await applyDriverMutation({
       driverId: intent.driverId,
@@ -288,7 +295,14 @@ export async function settleDriverTopUpFromNotification(input: {
       reason: 'topup',
     });
 
-    return { outcome: 'credited', balance: result.balance };
+    // `applied: false` berarti baris ledger untuk niat ini sudah ada — saldo **tidak** bergerak.
+    // Melaporkannya sebagai `credited` akan membuat staf melihat pesan sukses untuk uang yang
+    // tidak masuk, jadi hasilnya dibedakan.
+    if (!result.applied) {
+      return { outcome: 'already_settled', reason: 'ledger_already_applied', balance: result.balance };
+    }
+
+    creditedBalance = result.balance;
   } catch (error) {
     await db
       .update(driverTopupIntents)
@@ -299,6 +313,16 @@ export async function settleDriverTopUpFromNotification(input: {
 
     throw error;
   }
+
+  // Dikirim **di luar** blok di atas dengan sengaja: kegagalan notifikasi tidak boleh membuat
+  // percabangan "kembalikan niat ke pending" ikut berjalan padahal saldonya sudah bertambah.
+  await notifyDriverTopUpCredited({
+    driverId: intent.driverId,
+    amount: intent.amount,
+    balance: creditedBalance,
+  });
+
+  return { outcome: 'credited', balance: creditedBalance };
 }
 
 /** Daftar niat top up untuk dashboard staf, terbaru dulu. */
@@ -318,9 +342,17 @@ export async function listDriverTopUpIntents(input: {
   if (input.driverId) conditions.push(eq(driverTopupIntents.driverId, input.driverId));
 
   const rows = await db
-    .select({ intent: driverTopupIntents, driverName: drivers.name, driverPhone: drivers.phone })
+    .select({
+      intent: driverTopupIntents,
+      driverName: drivers.name,
+      driverPhone: drivers.phone,
+      // Left join: driver yang belum punya baris dompet tetap harus muncul di daftar — yang
+      // tidak ada adalah saldonya, bukan barisnya.
+      driverBalance: driverWallets.balance,
+    })
     .from(driverTopupIntents)
     .innerJoin(drivers, eq(drivers.id, driverTopupIntents.driverId))
+    .leftJoin(driverWallets, eq(driverWallets.driverId, driverTopupIntents.driverId))
     .where(conditions.length > 0 ? and(...conditions) : undefined)
     .orderBy(desc(driverTopupIntents.createdAt), desc(driverTopupIntents.id))
     .limit(limit + 1);
@@ -335,6 +367,7 @@ export async function listDriverTopUpIntents(input: {
       toDriverTopUpAdminDTO(entry.row.intent, {
         name: entry.row.driverName,
         phone: entry.row.driverPhone,
+        balance: entry.row.driverBalance ?? 0,
       }),
     ),
     hasMore: page.hasMore,
@@ -344,14 +377,24 @@ export async function listDriverTopUpIntents(input: {
 
 async function loadDriverTopUpAdmin(id: string): Promise<DriverTopUpAdminDTO> {
   const [row] = await db
-    .select({ intent: driverTopupIntents, driverName: drivers.name, driverPhone: drivers.phone })
+    .select({
+      intent: driverTopupIntents,
+      driverName: drivers.name,
+      driverPhone: drivers.phone,
+      driverBalance: driverWallets.balance,
+    })
     .from(driverTopupIntents)
     .innerJoin(drivers, eq(drivers.id, driverTopupIntents.driverId))
+    .leftJoin(driverWallets, eq(driverWallets.driverId, driverTopupIntents.driverId))
     .where(eq(driverTopupIntents.id, id))
     .limit(1);
 
   if (!row) throw notFound('Top up tidak ditemukan.');
-  return toDriverTopUpAdminDTO(row.intent, { name: row.driverName, phone: row.driverPhone });
+  return toDriverTopUpAdminDTO(row.intent, {
+    name: row.driverName,
+    phone: row.driverPhone,
+    balance: row.driverBalance ?? 0,
+  });
 }
 
 export interface DriverTopUpSyncResult extends DriverTopUpSettlement {

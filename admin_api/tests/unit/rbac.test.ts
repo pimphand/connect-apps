@@ -18,6 +18,15 @@ describe('RBAC staff', () => {
     expect(hasPermission('ops', 'audit:read')).toBe(false);
   });
 
+  it('foto profil driver hanya bisa diubah admin dan ops', () => {
+    // Foto profil diatur staf, bukan driver; ops ikut karena mereka yang memverifikasi
+    // identitas dan menerima keluhan soal foto yang perlu diganti.
+    expect(hasPermission('admin', 'driver:update_photo')).toBe(true);
+    expect(hasPermission('ops', 'driver:update_photo')).toBe(true);
+    expect(hasPermission('finance', 'driver:update_photo')).toBe(false);
+    expect(hasPermission('support', 'driver:update_photo')).toBe(false);
+  });
+
   it('finance hanya menyentuh pembayaran dan refund', () => {
     expect(hasPermission('finance', 'payment:read')).toBe(true);
     expect(hasPermission('finance', 'refund:approve')).toBe(true);

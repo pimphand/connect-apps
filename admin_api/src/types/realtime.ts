@@ -173,12 +173,30 @@ export interface ChannelOrderOfferRemovedEvent {
   at: string;
 }
 
+/**
+ * Server mematikan sendiri status Online driver ini.
+ *
+ * Satu-satunya sebabnya saat ini: saldo dompet di bawah batas setelah perjalanan selesai.
+ * Angka saldonya ikut dikirim supaya aplikasi bisa langsung menjelaskan alasannya — bukan
+ * hanya mengubah sakelar menjadi Offline tanpa keterangan. Tidak ada `order_id`: yang
+ * berubah adalah keadaan driver, bukan satu order. Tipe barunya sengaja dipisah supaya klien
+ * lama yang belum mengenalnya bisa mengabaikannya (lihat `parseDriverFeedEvent`).
+ */
+export interface ChannelDriverForcedOfflineEvent {
+  type: 'driver.offline';
+  reason: 'BALANCE_BELOW_MINIMUM';
+  balance: number;
+  min_balance: number;
+  at: string;
+}
+
 /** Semua event yang hanya beredar di kanal feed. */
 export type ChannelFeedEvent =
   | ChannelRequestAvailableEvent
   | ChannelRequestRemovedEvent
   | ChannelOrderOfferAvailableEvent
-  | ChannelOrderOfferRemovedEvent;
+  | ChannelOrderOfferRemovedEvent
+  | ChannelDriverForcedOfflineEvent;
 
 /** Jawaban `{"type":"ping"}` dari klien. */
 export interface ChannelPongEvent {

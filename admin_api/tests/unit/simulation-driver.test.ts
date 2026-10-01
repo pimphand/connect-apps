@@ -4,13 +4,24 @@ import { isAppError } from '@/lib/http/errors';
 
 // `vi.hoisted` supaya binding ini sudah ada saat factory `vi.mock` (yang diangkat ke atas
 // file) dijalankan.
-const { recordAudit, setDriverAvailability, recordDriverLocation, getOfferRadiusMeters } =
-  vi.hoisted(() => ({
-    recordAudit: vi.fn(async () => undefined),
-    setDriverAvailability: vi.fn(async () => ({})),
-    recordDriverLocation: vi.fn(async () => [] as string[]),
-    getOfferRadiusMeters: vi.fn(async () => 10_000),
-  }));
+const {
+  recordAudit,
+  setDriverAvailability,
+  recordDriverLocation,
+  getOfferRadiusMeters,
+  notifyDriverTestPush,
+} = vi.hoisted(() => ({
+  recordAudit: vi.fn(async () => undefined),
+  setDriverAvailability: vi.fn(async () => ({})),
+  recordDriverLocation: vi.fn(async () => [] as string[]),
+  getOfferRadiusMeters: vi.fn(async () => 10_000),
+  notifyDriverTestPush: vi.fn(async () => ({
+    configured: true,
+    driverCount: 1,
+    deviceCount: 1,
+    delivered: 1,
+  })),
+}));
 
 vi.mock('@/db/client', async () => {
   const { fakeDb } = await import('./support/fake-db');
@@ -31,12 +42,14 @@ vi.mock('@/server/order.service', () => ({}));
 vi.mock('@/server/payment.service', () => ({}));
 vi.mock('@/server/route.service', () => ({}));
 vi.mock('@/server/settings.service', () => ({ getOfferRadiusMeters }));
+vi.mock('@/server/push.service', () => ({ notifyDriverTestPush }));
 vi.mock('@/realtime/publish', () => ({ publishOrderEvent: vi.fn(async () => undefined) }));
 
 import { enqueueDbResults, resetFakeDb } from './support/fake-db';
 
 import {
   listEligibleDriversForSimulationOrder,
+  sendSimulationTestPush,
   updateSimulationDriver,
 } from '@/server/simulation.service';
 
@@ -168,6 +181,78 @@ describe('updateSimulationDriver', () => {
     if (!isAppError(error)) throw new Error('seharusnya AppError');
     expect(error.code).toBe('NOT_FOUND');
     expect(setDriverAvailability).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * Notifikasi percobaan dari halaman `/simulasi`.
+ *
+ * Jalur ini ada supaya pertanyaan "kenapa notifikasi tidak muncul" bisa dijawab dari server:
+ * balasannya memisahkan "belum dikonfigurasi", "tidak ada perangkat", dan "gagal terkirim" —
+ * tiga sebab yang tidak bisa dibedakan dari sisi aplikasi.
+ */
+describe('sendSimulationTestPush', () => {
+  beforeEach(() => {
+    resetFakeDb();
+    recordAudit.mockClear();
+    notifyDriverTestPush.mockClear();
+    notifyDriverTestPush.mockResolvedValue({
+      configured: true,
+      driverCount: 1,
+      deviceCount: 1,
+      delivered: 1,
+    });
+  });
+
+  it('meneruskan hasil pengiriman ke pemanggil dalam bentuk snake_case', async () => {
+    enqueueDbResults([{ id: 'drv_1' }]);
+
+    const result = await sendSimulationTestPush({
+      staffId: 'stf_1',
+      driverId: 'drv_1',
+      ip: '10.0.0.1',
+    });
+
+    expect(notifyDriverTestPush).toHaveBeenCalledWith({ driverId: 'drv_1' });
+    expect(result).toEqual({ configured: true, device_count: 1, delivered: 1 });
+  });
+
+  it('tetap mencatat audit saat belum dikonfigurasi', async () => {
+    enqueueDbResults([{ id: 'drv_1' }]);
+    notifyDriverTestPush.mockResolvedValue({
+      configured: false,
+      driverCount: 1,
+      deviceCount: 0,
+      delivered: 0,
+    });
+
+    const result = await sendSimulationTestPush({ staffId: 'stf_9', driverId: 'drv_1', ip: null });
+
+    expect(result).toEqual({ configured: false, device_count: 0, delivered: 0 });
+    expect(recordAudit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        staffUserId: 'stf_9',
+        action: 'driver.push_test',
+        entityType: 'driver',
+        entityId: 'drv_1',
+        after: { configured: false, device_count: 0, delivered: 0 },
+      }),
+    );
+  });
+
+  it('menolak driver yang tidak ada tanpa mengirim notifikasi', async () => {
+    enqueueDbResults([]);
+
+    const error = await sendSimulationTestPush({
+      staffId: 'stf_1',
+      driverId: 'drv_hilang',
+      ip: null,
+    }).catch((e) => e);
+
+    expect(isAppError(error)).toBe(true);
+    if (!isAppError(error)) throw new Error('seharusnya AppError');
+    expect(error.code).toBe('NOT_FOUND');
+    expect(notifyDriverTestPush).not.toHaveBeenCalled();
   });
 });
 

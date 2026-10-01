@@ -57,8 +57,11 @@ const driverId = parsed.success ? parsed.data.driver_id : undefined;
   <FlashMessage />
 
   <p class="rounded-lg border bg-card p-3 text-sm text-muted-foreground">
-    <span class="font-medium text-foreground">Sinkronkan</span> memeriksa pembayaran ke penyedia.
-    Pakai kalau driver bilang sudah bayar tapi saldo belum masuk.
+    <span class="font-medium text-foreground">Sinkronkan</span> memeriksa pembayaran ke penyedia, lalu
+    — kalau penyedia bilang sudah lunas — langsung menambah saldo driver dan mengabarkannya
+    lewat notifikasi ke aplikasinya. Pakai kalau driver bilang sudah bayar tapi saldo belum masuk.
+    Kolom <span class="font-medium text-foreground">Saldo driver</span> menunjukkan saldo terkini, jadi
+    hasilnya bisa dilihat tanpa membuka halaman lain; muat ulang halaman ini setelah menyinkronkan.
   </p>
 
   <form method="get" class="grid gap-3 rounded-lg border bg-card p-3 sm:grid-cols-3">
@@ -111,6 +114,7 @@ const driverId = parsed.success ? parsed.data.driver_id : undefined;
                 <th scope="col" class="px-3 py-2 font-medium">Dibuat</th>
                 <th scope="col" class="px-3 py-2 font-medium">Driver</th>
                 <th scope="col" class="px-3 py-2 text-right font-medium">Nominal</th>
+                <th scope="col" class="px-3 py-2 text-right font-medium">Saldo driver</th>
                 <th scope="col" class="px-3 py-2 font-medium">Status</th>
                 <th scope="col" class="px-3 py-2 font-medium">Berlaku sampai</th>
                 <th scope="col" class="px-3 py-2 font-medium">Dibayar</th>
@@ -137,6 +141,9 @@ const driverId = parsed.success ? parsed.data.driver_id : undefined;
                       <span class="block text-xs text-muted-foreground">{topup.driver_phone}</span>
                     </td>
                     <td class="px-3 py-2 text-right tabular-nums">{formatRupiah(topup.amount)}</td>
+                    <td class="px-3 py-2 text-right tabular-nums text-muted-foreground">
+                      {formatRupiah(topup.driver_balance)}
+                    </td>
                     <td class="px-3 py-2">
                       <span
                         class={`inline-flex items-center rounded-md px-2 py-0.5 text-xs font-medium ${presentation.className}`}

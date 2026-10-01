@@ -1,6 +1,7 @@
 import { importPKCS8, SignJWT } from 'jose';
 
 import { env } from '@/env';
+import { formatRupiah } from '@/lib/money';
 import { logger } from '@/lib/logging';
 
 import { listDriverDeviceTokens, removeDriverDevice } from './device.service';
@@ -20,8 +21,15 @@ import { listDriverDeviceTokens, removeDriverDevice } from './device.service';
  * kredensial eksternal belum diisi; mengisi secretnya saja sudah cukup untuk menyalakannya.
  */
 
-/** Nama kanal notifikasi Android — harus sama dengan yang dibuat `driver_app`. */
+/**
+ * Nama kanal notifikasi Android — harus sama dengan yang dibuat `driver_app`.
+ *
+ * Dua kanal, bukan satu: Android mengelompokkan notifikasi per kanal, dan driver berhak
+ * mematikan yang satu tanpa kehilangan yang lain. Menaruh "saldo bertambah" di kanal
+ * "Tawaran order" berarti menolak tawaran juga berarti tidak diberi tahu soal uangnya.
+ */
 export const DRIVER_OFFER_CHANNEL_ID = 'connect_orders';
+export const DRIVER_WALLET_CHANNEL_ID = 'connect_wallet';
 
 interface ServiceAccount {
   client_email?: string;
@@ -70,7 +78,7 @@ export interface OfferPushInput {
   total: number;
 }
 
-export interface OfferPushResult {
+export interface DriverPushResult {
   /** false = kredensial belum diisi; tidak ada yang dikirim dan tidak ada yang gagal. */
   configured: boolean;
   driverCount: number;
@@ -134,17 +142,33 @@ async function fcmAccessToken(config: PushConfig): Promise<string> {
 }
 
 /**
+ * Isi satu notifikasi driver.
+ *
+ * Dipisah dari pengirimannya supaya semua jenis pemberitahuan lewat jalur yang sama — satu
+ * tempat yang tahu cara bicara ke FCM, dan `data.type` yang menentukan aplikasi bereaksi apa
+ * (bukan teks notifikasinya).
+ */
+interface DriverPushMessage {
+  title: string;
+  body: string;
+  /** Dibaca aplikasi saat notifikasi diketuk atau tiba di depan. */
+  data: Record<string, string>;
+  /** Kanal notifikasi Android; nama kanal dibuat `driver_app`. */
+  channelId: string;
+}
+
+/**
  * Mengirim satu notifikasi ke satu token.
  *
  * Balasan `404` / `UNREGISTERED` berarti token sudah tidak sah (aplikasi dihapus, token
  * dirotasi). Barisnya dihapus supaya tidak dicoba lagi selamanya; kegagalan lain dianggap
  * sementara dan tidak menyentuh basis data.
  */
-async function sendOfferPush(
+async function sendDriverPush(
   config: PushConfig,
   accessToken: string,
   device: { driverId: string; token: string },
-  input: OfferPushInput,
+  message: DriverPushMessage,
 ): Promise<boolean> {
   const response = await fetch(
     `https://fcm.googleapis.com/v1/projects/${config.projectId}/messages:send`,
@@ -157,18 +181,11 @@ async function sendOfferPush(
       body: JSON.stringify({
         message: {
           token: device.token,
-          notification: {
-            title: 'Order baru di sekitarmu',
-            body: `${input.code} · ${input.pickupAddress}`,
-          },
-          data: {
-            type: 'order.available',
-            order_id: input.orderId,
-            code: input.code,
-          },
+          notification: { title: message.title, body: message.body },
+          data: message.data,
           android: {
             priority: 'high',
-            notification: { channel_id: DRIVER_OFFER_CHANNEL_ID },
+            notification: { channel_id: message.channelId },
           },
           apns: {
             headers: { 'apns-priority': '10' },
@@ -199,42 +216,47 @@ async function sendOfferPush(
 }
 
 /**
- * Mengirim notifikasi "order baru" ke perangkat-perangkat driver yang menerima tawaran.
+ * Mengirim satu pesan ke semua perangkat milik daftar driver.
  *
- * Dipanggil **best-effort** dari feed tawaran: kegagalan di sini tidak boleh menggagalkan
- * pembuatan order atau siaran realtime, karena kanal tetap menjadi jalur utama. Jumlah
- * perangkat dibatasi jumlah driver, dan tiap driver hanya menerima pengiriman saat order baru
- * muncul — bukan pengulangan saat ia bergerak.
+ * Selalu best-effort dan **tidak pernah melempar**: pemanggilnya adalah alur yang lebih penting
+ * daripada notifikasinya (menyimpan tawaran, menambah saldo), jadi kegagalan kirim tidak boleh
+ * ikut menggagalkannya.
  */
-export async function notifyDriversOfferAvailable(input: OfferPushInput): Promise<OfferPushResult> {
-  const devices = await listDriverDeviceTokens(input.driverIds);
+async function dispatchDriverPush(input: {
+  driverIds: readonly string[];
+  message: DriverPushMessage;
+  log: Record<string, unknown>;
+}): Promise<DriverPushResult> {
   const config = getPushConfig();
+  const driverCount = input.driverIds.length;
 
   if (!config) {
-    logger.debug('push_skipped_unconfigured', {
-      order_id: input.orderId,
-      driver_count: input.driverIds.length,
-      device_count: devices.length,
+    logger.debug('push_skipped_unconfigured', { ...input.log, driver_count: driverCount });
+    return { configured: false, driverCount, deviceCount: 0, delivered: 0 };
+  }
+
+  let devices: Awaited<ReturnType<typeof listDriverDeviceTokens>>;
+  try {
+    devices = await listDriverDeviceTokens(input.driverIds);
+  } catch (error) {
+    logger.warn('push_devices_failed', {
+      ...input.log,
+      error: error instanceof Error ? error.message : String(error),
     });
-    return {
-      configured: false,
-      driverCount: input.driverIds.length,
-      deviceCount: devices.length,
-      delivered: 0,
-    };
+    return { configured: true, driverCount, deviceCount: 0, delivered: 0 };
   }
 
   if (devices.length === 0) {
-    return { configured: true, driverCount: input.driverIds.length, deviceCount: 0, delivered: 0 };
+    return { configured: true, driverCount, deviceCount: 0, delivered: 0 };
   }
 
   try {
     const accessToken = await fcmAccessToken(config);
     const results = await Promise.all(
       devices.map((device) =>
-        sendOfferPush(config, accessToken, device, input).catch((error) => {
+        sendDriverPush(config, accessToken, device, input.message).catch((error) => {
           logger.warn('push_send_failed', {
-            order_id: input.orderId,
+            ...input.log,
             error: error instanceof Error ? error.message : String(error),
           });
           return false;
@@ -244,20 +266,99 @@ export async function notifyDriversOfferAvailable(input: OfferPushInput): Promis
 
     return {
       configured: true,
-      driverCount: input.driverIds.length,
+      driverCount,
       deviceCount: devices.length,
       delivered: results.filter(Boolean).length,
     };
   } catch (error) {
     logger.warn('push_dispatch_failed', {
-      order_id: input.orderId,
+      ...input.log,
       error: error instanceof Error ? error.message : String(error),
     });
-    return {
-      configured: true,
-      driverCount: input.driverIds.length,
-      deviceCount: devices.length,
-      delivered: 0,
-    };
+    return { configured: true, driverCount, deviceCount: devices.length, delivered: 0 };
   }
+}
+
+/**
+ * Mengirim notifikasi "order baru" ke perangkat-perangkat driver yang menerima tawaran.
+ *
+ * Dipanggil **best-effort** dari feed tawaran: kegagalan di sini tidak boleh menggagalkan
+ * pembuatan order atau siaran realtime, karena kanal tetap menjadi jalur utama. Jumlah
+ * perangkat dibatasi jumlah driver, dan tiap driver hanya menerima pengiriman saat order baru
+ * muncul — bukan pengulangan saat ia bergerak.
+ */
+export async function notifyDriversOfferAvailable(input: OfferPushInput): Promise<DriverPushResult> {
+  return dispatchDriverPush({
+    driverIds: input.driverIds,
+    message: {
+      title: 'Order baru di sekitarmu',
+      body: `${input.code} · ${input.pickupAddress}`,
+      // Order dirujuk di `data` supaya ketukan notifikasi bisa menyorot kartu yang benar.
+      data: { type: 'order.available', order_id: input.orderId, code: input.code },
+      channelId: DRIVER_OFFER_CHANNEL_ID,
+    },
+    log: { notification: 'order.available', order_id: input.orderId },
+  });
+}
+
+/**
+ * Mengirim satu notifikasi percobaan ke perangkat seorang driver.
+ *
+ * Dipakai halaman `/simulasi`: pertanyaan "kenapa notifikasi tidak muncul" tidak bisa dijawab
+ * dari aplikasi, karena penyebabnya bisa di empat tempat berbeda — kredensial FCM di server,
+ * perangkat yang belum terdaftar, izin notifikasi yang belum diberikan, atau pengiriman yang
+ * ditolak. Fungsi ini sengaja mengembalikan `DriverPushResult` **apa adanya** (bukan
+ * `true`/`false`): pemanggil bisa membedakan "belum dikonfigurasi" dari "tidak ada perangkat"
+ * dari "gagal terkirim".
+ *
+ * Kanalnya kanal tawaran, karena itulah kanal yang paling penting untuk dicoba.
+ */
+export async function notifyDriverTestPush(input: { driverId: string }): Promise<DriverPushResult> {
+  return dispatchDriverPush({
+    driverIds: [input.driverId],
+    message: {
+      title: 'Tes notifikasi Connect',
+      body: 'Notifikasi percobaan dari dashboard. Kalau pesan ini muncul, tawaran order juga akan sampai.',
+      data: { type: 'diagnostic.push_test', driver_id: input.driverId },
+      channelId: DRIVER_OFFER_CHANNEL_ID,
+    },
+    log: { notification: 'diagnostic.push_test', driver_id: input.driverId },
+  });
+}
+
+export interface TopUpPushInput {
+  driverId: string;
+  /** Nominal yang baru masuk. */
+  amount: number;
+  /** Saldo dompet setelah penambahan — angka yang ditampilkan aplikasi. */
+  balance: number;
+}
+
+/**
+ * Mengabarkan saldo bertambah ke driver.
+ *
+ * Kenapa perlu: saldo bisa bertambah tanpa driver menyentuh aplikasinya — notifikasi gateway
+ * yang datang terlambat, atau staf menekan **Sinkronkan** di dashboard. Tanpa kabar ini, satu-
+ * satunya cara driver tahu adalah membuka ulang layar dompetnya, dan sampai itu terjadi beranda
+ * tetap menampilkan saldo lama.
+ *
+ * `data.type` sengaja `wallet.topup_credited` dengan saldo barunya ikut dikirim: aplikasi
+ * memakainya untuk menyegarkan dompet (dan bisa menampilkan angkanya seketika), bukan untuk
+ * menebak-nebak dari teks notifikasi.
+ */
+export async function notifyDriverTopUpCredited(input: TopUpPushInput): Promise<DriverPushResult> {
+  return dispatchDriverPush({
+    driverIds: [input.driverId],
+    message: {
+      title: 'Saldo bertambah',
+      body: `Top up ${formatRupiah(input.amount)} berhasil. Saldo kamu sekarang ${formatRupiah(input.balance)}.`,
+      data: {
+        type: 'wallet.topup_credited',
+        amount: String(input.amount),
+        balance: String(input.balance),
+      },
+      channelId: DRIVER_WALLET_CHANNEL_ID,
+    },
+    log: { notification: 'wallet.topup_credited', driver_id: input.driverId },
+  });
 }

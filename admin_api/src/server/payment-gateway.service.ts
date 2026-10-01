@@ -203,18 +203,26 @@ export function planTopUpNotification(input: {
   transactionStatus: string;
   fraudStatus?: string | undefined;
 }): TopUpNotificationAction {
-  switch (input.transactionStatus) {
+  // Status dibandingkan tanpa peduli huruf besar/kecil. Midtrans tidak konsisten di sini:
+  // dokumentasi status API-nya sendiri memuat contoh `PENDING` bersamaan dengan `pending`
+  // (lihat `docs.midtrans.com/reference/get-transaction-status`). Tanpa normalisasi ini, status
+  // yang sudah lunas bisa jatuh ke cabang `default` dan saldo tidak bertambah — padahal uangnya
+  // sudah masuk.
+  const transactionStatus = input.transactionStatus.trim().toLowerCase();
+  const fraudStatus = input.fraudStatus?.trim().toLowerCase();
+
+  switch (transactionStatus) {
     case 'settlement':
       return { kind: 'credit' };
 
     case 'capture':
-      return input.fraudStatus === 'accept'
+      return fraudStatus === 'accept'
         ? { kind: 'credit' }
-        : { kind: 'ignore', reason: `capture_${input.fraudStatus ?? 'unknown'}` };
+        : { kind: 'ignore', reason: `capture_${fraudStatus ?? 'unknown'}` };
 
     case 'pending':
     case 'authorize':
-      return { kind: 'ignore', reason: input.transactionStatus };
+      return { kind: 'ignore', reason: transactionStatus };
 
     case 'expire':
       return { kind: 'expire' };
@@ -222,7 +230,7 @@ export function planTopUpNotification(input: {
     case 'deny':
     case 'cancel':
     case 'failure':
-      return { kind: 'fail', reason: input.transactionStatus };
+      return { kind: 'fail', reason: transactionStatus };
 
     case 'refund':
     case 'partial_refund':
@@ -231,7 +239,7 @@ export function planTopUpNotification(input: {
       return { kind: 'ignore', reason: 'refund_manual_review' };
 
     default:
-      return { kind: 'ignore', reason: `unmapped_${input.transactionStatus}` };
+      return { kind: 'ignore', reason: `unmapped_${transactionStatus}` };
   }
 }
 

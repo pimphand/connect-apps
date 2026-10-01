@@ -62,6 +62,12 @@ export const fakeDb = {
   update: (...args: unknown[]) => record('update', args),
   insert: (...args: unknown[]) => record('insert', args),
   delete: (...args: unknown[]) => record('delete', args),
+  /**
+   * Transaksi di sini hanya **meneruskan**: seluruh klausa di dalamnya memakai antrean yang
+   * sama, berurutan. Yang diuji adalah urutan keputusannya, dan untuk itu rollback tidak perlu
+   * disimulasikan — kalau kode di dalamnya melempar, errornya tetap naik ke pemanggil.
+   */
+  transaction: async (fn: (tx: unknown) => Promise<unknown>) => fn(fakeDb),
 };
 
 /** Hasil untuk query berikutnya, sesuai urutan eksekusi di kode yang diuji. */

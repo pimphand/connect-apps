@@ -16,7 +16,12 @@ const { listDriverDeviceTokens, removeDriverDevice } = vi.hoisted(() => ({
 vi.mock('@/env', () => ({ env: envMock }));
 vi.mock('@/server/device.service', () => ({ listDriverDeviceTokens, removeDriverDevice }));
 
-import { getPushConfig, notifyDriversOfferAvailable } from '@/server/push.service';
+import {
+  getPushConfig,
+  notifyDriverTestPush,
+  notifyDriverTopUpCredited,
+  notifyDriversOfferAvailable,
+} from '@/server/push.service';
 
 const { privateKey } = generateKeyPairSync('rsa', {
   modulusLength: 2048,
@@ -113,7 +118,10 @@ describe('notifyDriversOfferAvailable', () => {
 
     const result = await notifyDriversOfferAvailable(offerInput);
 
-    expect(result).toMatchObject({ configured: false, deviceCount: 1, delivered: 0 });
+    // Tanpa kredensial, daftar perangkatnya pun tidak perlu dibaca: tidak ada gunanya
+    // menyentuh basis data untuk pengiriman yang pasti tidak terjadi.
+    expect(result).toMatchObject({ configured: false, deviceCount: 0, delivered: 0 });
+    expect(listDriverDeviceTokens).not.toHaveBeenCalled();
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
@@ -160,5 +168,126 @@ describe('notifyDriversOfferAvailable', () => {
 
     expect(result).toMatchObject({ configured: true, delivered: 0 });
     expect(removeDriverDevice).toHaveBeenCalledWith({ driverId: 'drv_1', token: 'tok_mati' });
+  });
+});
+
+/**
+ * Kabar "saldo bertambah". Saldo bisa naik tanpa driver menyentuh aplikasinya — notifikasi
+ * gateway yang datang terlambat, atau staf menekan Sinkronkan di dashboard — jadi aplikasinya
+ * perlu cara tahu: saldonya ikut dikirim supaya dompet bisa disegarkan dengan angka yang benar.
+ */
+describe('notifyDriverTopUpCredited', () => {
+  const fetchMock = vi.fn();
+
+  beforeEach(() => {
+    vi.stubGlobal('fetch', fetchMock);
+    fetchMock.mockReset();
+    listDriverDeviceTokens.mockReset();
+    envMock.FCM_SERVICE_ACCOUNT = serviceAccountJson();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('mengirim nominal dan saldo baru di data, memakai kanal dompet', async () => {
+    listDriverDeviceTokens.mockResolvedValue([
+      { driverId: 'drv_1', token: 'tok_1', platform: 'android' },
+    ]);
+    fetchMock.mockImplementation(respondByUrl({ ok: true, status: 200, text: '' }));
+
+    const result = await notifyDriverTopUpCredited({
+      driverId: 'drv_1',
+      amount: 20_000,
+      balance: 45_000,
+    });
+
+    expect(result).toMatchObject({ configured: true, driverCount: 1, delivered: 1 });
+
+    const sendCall = fetchMock.mock.calls.find((call) =>
+      String(call[0]).startsWith('https://fcm.googleapis.com/'),
+    );
+    const body = String(sendCall?.[1]?.body);
+
+    expect(body).toContain('"type":"wallet.topup_credited"');
+    expect(body).toContain('"balance":"45000"');
+    // Kanal terpisah dari tawaran: mematikan notifikasi order tidak boleh mematikan kabar uang.
+    expect(body).toContain('"channel_id":"connect_wallet"');
+  });
+});
+
+/**
+ * Notifikasi percobaan dari halaman `/simulasi`.
+ *
+ * Yang diuji bukan hanya "terkirim", tetapi juga **bentuk laporan**-nya: staf memakai angka
+ * yang dikembalikan untuk membedakan kredensial yang belum diisi dari perangkat yang belum
+ * terdaftar dari pengiriman yang ditolak. Kalau ketiganya kembali sebagai `delivered: 0`,
+ * halaman itu tidak bisa memberi petunjuk apa pun.
+ */
+describe('notifyDriverTestPush', () => {
+  const fetchMock = vi.fn();
+
+  beforeEach(() => {
+    vi.stubGlobal('fetch', fetchMock);
+    fetchMock.mockReset();
+    listDriverDeviceTokens.mockReset();
+    envMock.FCM_SERVICE_ACCOUNT = serviceAccountJson();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('melaporkan belum dikonfigurasi tanpa mengirim apa pun', async () => {
+    envMock.FCM_SERVICE_ACCOUNT = undefined;
+    listDriverDeviceTokens.mockResolvedValue([
+      { driverId: 'drv_1', token: 'tok_1', platform: 'android' },
+    ]);
+
+    const result = await notifyDriverTestPush({ driverId: 'drv_1' });
+
+    expect(result).toEqual({ configured: false, driverCount: 1, deviceCount: 0, delivered: 0 });
+    expect(listDriverDeviceTokens).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('melaporkan nol perangkat saat driver belum terdaftar', async () => {
+    listDriverDeviceTokens.mockResolvedValue([]);
+
+    const result = await notifyDriverTestPush({ driverId: 'drv_1' });
+
+    expect(result).toEqual({ configured: true, driverCount: 1, deviceCount: 0, delivered: 0 });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('mengirim ke kanal tawaran dengan tipe yang dikenal aplikasi', async () => {
+    listDriverDeviceTokens.mockResolvedValue([
+      { driverId: 'drv_1', token: 'tok_1', platform: 'android' },
+    ]);
+    fetchMock.mockImplementation(respondByUrl({ ok: true, status: 200, text: '' }));
+
+    const result = await notifyDriverTestPush({ driverId: 'drv_1' });
+
+    expect(result).toEqual({ configured: true, driverCount: 1, deviceCount: 1, delivered: 1 });
+
+    const sendCall = fetchMock.mock.calls.find((call) =>
+      String(call[0]).startsWith('https://fcm.googleapis.com/'),
+    );
+    const body = String(sendCall?.[1]?.body);
+
+    // Kanal tawaran: inilah kanal yang paling perlu dibuktikan hidup.
+    expect(body).toContain('"channel_id":"connect_orders"');
+    expect(body).toContain('"type":"diagnostic.push_test"');
+  });
+
+  it('membedakan gagal terkirim dari tidak ada perangkat', async () => {
+    listDriverDeviceTokens.mockResolvedValue([
+      { driverId: 'drv_1', token: 'tok_1', platform: 'android' },
+    ]);
+    fetchMock.mockImplementation(respondByUrl({ ok: false, status: 500, text: 'server error' }));
+
+    const result = await notifyDriverTestPush({ driverId: 'drv_1' });
+
+    expect(result).toEqual({ configured: true, driverCount: 1, deviceCount: 1, delivered: 0 });
   });
 });

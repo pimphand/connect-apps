@@ -35,6 +35,7 @@ import {
 
 import { recordAudit } from './audit.service';
 import { sendDriverGreetingMessage } from './driver-greeting.service';
+import { forceOfflineWhenBalanceBelowMinimum } from './driver.service';
 import { chargeDriverPlatformFeeForCashOrder } from './driver-wallet.service';
 import {
   toOrderDTO,
@@ -645,7 +646,14 @@ export async function transitionOrder(
     await publishOrderOfferRemoved(orderId);
   }
 
-  if (to === 'completed') await settleOrderPayment(orderId);
+  if (to === 'completed') {
+    await settleOrderPayment(orderId);
+
+    // Penyelesaian perjalanan bisa memotong saldo driver (biaya layanan order tunai). Kalau
+    // sisanya di bawah batas, driver dikembalikan Offline **setelah** transisinya sah — bukan
+    // sebelum, supaya order yang sedang ditutup tidak ikut gagal karena saldonya.
+    if (row.driverId) await forceOfflineWhenBalanceBelowMinimum(row.driverId);
+  }
   if (to === 'cancelled') await failOrderPayment(orderId);
 
   return row;

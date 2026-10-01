@@ -33,6 +33,7 @@ import {
 } from './chat.service';
 import { listCustomers } from './customer.service';
 import { recordDriverLocation, setDriverAvailability } from './driver.service';
+import { notifyDriverTestPush } from './push.service';
 import {
   driverSettlementForOrder,
   getDriverBalance,
@@ -296,6 +297,57 @@ export async function updateSimulationDriver(input: {
   });
 
   return { id: input.driverId, is_online: nextOnline, last_lat: nextLat, last_lng: nextLng };
+}
+
+/**
+ * Mengirim satu notifikasi percobaan ke perangkat seorang driver.
+ *
+ * Halaman `/simulasi` sudah bisa menyalakan driver dan membuat order, jadi langkah berikutnya
+ * yang selalu dipertanyakan staf adalah "kenapa notifikasinya tidak muncul di HP itu?".
+ * Jawabannya ada di server — `DriverPushResult` memisahkan tiga sebab yang berbeda: kredensial
+ * FCM belum diisi (`configured: false`), driver belum punya perangkat terdaftar
+ * (`device_count: 0`), atau pengirimannya ditolak (`delivered < device_count`).
+ *
+ * Hasilnya dicatat di audit (`driver.push_test`) supaya jejaknya bisa diperiksa belakangan.
+ * Selalu dituliskan, termasuk saat belum dikonfigurasi — justru itu informasi yang dicari.
+ */
+export async function sendSimulationTestPush(input: {
+  staffId: string;
+  driverId: string;
+  ip: string | null;
+}): Promise<{
+  configured: boolean;
+  device_count: number;
+  delivered: number;
+}> {
+  const [driver] = await db
+    .select({ id: drivers.id })
+    .from(drivers)
+    .where(and(eq(drivers.id, input.driverId), sql`${drivers.deletedAt} IS NULL`))
+    .limit(1);
+
+  if (!driver) throw notFound('Driver tidak ditemukan.');
+
+  const result = await notifyDriverTestPush({ driverId: input.driverId });
+
+  await recordAudit({
+    staffUserId: input.staffId,
+    action: 'driver.push_test',
+    entityType: 'driver',
+    entityId: input.driverId,
+    after: {
+      configured: result.configured,
+      device_count: result.deviceCount,
+      delivered: result.delivered,
+    },
+    ip: input.ip,
+  });
+
+  return {
+    configured: result.configured,
+    device_count: result.deviceCount,
+    delivered: result.delivered,
+  };
 }
 
 /**

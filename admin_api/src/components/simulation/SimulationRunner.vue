@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Ban, ImagePlus, Loader2, Pause, Play, Plus, Send, Wallet } from '@lucide/vue';
+import { Ban, BellRing, ImagePlus, Loader2, Pause, Play, Plus, Send, Wallet } from '@lucide/vue';
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 
 import { Button } from '@/components/ui/button';
@@ -86,6 +86,8 @@ const pickMode = ref<'pickup' | 'drop' | 'driver' | 'fleet' | null>(null);
 const fleetPickDriverId = ref<string | null>(null);
 /** Id driver yang sedang menyimpan perubahan (online/lokasi) — mencegah klik ganda. */
 const fleetBusyId = ref<string | null>(null);
+/** Id driver yang notifikasi ujinya sedang dikirim — mencegah kiriman ganda saat tombol diklik dua kali. */
+const pushTestingId = ref<string | null>(null);
 /**
  * Siapa saja yang bisa mengambil pesanan yang sedang masuk (dihitung server dengan aturan
  * `driverAcceptOrder`). `null` = belum ada pesanan yang bisa diambil, jadi panel tidak
@@ -1277,6 +1279,56 @@ async function toggleDriverOnline(driver: SimulationDriverOptionDTO, next: boole
     log(`${driver.name} (${driver.plate_number}) → ${next ? 'online' : 'offline'}.`, 'action');
 }
 
+/**
+ * Mengirim satu notifikasi percobaan ke perangkat driver ini.
+ *
+ * Notifikasi yang tidak muncul tidak meninggalkan galat di mana pun, jadi balasan server
+ * diterjemahkan menjadi kalimat yang menunjuk penyebabnya: kredensial FCM di server belum diisi,
+ * driver belum punya perangkat terdaftar, atau pengirimannya ditolak. Tanpa pemisahan ini,
+ * "notifikasi tidak muncul" hanya bisa dijawab dengan menebak.
+ */
+async function testDriverPush(driver: SimulationDriverOptionDTO) {
+  if (pushTestingId.value) return;
+  pushTestingId.value = driver.id;
+
+  const label = `${driver.name} (${driver.plate_number})`;
+
+  try {
+    const result = await request<{
+      configured: boolean;
+      device_count: number;
+      delivered: number;
+    }>(`/api/v1/admin/simulation/drivers/${driver.id}/notify`, { method: 'POST' });
+
+    if (!result.configured) {
+      errorMessage.value =
+        'Server belum punya kredensial FCM (FCM_SERVICE_ACCOUNT), jadi tidak ada notifikasi yang bisa dikirim.';
+      log(`${label}: ${errorMessage.value}`, 'error');
+      return;
+    }
+
+    if (result.device_count === 0) {
+      errorMessage.value = `${label} belum punya perangkat notifikasi terdaftar. Minta driver membuka aplikasinya (dan masuk) lebih dulu.`;
+      log(errorMessage.value, 'error');
+      return;
+    }
+
+    if (result.delivered < result.device_count) {
+      errorMessage.value = `Notifikasi uji ke ${label} hanya terkirim ke ${result.delivered} dari ${result.device_count} perangkat.`;
+      log(errorMessage.value, 'error');
+      return;
+    }
+
+    errorMessage.value = '';
+    log(`Notifikasi uji terkirim ke ${label} (${result.delivered} perangkat).`, 'action');
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : 'Gagal mengirim notifikasi uji.';
+    log(`${label}: ${errorMessage.value}`, 'error');
+  } finally {
+    pushTestingId.value = null;
+  }
+}
+
 async function onMapPick(position: LatLng) {
   if (pickMode.value === 'pickup') {
     form.pickupLat = position.lat;
@@ -1572,7 +1624,9 @@ onBeforeUnmount(() => {
           Semua driver aktif tampil di peta beserta lingkaran jangkauannya (radius dari pengaturan
           dashboard). Klik “Lokasi” lalu klik peta untuk memindahkan driver; “Online”/“Offline”
           mengubah kesiapannya menerima order. Perubahan ini memakai jalur yang sama dengan aplikasi
-          driver, jadi driver yang dinyalakan di sini benar-benar ikut penawaran order.
+          driver, jadi driver yang dinyalakan di sini benar-benar ikut penawaran order. “Tes notif”
+          mengirim satu notifikasi percobaan ke perangkatnya — cara tercepat memastikan notifikasi
+          tawaran benar-benar sampai sebelum menunggu order sungguhan.
         </p>
 
         <!-- Begitu ada pesanan masuk, tandai siapa saja yang bisa mengambilnya (dihitung
@@ -1656,6 +1710,18 @@ onBeforeUnmount(() => {
                 @click="startFleetPick(row.driver.id)"
               >
                 Lokasi
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                title="Kirim satu notifikasi percobaan ke perangkat driver ini"
+                :disabled="fleetBusyId === row.driver.id || pushTestingId !== null"
+                @click="testDriverPush(row.driver)"
+              >
+                <Loader2 v-if="pushTestingId === row.driver.id" class="animate-spin" />
+                <BellRing v-else />
+                Tes notif
               </Button>
               <Button
                 type="button"

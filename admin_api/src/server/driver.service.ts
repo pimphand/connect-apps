@@ -3,12 +3,15 @@ import { randomUUID } from 'node:crypto';
 import { and, desc, eq, inArray, sql, type SQL } from 'drizzle-orm';
 
 import { db } from '@/db/client';
-import { driverDocuments, drivers, orderEvents, orders } from '@/db/schema';
+import { driverDevices, driverDocuments, drivers, orderEvents, orders } from '@/db/schema';
 import { businessError, conflict, notFound } from '@/lib/http/errors';
+import { formatRupiah } from '@/lib/money';
 import { buildPage, clampLimit, decodeCursor } from '@/lib/pagination';
-import { publishOrderEvent } from '@/realtime/publish';
+import { publishDriverOffersEvent, publishOrderEvent } from '@/realtime/publish';
 import type { DriverDocumentKind } from '@/types/drivers';
 import { DRIVER_TRACKED_STATUSES } from '@/types/orders';
+
+import { DRIVER_MIN_BALANCE_TO_ONLINE } from '@/types/driver-money';
 
 import { recordAudit } from './audit.service';
 import {
@@ -19,6 +22,7 @@ import {
   storeDriverPhoto,
 } from './driver-asset.service';
 import { toDriverDTO, toDriverDocumentDTO, type DriverDetailDTO, type DriverDTO, type DriverRow } from './dto';
+import { getDriverBalance } from './driver-wallet.service';
 import { cursorCondition } from './paging';
 import { buildDriverLocationEvent } from './route.service';
 
@@ -84,7 +88,7 @@ export async function getDriverDetail(
 ): Promise<DriverDetailDTO> {
   const driver = await getDriverById(driverId);
 
-  const [documents, stats] = await Promise.all([
+  const [documents, stats, devices] = await Promise.all([
     db.select().from(driverDocuments).where(eq(driverDocuments.driverId, driverId)).orderBy(driverDocuments.kind),
     db
       .select({
@@ -93,6 +97,12 @@ export async function getDriverDetail(
       })
       .from(orders)
       .where(eq(orders.driverId, driverId)),
+    // Perangkat notifikasi: nol baris berarti tidak ada yang bisa dikirimi notifikasi push,
+    // dan itu satu-satunya hal yang perlu dilihat staf saat notifikasinya "tidak muncul".
+    db
+      .select({ count: sql<number>`COUNT(*)::int` })
+      .from(driverDevices)
+      .where(eq(driverDevices.driverId, driverId)),
   ]);
 
   const counts = stats[0];
@@ -106,6 +116,7 @@ export async function getDriverDetail(
     documents: documents.map((document) => toDriverDocumentDTO(document, options)),
     completed_orders: counts?.completed ?? 0,
     cancelled_orders: counts?.cancelled ?? 0,
+    registered_devices: devices[0]?.count ?? 0,
   };
 }
 
@@ -138,6 +149,61 @@ export async function updateDriverPhoto(input: {
   await discardDriverAsset(driver.photoKey);
 
   return toDriverDTO(updated);
+}
+
+/**
+ * Mengganti foto profil driver **atas nama staf**.
+ *
+ * Foto profil bukan lagi wewenang driver (`POST /api/v1/driver/me/photo` menolaknya): ia
+ * dipakai penumpang untuk mencocokkan orang yang datang dengan yang terdaftar, jadi yang
+ * menentukannya adalah staf yang memang memverifikasi identitasnya. Pembungkus ini ada
+ * supaya jejaknya ikut tercatat — `updateDriverPhoto()` sendiri tidak menulis audit karena
+ * ia tidak tahu siapa pelakunya.
+ */
+export async function setDriverPhotoByStaff(input: {
+  staff: { id: string };
+  driverId: string;
+  bytes: Uint8Array;
+  ip: string | null;
+}): Promise<DriverDetailDTO> {
+  const before = await getDriverById(input.driverId);
+  await updateDriverPhoto({ driverId: input.driverId, bytes: input.bytes });
+
+  await recordAudit({
+    staffUserId: input.staff.id,
+    action: 'driver.update_photo',
+    entityType: 'driver',
+    entityId: input.driverId,
+    // Kunci objeknya tidak ikut dicatat: yang perlu diketahui pembaca audit adalah *apakah*
+    // fotonya ada sebelum dan sesudah, bukan nama berkasnya di bucket.
+    before: { has_photo: before.photoKey !== null },
+    after: { has_photo: true },
+    ip: input.ip,
+  });
+
+  return getDriverDetail(input.driverId, { asStaff: true });
+}
+
+/** Menghapus foto profil atas nama staf; aplikasi kembali memakai avatar bawaan. */
+export async function removeDriverPhotoByStaff(input: {
+  staff: { id: string };
+  driverId: string;
+  ip: string | null;
+}): Promise<DriverDetailDTO> {
+  const before = await getDriverById(input.driverId);
+  await removeDriverPhoto(input.driverId);
+
+  await recordAudit({
+    staffUserId: input.staff.id,
+    action: 'driver.remove_photo',
+    entityType: 'driver',
+    entityId: input.driverId,
+    before: { has_photo: before.photoKey !== null },
+    after: { has_photo: false },
+    ip: input.ip,
+  });
+
+  return getDriverDetail(input.driverId, { asStaff: true });
 }
 
 /** Menghapus foto profil; aplikasi kembali memakai avatar bawaan. */
@@ -366,6 +432,23 @@ export async function setDriverAvailability(input: {
     throw conflict('DRIVER_NOT_ACTIVE', 'Driver belum aktif, tidak bisa mengubah status online.');
   }
 
+  // Syarat saldo diperiksa **hanya saat menyala**: driver yang sudah Online tidak dilempar
+  // keluar dari sesi yang sedang berjalan — order yang sedang dijalaninya tetap bisa
+  // diselesaikan. Yang dicegah adalah *memulai* sesi dengan saldo yang tidak cukup
+  // menanggung biaya layanan tunai. Konsekuensinya dijaga di tempat lain:
+  // `forceOfflineWhenBalanceBelowMinimum()` dipanggil setelah penyelesaian perjalanan.
+  if (input.isOnline) {
+    const balance = await getDriverBalance(driver.id);
+    if (balance < DRIVER_MIN_BALANCE_TO_ONLINE) {
+      throw businessError(
+        'DRIVER_BALANCE_TOO_LOW',
+        `Saldo minimal ${formatRupiah(DRIVER_MIN_BALANCE_TO_ONLINE)} untuk mulai Online. ` +
+          `Saldo kamu ${formatRupiah(balance)} — top up dulu.`,
+        { balance, required: DRIVER_MIN_BALANCE_TO_ONLINE },
+      );
+    }
+  }
+
   const now = new Date();
   const [updated] = await db
     .update(drivers)
@@ -383,6 +466,46 @@ export async function setDriverAvailability(input: {
   if (!updated) throw notFound('Driver tidak ditemukan.');
 
   return toDriverDTO(updated);
+}
+
+/**
+ * Memaksa driver kembali Offline kalau saldonya sudah di bawah batas setelah perjalanan
+ * selesai. Mengembalikan `true` kalau statusnya benar-benar berubah.
+ *
+ * Kenapa perlu: order tunai menagih biaya layanan ke saldo driver **di akhir** perjalanan.
+ * Tanpa aturan ini, driver bisa terus Online dengan saldo Rp 0 dan baru ditolak saat
+ * menyelesaikan perjalanan berikutnya — penumpang sudah diantar, tetapi ordernya tidak bisa
+ * ditutup. Memaksanya Offline begitu saldonya habis membuat masalahnya muncul saat driver
+ * bisa langsung memperbaikinya (top up), bukan saat ia sedang memegang penumpang.
+ *
+ * Penulisan statusnya bersyarat `is_online = true` supaya tidak menimpa keadaan yang lebih
+ * baru (mis. driver menekan Online lagi setelah top up di sela perjalanan) dan supaya
+ * panggilan yang berulang tidak mengirim event kedua.
+ */
+export async function forceOfflineWhenBalanceBelowMinimum(driverId: string): Promise<boolean> {
+  const balance = await getDriverBalance(driverId);
+  if (balance >= DRIVER_MIN_BALANCE_TO_ONLINE) return false;
+
+  const now = new Date();
+  const updated = await db
+    .update(drivers)
+    .set({ isOnline: false, updatedAt: now })
+    .where(and(eq(drivers.id, driverId), eq(drivers.isOnline, true)))
+    .returning({ id: drivers.id });
+
+  if (updated.length === 0) return false;
+
+  // Diberitahukan lewat kanal tawaran milik driver ini supaya aplikasi yang masih terbuka
+  // segera tahu — bukan menunggu sampai ia mencoba menerima order yang tidak akan datang.
+  await publishDriverOffersEvent(driverId, {
+    type: 'driver.offline',
+    reason: 'BALANCE_BELOW_MINIMUM',
+    balance,
+    min_balance: DRIVER_MIN_BALANCE_TO_ONLINE,
+    at: now.toISOString(),
+  });
+
+  return true;
 }
 
 /**

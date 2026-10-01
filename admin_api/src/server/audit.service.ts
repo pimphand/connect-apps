@@ -22,6 +22,9 @@ export const AUDIT_ACTIONS = [
   'order.simulate_message',
   // Halaman /simulasi juga bisa mengonlinekan driver dan memindahkan posisinya (armada uji).
   'driver.simulate_state',
+  // Notifikasi percobaan dari halaman /simulasi — jejaknya berguna saat menelusuri
+  // "apakah server benar-benar mengirim?".
+  'driver.push_test',
   'driver.wallet_topup',
   'driver.topup_sync',
   'customer.wallet_topup',
@@ -29,6 +32,8 @@ export const AUDIT_ACTIONS = [
   'driver.reject_document',
   'driver.suspend',
   'driver.activate',
+  'driver.update_photo',
+  'driver.remove_photo',
   'customer.block',
   'customer.unblock',
   'payment.refund',

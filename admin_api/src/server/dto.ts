@@ -321,6 +321,15 @@ export interface DriverDetailDTO extends DriverDTO {
   documents: DriverDocumentDTO[];
   completed_orders: number;
   cancelled_orders: number;
+  /**
+   * Jumlah perangkat yang terdaftar untuk menerima notifikasi push.
+   *
+   * Dipakai staf untuk menjawab "kenapa notifikasinya tidak muncul": nol berarti server tidak
+   * punya alamat tujuan sama sekali, dan penyebabnya ada di aplikasi (belum masuk ulang sejak
+   * fitur ini ada, konfigurasi Firebase belum ada, atau izin notifikasi belum diberikan) —
+   * bukan di pengiriman.
+   */
+  registered_devices: number;
 }
 
 export function toDriverDTO(driver: DriverRow): DriverDTO {

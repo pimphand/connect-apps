@@ -32,6 +32,8 @@ try {
 
 const canVerify = hasPermission(staff.role, 'driver:verify_document');
 const canSuspend = hasPermission(staff.role, 'driver:suspend');
+// Foto profil hanya bisa diatur dari sini: aplikasi driver menolak menggantinya sendiri.
+const canManagePhoto = hasPermission(staff.role, 'driver:update_photo');
 // Jalan pintas ke daftar top up driver yang sedang dibuka.
 const canReadTopUps = hasPermission(staff.role, 'topup:read');
 ---
@@ -68,12 +70,58 @@ const canReadTopUps = hasPermission(staff.role, 'topup:read');
               </div>
             )
           }
-          <div>
+          <div class="min-w-0 flex-1">
             <p class="text-sm font-medium">{driver.name}</p>
             <p class="text-xs text-muted-foreground">
-              {driver.photo_url ? 'Foto profil diperbarui driver' : 'Driver belum mengunggah foto profil'}
+              {
+                driver.photo_url
+                  ? 'Foto profil penanda identitas driver.'
+                  : 'Belum ada foto profil. Penumpang hanya melihat nama dan platnya.'
+              }
             </p>
           </div>
+          {
+            canManagePhoto && (
+              <div class="flex shrink-0 flex-col items-stretch gap-2">
+                <form
+                  method="post"
+                  action={`/api/dashboard/drivers/${driver.id}/photo`}
+                  enctype="multipart/form-data"
+                  class="flex items-center gap-2"
+                >
+                  <label for="driver-photo" class="sr-only">
+                    Berkas foto profil
+                  </label>
+                  <input
+                    id="driver-photo"
+                    type="file"
+                    name="photo"
+                    accept="image/*"
+                    required
+                    class="w-56 rounded-md border bg-background px-2 py-1 text-xs file:mr-2 file:rounded file:border-0 file:bg-muted file:px-2 file:py-1 file:text-xs"
+                  />
+                  <button
+                    type="submit"
+                    class="h-8 rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground hover:bg-primary/90"
+                  >
+                    {driver.photo_url ? 'Ganti foto' : 'Unggah foto'}
+                  </button>
+                </form>
+
+                {driver.photo_url && (
+                  <form method="post" action={`/api/dashboard/drivers/${driver.id}/photo`}>
+                    <input type="hidden" name="action" value="remove" />
+                    <button
+                      type="submit"
+                      class="h-8 w-full rounded-md border border-destructive/50 px-3 text-xs text-destructive hover:bg-destructive/10"
+                    >
+                      Hapus foto
+                    </button>
+                  </form>
+                )}
+              </div>
+            )
+          }
         </section>
 
         <section class="grid gap-4 rounded-lg border bg-card p-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -104,6 +152,15 @@ const canReadTopUps = hasPermission(staff.role, 'topup:read');
           <div>
             <p class="text-xs text-muted-foreground">Order dibatalkan</p>
             <p class="text-sm tabular-nums">{driver.cancelled_orders}</p>
+          </div>
+          <div>
+            <p class="text-xs text-muted-foreground">Perangkat notifikasi</p>
+            <p class="text-sm tabular-nums">
+              {driver.registered_devices}
+              {driver.registered_devices === 0 && (
+                <span class="text-xs font-normal text-destructive"> · belum terdaftar</span>
+              )}
+            </p>
           </div>
           <div>
             <p class="text-xs text-muted-foreground">Posisi terakhir</p>
