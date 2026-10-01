@@ -40,14 +40,39 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
   /// Sisa waktu tunggu dari `RATE_LIMITED` (detik); selama > 0 tombol Daftar dimatikan.
   int _retryAfterSeconds = 0;
 
+  /// Semua kolom formulir; dipakai untuk mendengarkan perubahan isi.
+  List<TextEditingController> get _controllers => [
+    _nameController,
+    _phoneController,
+    _plateController,
+    _passwordController,
+    _confirmController,
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    // Pesan galat dari server hanya menggambarkan isi formulir saat itu. Begitu pengguna
+    // memperbaiki salah satu kolom, sembunyikan supaya tidak menyesatkan. Hitung mundur
+    // `RATE_LIMITED` sengaja tidak direset: mengubah ketikan tidak menghapus batas server.
+    for (final controller in _controllers) {
+      controller.addListener(_clearError);
+    }
+  }
+
   @override
   void dispose() {
-    _nameController.dispose();
-    _phoneController.dispose();
-    _plateController.dispose();
-    _passwordController.dispose();
-    _confirmController.dispose();
+    for (final controller in _controllers) {
+      controller.removeListener(_clearError);
+      controller.dispose();
+    }
     super.dispose();
+  }
+
+  /// Menghapus pesan galat saat pengguna mengubah isi formulir.
+  void _clearError() {
+    if (_errorMessage == null) return;
+    setState(() => _errorMessage = null);
   }
 
   Future<void> _submit() async {

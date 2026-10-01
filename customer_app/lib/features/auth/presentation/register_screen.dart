@@ -35,14 +35,38 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
   bool _submitting = false;
   String? _errorMessage;
 
+  /// Semua kolom formulir; dipakai untuk mendengarkan perubahan isi.
+  List<TextEditingController> get _controllers => [
+    _nameController,
+    _emailController,
+    _phoneController,
+    _passwordController,
+    _confirmController,
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    // Pesan galat dari server hanya menggambarkan isi formulir saat itu. Begitu pengguna
+    // memperbaiki salah satu kolom, sembunyikan supaya tidak menyesatkan.
+    for (final controller in _controllers) {
+      controller.addListener(_clearError);
+    }
+  }
+
   @override
   void dispose() {
-    _nameController.dispose();
-    _emailController.dispose();
-    _phoneController.dispose();
-    _passwordController.dispose();
-    _confirmController.dispose();
+    for (final controller in _controllers) {
+      controller.removeListener(_clearError);
+      controller.dispose();
+    }
     super.dispose();
+  }
+
+  /// Menghapus pesan galat saat pengguna mengubah isi formulir.
+  void _clearError() {
+    if (_errorMessage == null) return;
+    setState(() => _errorMessage = null);
   }
 
   /// Menyamakan format nomor sebelum dikirim: buang spasi, tanda hubung, dan tanda kurung.

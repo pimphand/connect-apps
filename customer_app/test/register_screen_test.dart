@@ -194,4 +194,29 @@ void main() {
     // Tetap di layar daftar supaya data bisa diperbaiki.
     expect(find.text('Buat akun Connect'), findsOneWidget);
   });
+
+  testWidgets('menyembunyikan pesan server begitu pengguna memperbaiki isian', (tester) async {
+    final repository = _FakeAuthRepository(
+      registerError: const ApiException(
+        message: 'Email sudah terdaftar. Gunakan email lain.',
+        code: 'EMAIL_TAKEN',
+        statusCode: 409,
+      ),
+    );
+    await _pumpRegisterScreen(tester, _container(repository));
+
+    await tester.enterText(find.byType(TextFormField).at(0), 'Penumpang Baru');
+    await tester.enterText(find.byType(TextFormField).at(1), 'ayu@example.com');
+    await tester.enterText(find.byType(TextFormField).at(2), '081234567890');
+    await tester.enterText(find.byType(TextFormField).at(3), 'Rahasia#2026');
+    await tester.enterText(find.byType(TextFormField).at(4), 'Rahasia#2026');
+
+    await _tapSubmit(tester);
+    expect(find.text('Email sudah terdaftar. Gunakan email lain.'), findsOneWidget);
+
+    // Begitu satu kolom diubah, pesan lama tidak lagi relevan dan harus hilang.
+    await tester.enterText(find.byType(TextFormField).at(1), 'lain@example.com');
+    await tester.pumpAndSettle();
+    expect(find.text('Email sudah terdaftar. Gunakan email lain.'), findsNothing);
+  });
 }
