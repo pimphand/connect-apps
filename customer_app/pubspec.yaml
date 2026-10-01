@@ -51,6 +51,13 @@ dependencies:
   intl: ^0.20.3
   image_picker: ^1.2.3
   flutter_image_compress: ^2.5.1
+  # Firebase disiapkan lewat `flutterfire configure` (project `connect-317df`), jadi
+  # `lib/firebase_options.dart` hasil CLI itu perlu bisa dikompilasi. `firebase_core` adalah
+  # satu-satunya bagian yang dibutuhkan untuk itu — aplikasi penumpang belum memakai fitur
+  # Firebase apa pun (notifikasi order baru fase 2 hanya untuk `driver_app`). Menambahkannya
+  # di sini juga menjaga build tetap bisa jalan: plugin Gradle Google Services diterapkan
+  # **hanya bila** `google-services.json` ada (lihat `android/app/build.gradle.kts`).
+  firebase_core: ^4.15.0
 dev_dependencies:
   flutter_test:
     sdk: flutter

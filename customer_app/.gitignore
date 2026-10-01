@@ -46,3 +46,11 @@ app.*.map.json
 
 # Widget Preview related
 .widget_preview/
+
+# Firebase (rahasia per project, tidak pernah di-commit).
+# Aplikasi tetap dibangun dan berjalan tanpa berkas ini; yang hilang hanyalah konfigurasi
+# Firebase-nya (plugin Gradle Google Services diterapkan bersyarat, lihat
+# `android/app/build.gradle.kts`). Pola yang sama dipakai `driver_app`.
+android/app/google-services.json
+ios/Runner/GoogleService-Info.plist
+macos/Runner/GoogleService-Info.plist

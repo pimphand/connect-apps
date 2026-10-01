@@ -4,6 +4,14 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+// Plugin Google Services (Firebase) diterapkan **hanya kalau `google-services.json` ada**.
+// Berkas itu rahasia per project dan tidak ikut di repo; menerapkan pluginnya tanpa berkas
+// tersebut membuat build gagal — jadi membangun aplikasi tanpa konfigurasi Firebase harus
+// tetap mungkin. Pola ini sama dengan `driver_app`.
+if (file("google-services.json").exists()) {
+    apply(plugin = "com.google.gms.google-services")
+}
+
 android {
     namespace = "com.example.owjek"
     compileSdk = flutter.compileSdkVersion
