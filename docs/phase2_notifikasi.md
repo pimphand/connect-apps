@@ -96,6 +96,64 @@ Begitu aplikasi diletakkan di latar belakang atau ditutup, order lewat tanpa sat
   ada — supaya membangun aplikasi tanpa konfigurasi Firebase tetap mungkin.
 - **`.gitignore`**: ketiga berkas konfigurasi Firebase diabaikan (rahasia per project).
 
+### Notifikasi kedua: saldo bertambah (1 Okt 2026)
+
+**Masalah.** Saldo driver bisa bertambah tanpa ia menyentuh aplikasinya — notifikasi gateway yang
+datang terlambat (Worker sedang diperbarui, URL notifikasi belum dipasang), atau staf menekan
+**Sinkronkan** di `/dashboard/topups`. Sampai ini ada, satu-satunya cara driver tahu adalah
+membuka ulang layar dompetnya; sebelum itu beranda terus menampilkan saldo lama, dan staf yang
+baru menyinkronkan tidak melihat angka apa pun berubah.
+
+- **Kanal Android terpisah** `connect_wallet` (server: `DRIVER_WALLET_CHANNEL_ID`). Kalau kabar
+  uang menumpang di kanal `connect_orders`, mematikan notifikasi tawaran berarti juga tidak
+  diberi tahu soal saldo.
+- **`notifyDriverTopUpCredited({driverId, amount, balance})`** memakai pengiriman FCM yang sama
+  dengan tawaran. Isi `data`-nya `type: wallet.topup_credited` + `amount` + `balance`, jadi
+  aplikasi menyegarkan dompet dari **angka yang benar** — bukan menebak dari teks notifikasi.
+- **Pemicu menempel di penyelesaian top up** (`settleDriverTopUpFromNotification`), jalur yang
+  sama dengan webhook — jadi sync manual dan notifikasi gateway sama-sama mengabarkan. Kirimannya
+  diletakkan **di luar** blok yang bisa mengembalikan niat ke `pending`, supaya kegagalan
+  notifikasi tidak pernah membatalkan saldo yang sudah masuk.
+- **`driver_app`**: `PushNotifications.walletUpdated` (stream) disimak `walletProvider`; dompet
+  dibaca sekali lagi begitu kabar tiba, dan ketukan notifikasi membuka layar dompet — bukan
+  beranda. `main.dart` meng-override `pushNotificationsProvider` dengan instance yang sudah
+  diinisialisasi supaya stream itu benar-benar didengarkan.
+- **Di depan, banner tetap disembunyikan** (aturan yang sama dengan tawaran): yang berubah adalah
+  angka saldo di layar, bukan munculnya banner kedua.
+
+### “Notifikasi belum muncul” — urutan pemeriksaannya (1 Okt 2026)
+
+Diperiksa berurutan; yang pertama masih berlaku menghentikan sisanya.
+
+| # | Periksa | Kalau gagal |
+| --- | --- | --- |
+| 1 | `driver_devices` ada barisnya untuk driver itu (atau lihat kolom **Perangkat notifikasi** di detail driver) | Server tidak punya alamat tujuan: tidak ada yang dikirim, dan tidak ada galat — lihat dua sebab di bawah |
+| 2 | Driver pernah menekan **Masuk** sejak fitur ini ada | Perangkat hanya didaftarkan saat masuk/daftar → ini dulunya celah nyata; sekarang `restore()` juga mendaftar |
+| 3 | Izin notifikasi diberikan (Android 13+) | OS membuang notifikasinya tanpa galat; dulunya izin hanya diminta **setelah** server menyetujui Online → sekarang diminta saat niatnya |
+| 4 | Driver benar-benar bisa Online | Tanpa Online, tidak ada tawaran yang dikirim ke siapa pun — **dan sejak aturan saldo minimum Rp10.000, driver bersaldo 0 tidak bisa Online sama sekali** (top up dulu) |
+| 5 | Aplikasi sedang di latar belakang | Di depan, bannernya memang disembunyikan dengan sengaja; yang berubah adalah angka saldo di layar |
+| 6 | Kredensial: `FCM_SERVICE_ACCOUNT` terisi, `MIDTRANS_SERVER_KEY` berisi *server key* | Tanpa kredensial FCM, pengiriman dilewati (level debug). Tanpa server key yang benar, top up tidak pernah lunas → tidak ada yang dikabarkan |
+
+Bukti bahwa sisi server sehat: probe FCM (P25) membalas `400 INVALID_ARGUMENT` untuk token palsu — artinya autentikasi, project, dan HTTP v1 sudah benar.
+
+#### Cara tercepat: tombol “Tes notif” di `/simulasi` (1 Okt 2026)
+
+Langkah 1–3 di tabel itu adalah yang paling sering jadi penyebab, dan ketiganya tidak terlihat
+dari aplikasi. Karena itu setiap baris armada di `/simulasi` punya tombol **Tes notif** — satu
+notifikasi ke kanal tawaran, sekali klik, tanpa perlu menunggu order sungguhan dan tanpa
+mencampur variabel lain (Online, saldo, radius).
+
+Balasannya sengaja memisahkan sebabnya:
+
+| Balasan | Artinya |
+| --- | --- |
+| “Server belum punya kredensial FCM” | `FCM_SERVICE_ACCOUNT` belum diisi / JSON-nya tidak sah (langkah 6) |
+| “belum punya perangkat notifikasi terdaftar” | Langkah 1–2: aplikasi driver belum pernah mendaftarkan tokennya |
+| “hanya terkirim ke N dari M perangkat” | Pengiriman ditolak FCM (token mati, atau izin/kanal diblokir) |
+| “Notifikasi uji terkirim” | Server → perangkat sudah benar; sisanya ada di HP (izin, mode hemat baterai) |
+
+Kiriman ini juga tercatat di audit log sebagai `driver.push_test`.
+
 ### Konfigurasi Firebase (R4c) — ✅ terpasang, kecuali kunci APNs
 
 Tiga hal, semuanya rahasia per project sehingga tidak bisa ikut di repo:

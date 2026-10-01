@@ -1776,3 +1776,271 @@ di entri ini; hasilnya murni keadaan runtime.
   (dialog izin muncul di sini), lalu pastikan `driver_devices` bertambah dan notifikasi tiba
   saat aplikasi di latar belakang.
 
+## P26. Saldo minimum Rp10.000 untuk Online + dipaksa Offline setelah perjalanan (1 Okt 2026)
+
+Aturan produk: driver hanya boleh **Online** kalau saldo dompetnya minimal **Rp10.000**, dan
+kalau setelah menyelesaikan perjalanan saldonya jatuh di bawah angka itu, server langsung
+mematikan status Online-nya.
+
+### Kenapa
+
+Order tunai menagih biaya layanan ke **saldo driver**, dan penagihan itu baru terjadi di ujung
+perjalanan. Sebelum aturan ini, driver bersaldo Rp 0 tetap bisa Online dan baru ditolak saat
+menutup perjalanan — penumpang sudah diantar, order tidak bisa diselesaikan, dan perbaikannya
+(top up) harus dilakukan dengan penumpang masih menunggu. Menahan Online sejak awal memindahkan
+masalah itu ke saat driver bisa langsung memperbaikinya.
+
+### Yang dikerjakan
+
+1. **`admin_api/src/types/driver-money.ts`** — konstanta `DRIVER_MIN_BALANCE_TO_ONLINE = 10_000`,
+   dan `DriverWalletDTO` mendapat `min_online_balance` (pola yang sama dengan `topup.min_amount`:
+   angka aturannya hidup di server, aplikasi tidak menyalinnya).
+2. **`admin_api/src/server/driver.service.ts`** — `setDriverAvailability()` menolak `is_online: true`
+   dengan `DRIVER_BALANCE_TOO_LOW` (422) saat saldonya kurang; dan fungsi baru
+   `forceOfflineWhenBalanceBelowMinimum()` yang dipanggil **setelah** transisi order ke
+   `completed` berhasil (`order.service.ts`), bersyarat `is_online = true` supaya tidak menimpa
+   keadaan yang lebih baru dan tidak mengirim event kedua.
+3. **`admin_api/src/types/realtime.ts`** — event feed baru `driver.offline` (membawa saldo dan
+   batasnya) yang disiarkan ke kanal tawaran driver, supaya aplikasi yang sedang membuka beranda
+   tahu dan bukan hanya bingung karena tawaran berhenti datang.
+4. **`driver_app`** — `DriverWallet.minOnlineBalance` + `belowOnlineMinimum`; `_OfflineHint` di
+   beranda menyebut syaratnya **sebelum** sakelar ditekan; `AuthController.markOffline()` untuk
+   event `driver.offline`; dan `ActiveOrderController` membaca ulang profil sekali begitu
+   perjalanan selesai (kanal tawaran tertutup selama ada order, jadi event-nya tidak sampai).
+
+### Keputusan
+
+1. **Ditegakkan di satu tempat.** Baik aplikasi driver maupun halaman `/simulasi` lewat
+   `setDriverAvailability()` yang sama — konsekuensinya, staf yang mengonlinekan driver bersaldo
+   kurang di `/simulasi` juga ditolak dan harus menekan tombol top up di halaman itu dulu.
+   Itu memang yang tertulis di komentar `updateSimulationDriver`: simulasi memakai aturan yang
+   sama, bukan salinannya.
+2. **Syaratnya diperiksa hanya saat menyala.** Driver yang sudah Online lalu saldonya terpakai
+   tidak dicabut dari sesinya saat itu; yang dicegah adalah *memulai* sesi. Pemaksaan Offline
+   hanya terjadi pada momen perjalanan selesai.
+3. **Aplikasi tidak menghitung ulang aturannya.** Sakelar Online sengaja tidak dimatikan di
+   klien: penolakannya datang dari server (`DRIVER_BALANCE_TOO_LOW`) dan tampil sebagai snackbar.
+   Yang dilakukan klien hanyalah *menjelaskan* syaratnya lebih dulu lewat `min_online_balance`.
+
+### Verifikasi
+
+| Pemeriksaan | Hasil |
+| --- | --- |
+| `bun run check` | ✅ 0 errors (264 berkas) |
+| `bun run lint` | ✅ bersih |
+| `bun run test` | ✅ 33 berkas / **329 uji** (`tests/unit/driver-online-balance.test.ts` baru: 6 uji) |
+| `flutter analyze` (`driver_app`) | ✅ No issues found |
+| `flutter test` (`driver_app`) | ✅ **105 lulus** + 1 dilewati (4 uji baru: batas saldo + parsing `driver.offline`) |
+
+## P27. Foto profil driver diatur admin + dokumen terverifikasi tidak lagi ditampilkan (1 Okt 2026)
+
+Dua aturan produk yang keduanya menyentuh tab **Profil** di `driver_app`:
+
+1. driver **tidak boleh** mengganti fotonya sendiri — yang memasangnya admin lewat dashboard;
+2. dokumen yang sudah terverifikasi **tidak ditampilkan lagi**, dan kalau ketiganya sudah
+   terverifikasi, bagian "Dokumen" hilang sama sekali.
+
+### Kenapa
+
+Foto profil dipakai penumpang untuk mencocokkan orang yang datang dengan yang terdaftar, jadi
+ia bagian dari verifikasi identitas — bukan hiasan yang pantas diganti sendiri. Pada dokumen,
+baris yang sudah terverifikasi tidak menyisakan apa pun untuk dikerjakan driver; menampilkannya
+hanya menyediakan tombol "Ganti" yang justru **membatalkan** verifikasinya (`uploadDocument`
+mereset `verified_at` di server).
+
+### Yang dikerjakan
+
+1. **`admin_api/src/pages/api/v1/driver/me/photo.ts`** — `POST`/`DELETE` tidak lagi menyimpan
+   apa pun; keduanya membalas `403 DRIVER_PHOTO_ADMIN_ONLY`. Rutenya tetap ada (bukan `404`)
+   supaya aplikasi versi lama mendapat penjelasan, bukan kegagalan yang tidak bisa dijelaskan.
+   `GET` tidak berubah: aplikasi masih perlu menampilkan fotonya saat bucket belum punya alamat
+   publik.
+2. **`admin_api/src/server/driver.service.ts`** — `setDriverPhotoByStaff()` /
+   `removeDriverPhotoByStaff()`: pembungkus tipis di atas `updateDriverPhoto()`/
+   `removeDriverPhoto()` yang menambahkan **audit** (`driver.update_photo`,
+   `driver.remove_photo`). Yang dicatat `has_photo: true/false`, bukan kunci objeknya.
+3. **`admin_api/src/pages/api/dashboard/drivers/[id]/photo.ts`** (baru) — unggah (multipart,
+   field `photo`) dan hapus (`action=remove`) oleh staf, di balik izin `driver:update_photo`.
+   Rute terpisah dari `[id].ts` karena body hanya boleh dibaca sekali dan kedua bentuk body itu
+   saling meniadakan; izinnya juga berbeda dari aksi status/dokumen. Formnya ditambahkan di
+   kartu identitas `dashboard/drivers/[id].astro`.
+4. **`driver_app`** — `uploadPhoto`/`deletePhoto` dihapus dari `DriverRepository` (termasuk
+   `pickProfilePhoto`), dan `DriverAvatar` kehilangan `onTap` supaya tidak ada layar yang bisa
+   memasang aksi tulis lagi. Kartu identitas kini menyebut "Foto profil diatur admin".
+5. **`DocumentUploadCard`** — hanya menampilkan jenis yang masih bisa dikerjakan (belum ada
+   berkas, belum terverifikasi, atau ditolak); tiga jenis tetap tampil selama belum ada
+   berkasnya supaya driver baru masih punya tombol unggah pertamanya. Kalau tidak ada satu pun
+   yang tersisa, kartunya mengembalikan `SizedBox.shrink()` — termasuk judulnya, bukan kotak
+   kosong.
+
+### Keputusan
+
+1. **Penolakan dilakukan di server, bukan hanya disembunyikan di aplikasi.** Menghapus
+   tombolnya saja akan menyisakan endpoint yang bisa dipanggil siapa saja yang punya token
+   driver; satu-satunya cara aturan ini benar-benar berlaku adalah menolaknya di tempat datanya
+   berubah.
+2. **`driver:update_photo` memakai `driver:*`.** Ops sudah memegang `driver:*` (mereka yang
+   memverifikasi dokumen dan menerima keluhan), jadi tidak ada peran baru yang perlu dibuat;
+   finance dan support tetap tidak bisa.
+3. **Halaman dashboard tetap menampilkan dokumen yang sudah diverifikasi.** Menyembunyikannya di
+   sana menghapus bukti apa yang pernah diperiksa; yang disembunyikan adalah versi di sisi
+   driver, karena hanya di sana tidak ada lagi yang bisa dikerjakan.
+
+### Verifikasi
+
+| Pemeriksaan | Hasil |
+| --- | --- |
+| `bun run check` | ✅ 0 errors (266 berkas) |
+| `bun run lint` | ✅ bersih |
+| `bun run test` | ✅ 34 berkas / **332 uji** (`driver-photo-staff.test.ts` baru: 2 uji; 1 uji izin di `rbac.test.ts`) |
+| `flutter analyze` (`driver_app`) | ✅ No issues found |
+| `flutter test` (`driver_app`) | ✅ **104 lulus** + 1 dilewati |
+
+## P28. Sinkronkan top up: saldo terlihat berubah + driver dikabari lewat push (1 Okt 2026)
+
+Laporan dari pemakaian: di `/dashboard/topups`, menekan **Sinkronkan** memunculkan pesan hijau
+"pembayaran diterima", tetapi saldo driver tetap nol.
+
+### Yang ditemukan lebih dulu
+
+Jalur kreditnya **sudah benar**: `syncDriverTopUp` menanyakan status ke Midtrans lalu
+menyerahkannya ke `settleDriverTopUpFromNotification` — jalur yang sama dengan webhook — dan di
+situ saldo ditambah lewat `applyDriverMutation`. Yang tidak ada adalah **cara melihat dan
+mengabarkan** hasilnya: daftar top up tidak punya kolom saldo, dan aplikasi driver tidak punya
+cara tahu bahwa saldonya berubah tanpa dibuka ulang oleh pemiliknya. Ini dibuat sebagai
+`tests/unit/driver-topup-sync.test.ts` sebelum perubahan apa pun: tiga uji yang memastikan
+pernyataan update dompet benar-benar dijalankan, dan tetap hijau sesudahnya.
+
+### Yang dikerjakan
+
+1. **Notifikasi push "saldo bertambah"** — `notifyDriverTopUpCredited()` di `push.service.ts`,
+   dipanggil dari `settleDriverTopUpFromNotification` setelah saldo bertambah. Kanal Android
+   baru `connect_wallet` supaya mematikan notifikasi tawaran tidak mematikan kabar uang. Isi
+   `data`-nya memuat `amount` dan `balance`.
+2. **`driver_app` menyegarkan dompet saat kabar itu tiba** — `PushNotifications.walletUpdated`
+   disimak `walletProvider` (reaksi atas satu peristiwa, bukan pembacaan berkala), dan ketukan
+   notifikasi membuka layar dompet. `main.dart` sekarang meng-override
+   `pushNotificationsProvider` dengan instance yang sudah diinisialisasi — tanpa itu, dompet
+   mendengarkan instance kedua yang tidak pernah menerima pesan FCM.
+3. **Kolom "Saldo driver"** di `/dashboard/topups` (saldo terkini, left join ke `driver_wallets`)
+   supaya hasil Sinkronkan langsung terlihat, ditambah `driver_balance` di `DriverTopUpAdminDTO`.
+4. **Pengiriman push dipisah dari jenis notifikasinya** — `sendDriverPush`/`dispatchDriverPush`
+   sekarang dipakai bersama oleh notifikasi tawaran dan dompet; `notifyDriversOfferAvailable`
+   tinggal menyusun isi pesannya.
+
+### Perbaikan yang menemani
+
+1. **Status gateway dibandingkan tanpa peduli huruf besar/kecil.** Dokumentasi status API
+   Midtrans memuat contoh `PENDING` bersamaan dengan `pending`; tanpa normalisasi, status yang
+   sudah lunas bisa jatuh ke cabang `unmapped` dan saldo tidak bertambah (uangnya sudah masuk).
+2. **`applied: false` tidak lagi dilaporkan sebagai `credited`.** Kalau baris ledger untuk niat
+   itu sudah ada, saldonya **tidak** bergerak — dulu hasilnya tetap "credited" sehingga staf
+   melihat pesan sukses untuk uang yang tidak masuk. Sekarang hasilnya `already_settled` dengan
+   alasan `ledger_already_applied`.
+3. **Tanpa kredensial FCM, daftar perangkat tidak lagi dibaca.** Pengiriman tawaran yang pasti
+   tidak terjadi tidak perlu menyentuh basis data lebih dulu.
+
+### Verifikasi
+
+| Pemeriksaan | Hasil |
+| --- | --- |
+| `bun run check` | ✅ 0 errors (267 berkas) |
+| `bun run lint` | ✅ bersih |
+| `bun run test` | ✅ 35 berkas / **336 uji** (`driver-topup-sync.test.ts` baru: 3 uji; 1 uji baru di `push.service.test.ts`) |
+| `flutter analyze` (`driver_app`) | ✅ No issues found |
+| `flutter test` (`driver_app`) | ✅ **105 lulus** + 1 dilewati |
+
+### Sisa yang butuh manusia
+
+- **Notifikasi tetap belum bisa benar-benar terkirim** sampai `MIDTRANS_SERVER_KEY` di Worker
+  berisi *server key* (bukan client key): tanpa itu, Sinkronkan gagal dengan
+  `PAYMENT_GATEWAY_AUTH_FAILED` lebih dulu, dan tidak ada yang dikreditkan untuk dikabarkan.
+- `driver_devices` masih kosong (belum ada perangkat asli yang mendaftar), jadi pengiriman push
+  belum pernah teruji di perangkat.
+
+## P29. Notifikasi driver belum muncul — tiga sebab yang diperbaiki (1 Okt 2026)
+
+### Sebab 1: perangkat hanya didaftarkan saat masuk/daftar
+
+`DeviceRegistrar.register()` dipanggil dari `signIn()` dan `register()` saja. Driver yang
+sesinya dipulihkan dari storage — atau yang sudah masuk **sebelum** fitur notifikasi ada — tidak
+pernah mendaftarkan tokennya, sehingga `driver_devices` tetap kosong. Gejalanya persis
+"notifikasi tidak muncul" tanpa satu pun galat: server memang tidak punya alamat tujuan.
+
+→ `restore()` sekarang ikut mendaftarkan perangkat.
+
+### Sebab 2: izin notifikasi menempel pada keberhasilan menyalakan Online
+
+`if (online) unawaited(_push.requestPermission())` diletakkan **setelah** server menyetujui
+Online. Menyalakan Online bisa ditolak — dan sejak aturan saldo minimum (P26) penolakan itu
+justru jadi keadaan normal untuk driver baru — sehingga dialog izin tidak pernah muncul.
+Akibatnya Android 13+ membuang setiap notifikasi tanpa galat, dan tak ada yang bisa dilihat.
+
+→ Permintaan izin dipindahkan ke **awal** `setOnline()`: yang memicunya adalah niat driver,
+bukan hasil permintaan ke server.
+
+### Sebab 3: build rilis tidak punya izin jaringan
+
+Template Flutter hanya menaruh `android.permission.INTERNET` di manifest `debug` dan `profile`
+(diverifikasi langsung di template SDK: `packages/flutter_tools/templates/app/android.tmpl/…`).
+Build rilis karena itu tidak punya izin jaringan sama sekali — `flutter run` normal, rilis diam-
+diam gagal.
+
+→ `INTERNET` dideklarasikan di `driver_app/android/app/src/main/AndroidManifest.xml`.
+
+### Ditambah supaya bisa dilihat, bukan ditebak
+
+- **Kolom “Perangkat notifikasi”** di detail driver (`/dashboard/drivers/{id}`) + field
+  `registered_devices` di `DriverDetailDTO`: nol berarti server tidak punya tujuan notifikasi,
+  jadi penyebabnya pasti di aplikasi — bukan di pengiriman.
+- **Urutan pemeriksaan tertulis** di `docs/phase2_notifikasi.md` §3, termasuk dua sebab yang
+  belum bisa diperbaiki dari sisi kode: driver harus **top up dulu** sebelum bisa Online (tanpa
+  Online tidak ada tawaran yang dikirim), dan `MIDTRANS_SERVER_KEY` masih perlu diperbaiki.
+
+### Verifikasi
+
+| Pemeriksaan | Hasil |
+| --- | --- |
+| `bun run check` | ✅ 0 errors (267 berkas) |
+| `bun run lint` | ✅ bersih |
+| `bun run test` | ✅ 35 berkas / **336 uji** |
+| `flutter analyze` (`driver_app`) | ✅ No issues found |
+| `flutter test` (`driver_app`) | ✅ **109 lulus** + 1 dilewati (`device_registrar_test.dart` baru: 4 uji) |
+
+## P30. Tombol “Tes notif” di halaman simulasi (1 Okt 2026)
+
+### Masalahnya
+
+“Notifikasi tidak muncul” tidak bisa dijawab dari aplikasi: tidak ada galat di mana pun, dan
+penyebabnya ada di empat tempat yang berbeda — kredensial FCM di server, perangkat yang belum
+terdaftar, izin notifikasi yang belum diberikan, atau pengiriman yang ditolak. Satu-satunya cara
+menguji adalah menunggu order sungguhan muncul, yang sekaligus mencampur banyak variabel
+(driver harus Online, saldo cukup, di dalam radius, dan seterusnya).
+
+### Jalannya
+
+- **`notifyDriverTestPush`** (`push.service.ts`) — satu notifikasi ke kanal tawaran
+  (`connect_orders`), `data.type = "diagnostic.push_test"`. Mengembalikan `DriverPushResult`
+  **apa adanya**, karena justru di situ nilai diagnostiknya.
+- **`sendSimulationTestPush`** (`simulation.service.ts`) — memastikan driver ada, mengirim, lalu
+  mencatat audit `driver.push_test` (termasuk saat belum dikonfigurasi — itu justru jawabannya).
+- **`POST /api/v1/admin/simulation/drivers/[id]/notify`** — di balik izin `simulation:run`.
+- **Tombol “Tes notif”** di setiap baris armada `/simulasi`, dengan balasan yang menunjuk sebab:
+  kredensial FCM belum diisi → “belum punya kredensial FCM”; `device_count = 0` → “belum punya
+  perangkat notifikasi terdaftar”; `delivered < device_count` → “hanya terkirim ke N dari M”.
+- **`diagnostic.push_test`** ditambahkan ke `pushTapTargetFor` di `driver_app`, supaya ketukan
+  notifikasi uji juga membuktikan jalur ketukannya hidup.
+
+Notifikasi ini **hanya** membuktikan sisi server → perangkat. Driver yang belum bisa Online
+(tanpa saldo, tanpa izin) tidak akan menerima tawaran sungguhan walau tes ini hijau.
+
+### Verifikasi
+
+| Pemeriksaan | Hasil |
+| --- | --- |
+| `bun run check` | ✅ 0 errors (268 berkas) |
+| `bun run lint` | ✅ bersih |
+| `bun run test` | ✅ 35 berkas / **343 uji** (4 uji baru di `push.service.test.ts`, 3 di `simulation-driver.test.ts`) |
+| `flutter analyze` (`driver_app`) | ✅ No issues found |
+| `flutter test` (`driver_app`) | ✅ **110 lulus** + 1 dilewati (1 uji baru) |
+
