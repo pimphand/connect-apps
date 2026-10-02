@@ -58,8 +58,19 @@ dependencies:
   # di sini juga menjaga build tetap bisa jalan: plugin Gradle Google Services diterapkan
   # **hanya bila** `google-services.json` ada (lihat `android/app/build.gradle.kts`).
   firebase_core: ^4.15.0
+  # Notifikasi push kabar saldo. Dipakai agar penumpang tahu saldonya bertambah walau aplikasi
+  # sedang di latar belakang (mis. admin menyetujui pembayaran dari dashboard). Sama seperti
+  # `firebase_core`, fitur ini mati dengan tenang bila `google-services.json` belum ada.
+  firebase_messaging: ^16.7.0
+  # Dipakai **hanya** membuat kanal notifikasi Android (`connect_wallet`) dengan nama berbahasa
+  # Indonesia; tanpa itu FCM membuat kanal bawaan bernama "Miscellaneous". Aplikasi penumpang
+  # tidak menampilkan notifikasi lokal sendiri — tampilannya digambar FCM.
+  flutter_local_notifications: ^22.3.1
   device_info_plus: ^13.2.0
   package_info_plus: ^10.2.1
+  # Membuka halaman pembayaran top up saldo di peramban. Instrumen pembayaran tidak
+  # pernah melewati aplikasi ini — hanya alamat halaman gateway yang dibuka (`topup_screen.dart`).
+  url_launcher: ^6.3.1
 dev_dependencies:
   flutter_test:
     sdk: flutter

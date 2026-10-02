@@ -11,6 +11,8 @@ class ConnectApp extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final router = ref.watch(appRouterProvider);
+    // Dibagikan supaya ketukan notifikasi bisa membuka layar tanpa `BuildContext`.
+    AppRouting.router = router;
 
     return MaterialApp.router(
       title: 'Connect',

@@ -15,6 +15,7 @@ import '../../features/history/presentation/history_screen.dart';
 import '../../features/home/presentation/home_screen.dart';
 import '../../features/profile/presentation/profile_screen.dart';
 import '../../features/settings/presentation/settings_screen.dart';
+import '../../features/wallet/presentation/topup_history_screen.dart';
 import '../../features/wallet/presentation/topup_screen.dart';
 import '../../features/wallet/presentation/wallet_screen.dart';
 import 'main_navigation_shell.dart';
@@ -52,6 +53,9 @@ abstract final class AppRoutes {
 
   /// Top up saldo; dibuka di atas dompet supaya kembali dari pembayaran mendarat di dompet.
   static const walletTopUp = '/wallet/topup';
+
+  /// Riwayat top up; dibuka dari tombol riwayat di layar top up dan dompet.
+  static const walletTopUpHistory = '/wallet/topup/history';
 
   static String activeOrder(String id) => '/active-order/$id';
   static String orderChat(String id) => '/order/$id/chat';
@@ -224,6 +228,10 @@ GoRouter _buildRouter(_AuthListenable auth) {
       GoRoute(
         path: AppRoutes.walletTopUp,
         builder: (context, state) => const TopUpScreen(),
+      ),
+      GoRoute(
+        path: AppRoutes.walletTopUpHistory,
+        builder: (context, state) => const TopUpHistoryScreen(),
       ),
 
       // Order aktif — 3 fase. Karena layarnya milik perjalanan yang berjalan, ia dibuka

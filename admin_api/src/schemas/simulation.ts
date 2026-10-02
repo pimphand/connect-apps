@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { PAYMENT_METHODS, SERVICE_TYPES } from '@/types/orders';
+import { BOOKING_PAYMENT_METHODS, SERVICE_TYPES } from '@/types/orders';
 
 import { coordinateSchema } from './orders';
 
@@ -15,7 +15,7 @@ export const simulationCreateSchema = z.object({
   service_type: z.enum(SERVICE_TYPES),
   pickup: coordinateSchema,
   drop: coordinateSchema,
-  payment_method: z.enum(PAYMENT_METHODS),
+  payment_method: z.enum(BOOKING_PAYMENT_METHODS),
   voucher_code: z.string().trim().min(3).max(32).optional(),
 });
 

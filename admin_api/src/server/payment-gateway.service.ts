@@ -2,7 +2,24 @@ import { createHash } from 'node:crypto';
 
 import { AppError, type ErrorDetails } from '@/lib/http/errors';
 import { env } from '@/env';
-import { DRIVER_TOPUP_EXPIRY_MINUTES } from '@/types/driver-money';
+
+/**
+ * Berapa lama halaman pembayaran berlaku, dalam menit.
+ *
+ * Milik gateway, bukan milik dompet mana pun: satu tagihan yang menggantung terlalu lama
+ * menyulitkan rekonsiliasi, sementara yang terlalu singkat membuat pembayaran gagal karena
+ * pengguna kehabisan waktu. Karena itu nilainya satu untuk top up penumpang maupun driver.
+ */
+const TOPUP_EXPIRY_MINUTES = 60;
+
+/**
+ * Berapa lama link pembayaran sebuah order berlaku, dalam menit.
+ *
+ * Jauh lebih panjang daripada tagihan top up karena tautannya **disimpan di order** dan dipakai
+ * staf berulang kali — dikirim ke penumpang, dibuka lagi, dipakai membayar. 24 jam adalah batas
+ * Snap sendiri, jadi menawarkannya lebih lama tidak ada gunanya.
+ */
+const ORDER_PAYMENT_EXPIRY_MINUTES = 24 * 60;
 
 /**
  * Satu-satunya tempat yang bicara ke penyedia pembayaran.
@@ -243,31 +260,33 @@ export function planTopUpNotification(input: {
   }
 }
 
-export interface TopUpCharge {
+export interface SnapCharge {
   /** Id transaksi/halaman di gateway, untuk penelusuran di dashboard penyedia. */
   providerRef: string | null;
   paymentUrl: string;
+}
+
+export interface TopUpCharge extends SnapCharge {
   expiresAt: Date;
 }
 
 /**
- * Membuat halaman pembayaran untuk satu niat top up.
+ * Membuat halaman pembayaran Midtrans Snap.
  *
- * Kegagalan gateway dilempar sebagai `AppError`, bukan dikembalikan sebagai nilai: pemanggil
- * tidak punya tindakan lain selain membatalkan niatnya, dan niat yang gagal harus terlihat
- * gagal — bukan menggantung `pending` tanpa halaman yang bisa dibuka.
+ * Satu-satunya tempat yang benar-benar memanggil Snap; pesan "belum dikonfigurasi" ikut
+ * pemanggil karena konteksnya berbeda bagi staf (top up saldo vs link pembayaran order).
+ * Sisanya — kunci, timeout, bentuk balasan, penyambungan `order_id` — sama untuk keduanya,
+ * dan itulah yang tidak boleh disalin dua kali.
  */
-export async function createTopUpCharge(input: {
+async function createSnapCharge(input: {
   orderId: string;
   amount: number;
-}): Promise<TopUpCharge> {
+  expiresInMinutes: number;
+  unavailableMessage: string;
+}): Promise<SnapCharge> {
   const serverKey = env.MIDTRANS_SERVER_KEY;
   if (!serverKey) {
-    throw new AppError(
-      'PAYMENT_GATEWAY_UNAVAILABLE',
-      503,
-      'Top up belum bisa diproses karena gateway pembayaran belum dikonfigurasi.',
-    );
+    throw new AppError('PAYMENT_GATEWAY_UNAVAILABLE', 503, input.unavailableMessage);
   }
 
   let response: Response;
@@ -281,10 +300,10 @@ export async function createTopUpCharge(input: {
         Authorization: `Basic ${btoa(`${serverKey}:`)}`,
       },
       body: JSON.stringify({
-        // `order_id` = id niat kita (uuid). Satu-satunya nilai yang menyambungkan
+        // `order_id` = id baris kita (uuid). Satu-satunya nilai yang menyambungkan
         // notifikasi yang datang kembali ke barisnya.
         transaction_details: { order_id: input.orderId, gross_amount: input.amount },
-        expiry: { unit: 'minutes', duration: DRIVER_TOPUP_EXPIRY_MINUTES },
+        expiry: { unit: 'minutes', duration: input.expiresInMinutes },
       }),
     });
   } catch {
@@ -311,8 +330,47 @@ export async function createTopUpCharge(input: {
   return {
     providerRef: typeof body.token === 'string' ? body.token : null,
     paymentUrl,
-    expiresAt: new Date(Date.now() + DRIVER_TOPUP_EXPIRY_MINUTES * 60_000),
   };
+}
+
+/**
+ * Membuat halaman pembayaran untuk satu niat top up.
+ *
+ * Kegagalan gateway dilempar sebagai `AppError`, bukan dikembalikan sebagai nilai: pemanggil
+ * tidak punya tindakan lain selain membatalkan niatnya, dan niat yang gagal harus terlihat
+ * gagal — bukan menggantung `pending` tanpa halaman yang bisa dibuka.
+ */
+export async function createTopUpCharge(input: {
+  orderId: string;
+  amount: number;
+}): Promise<TopUpCharge> {
+  const charge = await createSnapCharge({
+    ...input,
+    expiresInMinutes: TOPUP_EXPIRY_MINUTES,
+    unavailableMessage: 'Top up belum bisa diproses karena gateway pembayaran belum dikonfigurasi.',
+  });
+
+  return { ...charge, expiresAt: new Date(Date.now() + TOPUP_EXPIRY_MINUTES * 60_000) };
+}
+
+/**
+ * Membuat halaman pembayaran untuk satu order — tautan yang dikirim staf ke penumpang.
+ *
+ * `order_id`-nya sengaja id order (uuid), bukan nomor order: itu satu-satunya nilai yang
+ * menyambungkan notifikasi gateway kembali ke baris order ini. Kedaluwarsanya lebih panjang
+ * dari tagihan top up karena tautannya disimpan dan dipakai berulang (lihat
+ * `ORDER_PAYMENT_EXPIRY_MINUTES`).
+ */
+export async function createOrderPaymentCharge(input: {
+  orderId: string;
+  amount: number;
+}): Promise<SnapCharge> {
+  return createSnapCharge({
+    ...input,
+    expiresInMinutes: ORDER_PAYMENT_EXPIRY_MINUTES,
+    unavailableMessage:
+      'Link pembayaran belum bisa dibuat karena gateway pembayaran belum dikonfigurasi.',
+  });
 }
 
 /** Satu status transaksi dari gateway, sudah berbentuk seperti notifikasi. */

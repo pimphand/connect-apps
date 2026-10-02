@@ -3,11 +3,24 @@ import type { APIRoute } from 'astro';
 import { sessionCookie } from '@/lib/auth/session';
 import { isAppError } from '@/lib/http/errors';
 import { getClientIp, getUserAgent } from '@/lib/http/request';
-import { withFlash } from '@/lib/flash';
+import { flashCookie } from '@/lib/flash';
 import { logger } from '@/lib/logging';
 import { loginStaff } from '@/server/auth.service';
 
 export const prerender = false;
+
+/** Redirect kembali ke /login sambil menitipkan pesan error lewat cookie sekali-tampil. */
+function loginErrorRedirect(request: Request, code: string): Response {
+  const secure = new URL(request.url).protocol === 'https:';
+
+  return new Response(null, {
+    status: 303,
+    headers: {
+      Location: new URL('/login', request.url).toString(),
+      'Set-Cookie': flashCookie('error', code, secure),
+    },
+  });
+}
 
 export const POST: APIRoute = async ({ request, cookies }) => {
   const form = await request.formData();
@@ -17,7 +30,7 @@ export const POST: APIRoute = async ({ request, cookies }) => {
   const next = nextParam.startsWith('/') && !nextParam.startsWith('//') ? nextParam : '/dashboard';
 
   if (!email || !password) {
-    return Response.redirect(new URL(withFlash('/login', 'error', 'VALIDATION_ERROR'), request.url), 303);
+    return loginErrorRedirect(request, 'VALIDATION_ERROR');
   }
 
   try {
@@ -49,9 +62,6 @@ export const POST: APIRoute = async ({ request, cookies }) => {
       code: error.code,
     });
 
-    return Response.redirect(
-      new URL(withFlash('/login', 'error', error.code), request.url),
-      303,
-    );
+    return loginErrorRedirect(request, error.code);
   }
 };

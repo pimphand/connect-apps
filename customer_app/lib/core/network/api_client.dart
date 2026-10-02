@@ -105,6 +105,16 @@ class ApiClient {
     )).asMap();
   }
 
+  /// `PATCH` yang mengubah satu sumber daya (mis. profil penumpang di `/api/v1/me`).
+  Future<Map<String, dynamic>> patchJson(String path, {Object? body}) async {
+    return (await _send(() => _dio.patch<dynamic>(path, data: body))).asMap();
+  }
+
+  /// `DELETE` dengan badan JSON (mis. melupakan token perangkat di `/api/v1/devices`).
+  Future<Map<String, dynamic>> deleteJson(String path, {Object? body}) async {
+    return (await _send(() => _dio.delete<dynamic>(path, data: body))).asMap();
+  }
+
   Future<void> postVoid(String path, {Object? body, String? idempotencyKey}) async {
     await _send(
       () => _dio.post<dynamic>(

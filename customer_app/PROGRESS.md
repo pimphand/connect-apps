@@ -1,6 +1,6 @@
 # Progres — Connect Customer App (Flutter)
 
-> Terakhir diperbarui: 30 Sep 2026
+> Terakhir diperbarui: 2 Okt 2026
 > Sumber spesifikasi: `docs/flutter_customer_app_prompt.md`
 > Backend: worker `connect-admin` (`admin_api`, Astro 7 + Cloudflare Workers) —
 > https://connect-admin.faisaldwiki69.workers.dev
@@ -34,6 +34,7 @@
 | --- | --- |
 | Masuk / daftar / sesi | `POST /api/v1/auth/login`, `POST /api/v1/auth/register`, `POST /api/v1/auth/refresh`, `POST /api/v1/auth/logout`, `GET /api/v1/me` |
 | Saldo ConnectPay + layanan | `GET /api/v1/me` |
+| Isi saldo ConnectPay | `GET /api/v1/wallet`, `POST /api/v1/wallet/topup`, `GET /api/v1/wallet/topup/{id}` |
 | Estimasi tarif | `POST /api/v1/fare/estimate` |
 | Metode bayar & voucher | `GET /api/v1/payment-methods`, `GET /api/v1/vouchers/available?fare=` (`fare` **opsional**; tanpa `fare` = daftar voucher layar Promo) |
 | Buat order | `POST /api/v1/orders` (`Idempotency-Key` wajib) |
@@ -169,6 +170,114 @@
     ukurannya sudah pas untuk ditampilkan ±46 px, bukan gambar besar yang ikut terkirim ke tiap
     perangkat. Dijaga `app_icon_config_test.dart`.
 
+20. **Pengaturan punya tujuan: Profil, Alamat tersimpan, Bantuan, dan Tentang aplikasi.** Empat
+    baris yang tadinya `onTap: () {}` kini membuka halaman sungguhan. **Profil** menyunting nama
+    & telepon lewat `PATCH /api/v1/me` (email tetap — ia identitas masuk), divalidasi di klien
+    dengan pola yang sama seperti server supaya kesalahan isian tidak menunggu perjalanan
+    jaringan. **Alamat tersimpan** hidup di perangkat (`SharedPreferences`, kunci
+    `saved_addresses_v1`): titiknya dipilih lewat pemilih lokasi yang sama dengan alur
+    pemesanan, jadi yang tersimpan memang bisa dipesan. Data dummy "Kantor"/"Rumah" yang dulu
+    dipatok di `home_data.dart` **dihapus** — daftar mulai kosong dan beranda menampilkan ajakan
+    menambah alamat. Pemetaan jenis → ikon ada di satu tempat (`saved_address_ui.dart`). Baris
+    **Metode pembayaran**, **Notifikasi**, dan **Keamanan** belum punya halaman; diberi pesan
+    "belum tersedia", bukan diam saat ditekan. **Tentang aplikasi** menggambar logo brand dari
+    `assets/images/logo.png` yang kini benar-benar ikut dibundel — sebelumnya jalur asetnya
+    dirujuk tanpa berkasnya, sehingga layarnya gagal dengan "Unable to load asset". Dijaga
+    `saved_addresses_test.dart`, `profile_screen_test.dart`, dan `about_screen_test.dart`.
+
+21. **Isi saldo ConnectPay tiga langkah, tanpa polling.** Tombol **Isi saldo** di kartu saldo
+    beranda (dulu `_noop`) kini membuka `/topup`. Alurnya sama dengan driver: pilih nominal →
+    buka halaman pembayaran Midtrans **di peramban** (instrumen pembayaran tidak pernah lewat
+    aplikasi; `url_launcher`) → periksa status **sekali** saat aplikasi kembali ke depan atau
+    saat tombol "Saya sudah bayar" ditekan. Saldo **tidak** bertambah di layar ini — yang
+    bertambah adalah tagihan; saldo baru masuk ketika server menerima notifikasi gateway.
+    Aturan nominal dibaca dari server (`GET /api/v1/wallet`), bukan disalin di klien. Idempotensi
+    dan waktunya diatur server; klien hanya memeriksa sekali per tindakan. Modelnya ditulis
+    tangan (`core/models/customer_wallet_models.dart`, toleran seperti `DriverWallet`), bukan
+    `freezed`, karena aturan top up datang bersarang di field `topup`. Saat berhasil, layar
+    menyegarkan dompet dan `homeProfileProvider` supaya angka di beranda ikut berubah. Dijaga
+    `wallet_test.dart` (11 test: parsing, status tak dikenal, submit/check/reset, riwayat, dan
+    tiga uji widget layar).
+
+22. **Riwayat isi saldo + kabar saldo lewat push (auto-update saat admin menyetujui).** Layar
+    **Isi saldo** punya tombol riwayat di app bar menuju `/topup/history`: daftar niat top up
+    milik pengguna (nominal, status, waktu) dari `GET /api/v1/wallet/topups`, berkursor. Agar
+    baris "Menunggu pembayaran" tidak tertinggal padahal admin sudah menyetujui, aplikasi
+    memakai **push FCM** seperti driver — bukan polling (§5.3). `firebase_messaging` (+
+    `flutter_local_notifications` hanya untuk menamai kanal Android `connect_wallet`) menyimak
+    `data.type = "wallet.topup_credited"`; begitu kabar tiba, dompet, riwayat, dan kartu saldo
+    beranda dibaca sekali lagi. Perangkat penumpang didaftarkan ke `POST /api/v1/devices` saat
+    sesi terbentuk dan dilupakan saat keluar. Tanpa `google-services.json`, Firebase gagal
+    dengan tenang dan fitur ini sekadar tidak aktif — aplikasi tetap jalan. Dijaga
+    `push_notifications_test.dart` (3 test: pemetaan tujuan ketukan, tipe tak dikenal, sinyal
+    dompet). Agar build Android tetap hijau, `android/app/build.gradle.kts` menyalakan **core
+    library desugaring** (`java.time` yang dipakai `flutter_local_notifications`) plus `minSdk` 24
+    dan `multiDexEnabled` — sama seperti `driver_app`; tanpa itu build gagal di
+    `checkDebugAarMetadata`.
+
+23. **Satu tagihan isi saldo berjalan; yang sudah ada ditampilkan, bukan formulir baru.**
+    Server menolak tagihan kedua selama masih ada niat yang menunggu pembayaran
+    (`422 TOPUP_ALREADY_PENDING`, niatnya ikut di `details.intent`), dan aplikasi memakai dua
+    jalur supaya aturan itu tidak terasa sebagai galat. (a) Saat layar isi saldo dibuka,
+    `TopUpController.loadActive` membaca `GET /api/v1/wallet/topup/active` **sekali** — bukan
+    berkala (§5.3) — dan kalau ada tagihan berjalan, `TopUpState.intent` langsung diisi sehingga
+    layar menampilkan tagihan itu beserta tombol "Buka halaman pembayaran" dan "Saya sudah
+    bayar". (b) Kalau penolakan tetap terjadi (mis. pemeriksaan saat dibuka terlewat karena
+    offline sesaat), `submit` mengenali kode `TOPUP_ALREADY_PENDING` dan memindahkan niat di
+    `details.intent` ke state dengan pesan sekali-tampil — bukan galat yang menyuruh mengulang.
+    Definisi "masih menunggu" ada di server (status `pending` **dan** belum lewat `expires_at`),
+    jadi tagihan yang sudah kedaluwarsa tidak lagi memblokir tagihan baru. Dijaga
+    `wallet_test.dart` (kini 15 test: ditambah `loadActive` memuat tagihan berjalan, penolakan
+    submit memuat tagihan yang ada, dan uji widget layar dibuka saat masih menunggu).
+
+24. **Label metode bayar `midtrans`.** Server kini memindahkan `orders.payment_method`
+    menjadi `midtrans` saat pembayaran sebuah order benar-benar masuk lewat halaman Midtrans
+    (staf yang membuat tautannya; lihat `PROGRESS.md` `admin_api` P40). Tanpa perubahan,
+    order seperti itu tampil sebagai "ConnectPay" karena layar memakai
+    `paymentMethod == 'cash' ? 'Tunai' : 'ConnectPay'`. Diganti satu fungsi
+    `paymentMethodLabel` di `core/utils/formatters.dart` (`Tunai`/`ConnectPay`/`Midtrans`, nilai
+    asing apa adanya) yang dipakai layar riwayat dan detail order — daftar metode di layar pemesanan
+    tetap dari server dan tetap hanya menawarkan Tunai/ConnectPay.
+
+25. **Rincian isi saldo dibuka dari baris riwayat, tanpa perjalanan jaringan kedua.** Baris
+    riwayat hanya memuat nominal, status, satu waktu, dan nomor referensi belum terlihat di
+    mana pun — padahal itu yang diminta admin/CS saat menanyakan tagihan yang tidak masuk.
+    `CustomerTopUpIntentDTO` sebenarnya sudah membawa `provider`, `expires_at`, `paid_at`, dan
+    `created_at` pada **daftar** `GET /api/v1/wallet/topups`, jadi rinciannya tidak perlu
+    endpoint baru: baris riwayat dibuat bisa disentuh (`AppCard.onTap`, ditandai tanda panah)
+    dan membuka `showTopUpDetailSheet`, yang menggambar apa yang sudah di tangan — tidak ada
+    pembacaan ulang yang bisa gagal saat hanya ingin melihat. Satu kalimat penjelas mengikuti
+    status (`paid` = saldo masuk, `expired` = tagihan mati, `pending` = tenggat bayar), dan
+    nomor referensinya bisa disalin lewat `Clipboard` supaya tidak perlu diketik ulang.
+
+26. **Riwayat saldo punya dua tab: "Isi saldo" dan "Mutasi".** Riwayat sebelumnya hanya
+    menampilkan niat isi saldo, sehingga perubahan saldo lain (pembayaran perjalanan,
+    pengembalian dana, penyesuaian) tidak punya tempat sama sekali. Keduanya sengaja **tidak**
+    digabung dalam satu daftar karena pertanyaannya berbeda — "isi saldo saya yang mana yang
+    masuk" versus "kok saldo saya berubah" — dan dua daftar yang saling menimpa saat dimuat
+    bersamaan lebih membingungkan daripada satu tab tambahan. Ledger penumpang sebelumnya hanya
+    dibaca dashboard; sekarang ada `GET /api/v1/wallet/ledger` (lihat `PROGRESS.md` `admin_api`
+    P42) dan `WalletLedgerController`/`walletLedgerProvider` terpisah dari `topUpHistoryProvider`.
+    Tiap baris menampilkan alasan sebagai kalimat (`customerLedgerReasonLabel`), waktu, dan
+    `balance_after` — angka yang ditampilkan adalah yang tercatat di server, bukan hasil hitung
+    ulang klien.
+
+27. **Mutasi saldo yang menyebut sebuah order bisa disentuh untuk membuka pesanannya.** Setelah
+    tab "Mutasi", pertanyaan berikutnya hampir selalu "perjalanan yang mana?" — dan id order
+    mentah tidak berarti apa-apa bagi penumpang. Baris ledger yang punya `ref_order_id`
+    (pembayaran perjalanan atau pengembalian dana) kini membawa `onTap` ke
+    `AppRoutes.activityDetail(orderId)` dan ditandai tanda panah; baris tanpa order (isi saldo,
+    penyesuaian admin) sengaja tidak bisa disentuh. Data order yang dibuka diambil sekali oleh
+    layar detailnya — tidak ada salinan baru di layar dompet.
+
+28. **Rincian isi saldo tidak lagi menyebut penyedia, dan beranda hanya menyisakan "Isi saldo".**
+    Nama gateway (`midtrans`) tidak berarti apa-apa bagi penumpang — ia tidak pernah memilih
+    penyedia, jadi baris "Penyedia pembayaran" di lembar detail riwayat dihapus. Di kartu saldo
+    beranda, tombol "Bayar" dan "Lainnya" juga dibuang: keduanya hanya `_noop` (tidak membawa ke
+    mana-mana), dan tombol mati lebih membingungkan daripada tidak ada tombol. Yang tersisa satu
+    aksi yang benar-benar berjalan, "Isi saldo", menuju `/topup`. Dikunci di
+    `home_current_location_test.dart` dan `wallet_test.dart`.
+
 ## Hasil verifikasi terakhir
 
 | Perintah | Hasil |
@@ -180,7 +289,7 @@
 | `dart run build_runner build` | ✅ `api_models.freezed.dart` + `api_models.g.dart` (field snake_case) |
 | `flutter analyze` | ✅ **No issues found** |
 | `flutter build web` | ✅ sukses (`build/web`) — seluruh app + dependency peta baru terkompilasi |
-| `flutter test` | ✅ **97 lulus**, 5 dilewati (uji live, butuh opt-in) — termasuk `map_follow_vehicle_test.dart` (3: pandangan dipusatkan ke motor saat `followVehicle`, posisi berikutnya tetap diikuti, dan tanpa mode itu kamera kembali memasang seluruh rute) dan `map_header_test.dart` (3: satu baris judul/subjudul/tombol kembali, tombol tidak menimpa judul, tidak ada label realtime), `tracking_location_test.dart` (5: event menggeser `vehicle`, posisi tetap bergerak saat `progress` server `null`, ganti leg hanya mengambil geometri 1×, sambung ulang membuat 1 snapshot per sambungan, pembatalan ditutup saat `trip_started` datang dari kanal), `chat_test.dart` (24: parser `chat.message`/`chat.read` + payload tak dikenal diabaikan, penggabungan tanpa duplikat, tanda dibaca, aturan kapan boleh menulis, satu socket dibagi dua penyimak, penyelesaian URL gambar (absolut/relatif+token/`data:`), pengiriman gambar + daur hidup pratinjau, dan 7 uji widget layar chat: riwayat + centang dibaca, kirim tanpa duplikat, `?after=` saat menyambung ulang, baca-saja setelah selesai, kotak pesan hilang sebelum ada driver, tombol lampiran, dan pesan bergambar), `booking_default_pickup_test.dart` (4: GPS→jemput, izin ditolak, tarif, pilihan manual tidak ditimpa), `cancellation_sheet_keyboard_test.dart` (3), `home_current_location_test.dart` (3: label lokasi, izin ditolak, satu pembacaan GPS untuk beranda+booking), `map_current_location_test.dart` (3: peta berpusat di posisi perangkat, tidak ada kota bawaan, posisi tak diketahui), `location_permission_config_test.dart` (3: deklarasi izin Android/iOS/macOS), dan `promo_screen_test.dart` (4: voucher tanpa tarif, nominal diskon saat tarif diketahui, daftar kosong, pesan error server), serta `app_icon_config_test.dart` (4: ukuran ikon launcher Android tiap kerapatan, ikon iOS/macOS, simbol brand 1024 px, dan ikon driver di peta yang terdaftar sebagai aset + bisa didekode) |
+| `flutter test` | ✅ **129 lulus**, 5 dilewati (uji live, butuh opt-in) — termasuk `wallet_test.dart` (18: aturan top up bersarang, field hilang memakai nilai aman, status tak dikenal jatuh ke `pending`, halaman pembayaran hanya berarti saat menunggu, submit/check/reset controller, riwayat memuat niat yang selesai, dan lima uji widget layar isi saldo serta riwayat — termasuk "menyentuh satu riwayat membuka rinciannya", lembar detail, tab "Mutasi" yang menampilkan perubahan saldo beserta arahnya, dan mutasi yang menautkan order membuka detail pesanannya lewat `GoRouter`) dan `push_notifications_test.dart` (3: pemetaan tujuan ketukan notifikasi, tipe tak dikenal, dan sinyal dompet saat notifikasi dibuka), `map_follow_vehicle_test.dart` (3: pandangan dipusatkan ke motor saat `followVehicle`, posisi berikutnya tetap diikuti, dan tanpa mode itu kamera kembali memasang seluruh rute) dan `map_header_test.dart` (3: satu baris judul/subjudul/tombol kembali, tombol tidak menimpa judul, tidak ada label realtime), `tracking_location_test.dart` (5: event menggeser `vehicle`, posisi tetap bergerak saat `progress` server `null`, ganti leg hanya mengambil geometri 1×, sambung ulang membuat 1 snapshot per sambungan, pembatalan ditutup saat `trip_started` datang dari kanal), `chat_test.dart` (24: parser `chat.message`/`chat.read` + payload tak dikenal diabaikan, penggabungan tanpa duplikat, tanda dibaca, aturan kapan boleh menulis, satu socket dibagi dua penyimak, penyelesaian URL gambar (absolut/relatif+token/`data:`), pengiriman gambar + daur hidup pratinjau, dan 7 uji widget layar chat: riwayat + centang dibaca, kirim tanpa duplikat, `?after=` saat menyambung ulang, baca-saja setelah selesai, kotak pesan hilang sebelum ada driver, tombol lampiran, dan pesan bergambar), `booking_default_pickup_test.dart` (4: GPS→jemput, izin ditolak, tarif, pilihan manual tidak ditimpa), `cancellation_sheet_keyboard_test.dart` (3), `home_current_location_test.dart` (4: label lokasi, kartu saldo beranda hanya menawarkan "Isi saldo", izin ditolak, satu pembacaan GPS untuk beranda+booking), `map_current_location_test.dart` (3: peta berpusat di posisi perangkat, tidak ada kota bawaan, posisi tak diketahui), `location_permission_config_test.dart` (3: deklarasi izin Android/iOS/macOS), dan `promo_screen_test.dart` (4: voucher tanpa tarif, nominal diskon saat tarif diketahui, daftar kosong, pesan error server), serta `app_icon_config_test.dart` (4: ukuran ikon launcher Android tiap kerapatan, ikon iOS/macOS, simbol brand 1024 px, dan ikon driver di peta yang terdaftar sebagai aset + bisa didekode), serta `saved_addresses_test.dart` (7: codec JSON model, jenis tak dikenal jatuh ke `other`, controller menulis ulang penyimpanan saat tambah/ganti/hapus, dan layar menampilkan serta menghapus alamat) dan `profile_screen_test.dart` (2: simpan mengirim nama & telepon ke server, nomor telepon tidak valid ditolak sebelum ke server), serta `app_icon_config_test.dart` (ditambah uji: logo brand terdaftar sebagai aset dan bisa didekode) dan `about_screen_test.dart` (layar Tentang aplikasi memuat logonya — aset yang tidak terdaftar tidak menggagalkan kompilasi) |
 | Uji live `GET /api/v1/vouchers/available` | ✅ tanpa `fare` → `200` + `discount: null` (voucher `min_fare` 25.000 tetap tampil); `?fare=25000` → `200` + `discount: 3750`; tanpa token → `401` |
 | Uji geometry papan ketik (viewport 400×800, `tester.view.viewInsets = 300`) | ✅ kolom alasan & tombol konfirmasi berakhir di y ≤ 500 (batas papan ketik); tanpa perbaikan keduanya berada di y ≈ 800/784 |
 | `CONNECT_LIVE_API=1 flutter test test/live_api_smoke_test.dart` | ✅ **4 lulus** terhadap worker produksi — login `ayu@example.com`, `GET /me`, metode bayar, voucher, estimasi tarif, buat order (`ORD-…`, status `pending`), `track` (leg `trip`, blok `channel` protokol 1), tiket kanal (`wss://…`), **chat** (`GET /messages` → daftar kosong; `POST /messages` ditolak `409 ORDER_DRIVER_NOT_ASSIGNED` karena order uji belum punya driver), **daftar akun baru + penolakan email duplikat**, lalu **membatalkan order uji** dan membaca riwayat dengan paginasi |

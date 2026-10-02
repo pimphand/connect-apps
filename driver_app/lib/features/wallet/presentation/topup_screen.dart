@@ -5,11 +5,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../../app/router/app_router.dart';
 import '../../../core/models/driver_models.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/widgets.dart';
 import '../data/wallet_data.dart';
+import 'topup_status_badge.dart';
 
 /// Nominal cepat yang ditawarkan. Yang di luar batas server disaring saat ditampilkan, jadi
 /// daftar ini boleh tetap ada walau batasnya berubah.
@@ -141,7 +143,16 @@ class _TopUpScreenState extends ConsumerState<TopUpScreen>
 
     return Scaffold(
       backgroundColor: AppColors.background,
-      appBar: AppBar(title: const Text('Top up saldo')),
+      appBar: AppBar(
+        title: const Text('Top up saldo'),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.history),
+            tooltip: 'Riwayat top up',
+            onPressed: () => context.push(AppRoutes.walletTopUpHistory),
+          ),
+        ],
+      ),
       body: SafeArea(child: _body(wallet, state)),
     );
   }
@@ -297,7 +308,7 @@ class _TopUpScreenState extends ConsumerState<TopUpScreen>
                       style: AppTypography.sectionTitle,
                     ),
                   ),
-                  _StatusBadge(status: intent.status),
+                  TopUpStatusBadge(status: intent.status),
                 ],
               ),
               const SizedBox(height: AppSpacing.md),
@@ -418,42 +429,6 @@ class _TopUpScreenState extends ConsumerState<TopUpScreen>
           onPressed: () => ref.read(topUpProvider.notifier).reset(),
         ),
       ],
-    );
-  }
-}
-
-/// Status tagihan sebagai label berwarna — dibaca dengan sekali lihat, bukan dari kalimat.
-class _StatusBadge extends StatelessWidget {
-  const _StatusBadge({required this.status});
-
-  final DriverTopUpStatus status;
-
-  @override
-  Widget build(BuildContext context) {
-    final (background, foreground) = switch (status.wire) {
-      'paid' => (AppColors.primaryLight, AppColors.primaryDark),
-      'failed' => (AppColors.error.withValues(alpha: 0.08), AppColors.error),
-      'expired' => (AppColors.background, AppColors.textSecondary),
-      _ => (AppColors.background, AppColors.warning),
-    };
-
-    return Container(
-      padding: const EdgeInsets.symmetric(
-        horizontal: AppSpacing.sm,
-        vertical: 4,
-      ),
-      decoration: BoxDecoration(
-        color: background,
-        borderRadius: BorderRadius.circular(AppRadius.sm),
-      ),
-      child: Text(
-        status.label,
-        style: TextStyle(
-          fontSize: 11,
-          fontWeight: FontWeight.w700,
-          color: foreground,
-        ),
-      ),
     );
   }
 }

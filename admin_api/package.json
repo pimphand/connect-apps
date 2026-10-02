@@ -10,7 +10,7 @@
     "dev": "astro dev",
     "build": "astro build",
     "preview": "wrangler dev",
-    "deploy": "astro build && wrangler deploy",
+    "deploy": "drizzle-kit migrate && astro build && wrangler deploy",
     "astro": "astro",
     "check": "astro check",
     "types": "wrangler types",

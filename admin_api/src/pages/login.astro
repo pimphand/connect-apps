@@ -1,6 +1,5 @@
 ---
 import AuthLayout from '@/layouts/AuthLayout.astro';
-import { errorMessage } from '@/lib/flash';
 
 export const prerender = false;
 
@@ -11,7 +10,9 @@ if (Astro.locals.staff) {
 
 const nextParam = Astro.url.searchParams.get('next') ?? '/dashboard';
 const next = nextParam.startsWith('/') && !nextParam.startsWith('//') ? nextParam : '/dashboard';
-const errorCode = Astro.url.searchParams.get('error');
+
+// Pesan gagal masuk sudah diambil middleware dari cookie sekali-tampil, bukan dari URL.
+const flash = Astro.locals.flash;
 ---
 
 <AuthLayout
@@ -20,11 +21,12 @@ const errorCode = Astro.url.searchParams.get('error');
   description="Gunakan akun staff yang diberikan admin. Tidak ada pendaftaran mandiri."
 >
   {
-    errorCode && (
-      <p role="alert" class="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">
-        {errorMessage(errorCode)}
-      </p>
-    )
+    flash &&
+      flash.kind === 'error' && (
+        <p role="alert" class="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+          {flash.message}
+        </p>
+      )
   }
 
   <form method="post" action="/api/auth/login" class="space-y-4">

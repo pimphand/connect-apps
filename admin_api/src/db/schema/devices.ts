@@ -1,6 +1,7 @@
 import { index, pgEnum, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 
 import { drivers } from './drivers';
+import { users } from './users';
 
 /** Platform perangkat yang bisa menerima notifikasi push. Hanya dua aplikasi mobile ini. */
 export const devicePlatform = pgEnum('device_platform', ['android', 'ios']);
@@ -34,5 +35,30 @@ export const driverDevices = pgTable(
   (t) => [
     uniqueIndex('driver_devices_token_idx').on(t.token),
     index('driver_devices_driver_idx').on(t.driverId),
+  ],
+);
+
+/**
+ * Perangkat penumpang yang boleh menerima notifikasi push.
+ *
+ * Kembar dengan `driver_devices` dan dengan aturan yang sama: kunci uniknya **token**, bukan
+ * `user_id`, supaya satu pemasangan aplikasi hanya menunjuk satu penumpang. Dipakai untuk
+ * mengabarkan saldo bertambah setelah admin/penyedia menyetujui pembayaran.
+ */
+export const customerDevices = pgTable(
+  'customer_devices',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    token: text('token').notNull(),
+    platform: devicePlatform('platform').notNull(),
+    lastSeenAt: timestamp('last_seen_at', { withTimezone: true }).notNull().defaultNow(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('customer_devices_token_idx').on(t.token),
+    index('customer_devices_user_idx').on(t.userId),
   ],
 );

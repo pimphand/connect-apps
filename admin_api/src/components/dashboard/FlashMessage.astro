@@ -1,7 +1,8 @@
 ---
-import { flashFrom } from '@/lib/flash';
-
-const flash = flashFrom(Astro.url);
+// Diambil middleware saat request masuk (sekaligus menghapus cookie-nya), bukan di sini.
+// Kalau dibaca di komponen, `Set-Cookie` penghapusan bisa hilang pada runtime Cloudflare
+// karena header response sudah ter-flush saat komponen dirender.
+const flash = Astro.locals.flash;
 ---
 
 {

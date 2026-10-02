@@ -1,3 +1,4 @@
+import type { CustomerTopupStatus } from '@/types/customer-money';
 import type { DriverTopupStatus } from '@/types/driver-money';
 import type { OrderStatus } from '@/types/orders';
 
@@ -65,6 +66,8 @@ export const ACTOR_TYPE_LABELS: Record<string, string> = {
 export const PAYMENT_METHOD_LABELS: Record<string, string> = {
   cash: 'Tunai',
   connectpay: 'ConnectPay',
+  // Ditulis server saat pembayaran order benar-benar masuk lewat halaman Midtrans.
+  midtrans: 'Midtrans',
 };
 
 export const PAYMENT_STATUS_LABELS: Record<string, string> = {
@@ -134,6 +137,7 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   'order.assign': 'Tugaskan driver',
   'order.cancel': 'Batalkan order',
   'order.note': 'Tambah catatan',
+  'order.payment_link': 'Buat link pembayaran',
   'order.status_change': 'Ubah status order',
   'order.simulate_attach': 'Simulasi: ambil permintaan',
   'order.simulate_create': 'Simulasi: buat order',
@@ -144,6 +148,7 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   'driver.push_test': 'Uji notifikasi driver',
   'driver.wallet_topup': 'Tambah saldo driver',
   'driver.topup_sync': 'Sinkronkan top up driver',
+  'customer.topup_sync': 'Sinkronkan top up penumpang',
   'customer.wallet_topup': 'Tambah saldo penumpang',
   'driver.verify_document': 'Verifikasi dokumen driver',
   'driver.reject_document': 'Tolak dokumen driver',
@@ -175,6 +180,7 @@ export const AUDIT_ENTITY_TYPE_LABELS: Record<string, string> = {
   fare_config: 'Konfigurasi tarif',
   offer_settings: 'Pengaturan radius',
   driver_topup_intent: 'Top up driver',
+  customer_topup_intent: 'Top up penumpang',
   staff_user: 'Akun staff',
   session: 'Sesi',
 };
@@ -193,3 +199,13 @@ export const DRIVER_TOPUP_STATUS_PRESENTATION: Record<
   expired: { label: 'Kedaluwarsa', tone: 'muted' },
   failed: { label: 'Gagal', tone: 'destructive' },
 };
+
+/**
+ * Label top up penumpang. Statusnya sama persis dengan driver (`pending|paid|expired|failed`),
+ * jadi pemetaannya memakai objek yang sama alih-alih disalin — dua daftar kembar pasti
+ * menyimpang suatu saat.
+ */
+export const CUSTOMER_TOPUP_STATUS_PRESENTATION: Record<
+  CustomerTopupStatus,
+  { label: string; tone: StatusTone }
+> = DRIVER_TOPUP_STATUS_PRESENTATION;

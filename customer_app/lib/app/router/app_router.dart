@@ -14,7 +14,13 @@ import '../../features/chat/presentation/chat_screen.dart';
 import '../../features/driver_tracking/presentation/driver_tracking_screen.dart';
 import '../../features/home/presentation/home_screen.dart';
 import '../../features/order/presentation/searching_driver_screen.dart';
+import '../../features/profile/presentation/about_screen.dart';
+import '../../features/profile/presentation/help_screen.dart';
+import '../../features/profile/presentation/profile_screen.dart';
+import '../../features/profile/presentation/saved_addresses_screen.dart';
 import '../../features/promo/presentation/promo_screen.dart';
+import '../../features/wallet/presentation/topup_history_screen.dart';
+import '../../features/wallet/presentation/topup_screen.dart';
 import '../../features/settings/presentation/settings_screen.dart';
 import 'main_navigation_shell.dart';
 
@@ -33,6 +39,12 @@ abstract final class AppRoutes {
   static String activityDetail(String id) => '/activity/$id';
   static const promo = '/promo';
   static const settings = '/settings';
+  static const profile = '/profile';
+  static const savedAddresses = '/saved-addresses';
+  static const help = '/help';
+  static const about = '/about';
+  static const topUp = '/topup';
+  static const topUpHistory = '/topup/history';
 }
 
 /// Rute yang tepat untuk membuka kembali order yang masih berlangsung.
@@ -53,6 +65,19 @@ class BookingArguments {
 
   /// Terisi saat pengguna memilih dari "Lokasi Tersimpan" di beranda.
   final ApiLocation? destination;
+}
+
+/// Referensi router aktif untuk navigasi dari **luar** pohon widget.
+///
+/// Ketukan notifikasi datang lewat callback plugin (lihat `core/notifications/push_notifications.dart`),
+/// bukan dari sebuah widget, jadi ia tidak punya `BuildContext`. Menyimpan satu referensi di
+/// sini lebih sederhana daripada menitipkan router ke lapisan notifikasi — dan router tetap
+/// dibangun satu kali saja (`appRouterProvider`), sehingga tidak ada instance kedua yang bisa
+/// berbeda riwayat navigasinya.
+class AppRouting {
+  AppRouting._();
+
+  static GoRouter? router;
 }
 
 /// Menyambungkan perubahan state auth ke go_router supaya redirect langsung jalan.
@@ -167,6 +192,35 @@ GoRouter _buildRouter(_AuthListenable auth) {
             ],
           ),
         ],
+      ),
+
+      // Halaman yang dibuka dari Pengaturan. Dibuat di luar shell supaya bottom nav
+      // ikut tertutup — halaman ini punya tombol kembali sendiri.
+      GoRoute(
+        path: AppRoutes.profile,
+        builder: (context, state) => const ProfileScreen(),
+      ),
+      GoRoute(
+        path: AppRoutes.savedAddresses,
+        builder: (context, state) => const SavedAddressesScreen(),
+      ),
+      GoRoute(
+        path: AppRoutes.help,
+        builder: (context, state) => const HelpScreen(),
+      ),
+      GoRoute(
+        path: AppRoutes.about,
+        builder: (context, state) => const AboutScreen(),
+      ),
+      // Isi saldo ConnectPay — dibuka dari kartu saldo di beranda.
+      GoRoute(
+        path: AppRoutes.topUp,
+        builder: (context, state) => const TopUpScreen(),
+      ),
+      // Riwayat isi saldo — dibuka dari tombol riwayat di layar isi saldo.
+      GoRoute(
+        path: AppRoutes.topUpHistory,
+        builder: (context, state) => const TopUpHistoryScreen(),
       ),
 
       // Booking (full-screen, no bottom nav)

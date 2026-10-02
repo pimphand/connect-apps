@@ -21,6 +21,21 @@ export const registerCustomerSchema = z.object({
  * Semua field opsional: server menyimpan apa yang ada. Klien lama (atau web yang tidak
  * bisa membaca model perangkat) tetap bisa masuk tanpa mengirim apa pun.
  */
+/**
+ * Ubah profil penumpang (`PATCH /api/v1/me`).
+ *
+ * Hanya nama dan telepon. Email sengaja **tidak** bisa diubah di sini: ia identitas masuk, dan
+ * menggantinya adalah alur lain (butuh verifikasi alamat baru). Telepon wajib unik antar-
+ * pengguna — dicek di service sebelum disimpan.
+ */
+export const updateCustomerProfileSchema = z.object({
+  name: z.string().trim().min(3, 'Nama minimal 3 karakter.').max(80),
+  phone: z
+    .string()
+    .trim()
+    .regex(/^(\+62|62|0)8[1-9][0-9]{6,11}$/, 'Nomor telepon Indonesia tidak valid.'),
+});
+
 export const loginDeviceSchema = z
   .object({
     platform: z.string().trim().max(40),

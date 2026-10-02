@@ -318,6 +318,58 @@
     resource yang hilang tidak menggagalkan build, hanya membuat ikonnya diam-diam kembali ke
     launcher).
 
+33. **Satu tagihan top up berjalan; yang sudah ada ditampilkan, bukan formulir baru.** Server
+    menolak tagihan kedua selama masih ada niat yang menunggu pembayaran (`422
+    TOPUP_ALREADY_PENDING`, niatnya ikut di `details.intent`), dan aplikasi memakai dua jalur
+    supaya aturan itu tidak terasa sebagai galat. (a) Saat layar top up dibuka,
+    `TopUpController.loadActive` membaca `GET /api/v1/driver/wallet/topup/active` **sekali** —
+    bukan berkala (§5.3) — dan kalau ada tagihan berjalan, `TopUpState.intent` langsung diisi
+    sehingga layar menampilkan tagihan itu beserta tombol "Buka halaman pembayaran" dan "Saya
+    sudah bayar". (b) Kalau penolakan tetap terjadi (mis. pemeriksaan saat dibuka terlewat
+    karena offline sesaat), `submit` mengenali kode `TOPUP_ALREADY_PENDING` dan memindahkan niat
+    di `details.intent` ke state dengan pesan sekali-tampil — bukan galat yang menyuruh
+    mengulang. Definisi "masih menunggu" ada di server (status `pending` **dan** belum lewat
+    `expires_at`), jadi tagihan yang sudah kedaluwarsa tidak lagi memblokir tagihan baru. Dijaga
+    `driver_repository_test.dart` (jalur `topup/active` dan `intent: null`).
+
+34. **Label metode bayar `midtrans`.** Server memindahkan `orders.payment_method` menjadi
+    `midtrans` saat pembayaran sebuah order masuk lewat halaman Midtrans (lihat `admin_api/PROGRESS.md` P40). Kartu tawaran, ringkasan order aktif, dan detail riwayat sebelumnya
+    menyebut semua yang bukan tunai sebagai "ConnectPay — sudah terdebit", padahal untuk
+    Midtrans uangnya dipegang platform dan driver tidak menagih penumpang. Ditambahkan
+    `paymentMethodLabel` di `core/utils/formatters.dart` plus cabang `midtrans` pada dua teks
+    penjelasan, jadi yang tampil: `Midtrans — sudah dibayar`.
+
+35. **Riwayat top up driver akhirnya punya layarnya sendiri, dan rinciannya bisa dibuka.**
+    Driver sebelumnya tidak punya tempat melihat "top up saya yang mana yang sudah masuk":
+    layar Dompet hanya memuat **mutasi** saldo, dan server tidak punya endpoint daftar top up
+    untuk aplikasi driver (yang ada hanya `listDriverTopUpIntents` milik dashboard, lengkap
+    dengan identitas driver). Ditambahkan `listDriverTopUps` (terikat `driverId` pemanggil) +
+    `GET /api/v1/driver/wallet/topups` (lihat `admin_api/PROGRESS.md` P42), lalu layar
+    `TopUpHistoryScreen` dengan baris yang bisa disentuh untuk membuka `TopUpDetailSheet`
+    (nominal, status, penyedia, dibuat/berlaku sampai/dibayar, nomor referensi yang bisa
+    disalin). Dua hal ikut dirapikan: badge status dipindah ke `TopUpStatusBadge` bersama supaya
+    warna satu status tidak pernah berbeda di dua layar, dan riwayat dibuka dari ikon di layar
+    Top up maupun Dompet. Rinciannya tidak memanggil server lagi — seluruh isinya sudah ikut
+    pada baris daftar.
+
+36. **Mutasi dompet driver yang menyebut sebuah order bisa disentuh, dan layar dompet akhirnya
+    punya uji widgetnya.** Setelah baris mutasi terbaca, pertanyaan berikutnya adalah "perjalanan
+    yang mana?" — id order mentah tidak berarti apa-apa bagi driver. Baris ledger yang punya
+    `ref_order_id` (penghasilan perjalanan, biaya layanan order tunai) kini membawa `onTap` ke
+    `AppRoutes.historyDetail(orderId)` dan ditandai tanda panah; baris tanpa order (top up,
+    penyesuaian admin) sengaja tidak bisa disentuh. Karena perilakunya baru salah saat disentuh,
+    ditambahkan `test/wallet_widget_test.dart`: riwayat top up menampilkan nominal + status dan
+    membuka rinciannya, tab kosong menjelaskan keadaannya, mutasi bertaut order membuka detail
+    perjalanan, dan mutasi tanpa order tidak menawarkan apa pun. Repository tiruannya
+    mengimplementasikan hanya tiga panggilan yang dipakai layar; sisanya **melempar** lewat
+    `noSuchMethod` supaya uji gagal keras kalau ada panggilan endpoint lain yang tak disengaja.
+
+37. **Rincian top up tidak lagi menyebut penyedia pembayaran.** Nama gateway tidak berarti
+    apa-apa bagi driver — ia tidak pernah memilih penyedianya, jadi baris "Penyedia pembayaran"
+    di `TopUpDetailSheet` dihapus (sejalan dengan app penumpang). Yang tersisa hanya hal yang
+    driver perlu tahu saat menanyakan tagihannya ke admin: nominal, status, waktu, dan nomor
+    referensi. Dikunci lewat assertion "tidak ada" di `wallet_widget_test.dart`.
+
 ## Hasil verifikasi terakhir
 
 | Perintah | Hasil |
@@ -329,7 +381,7 @@
 | `bun run lint` (admin_api) | ✅ bersih |
 | `bun run test` (admin_api) | ✅ **26 berkas, 279 uji lulus** — termasuk `tests/unit/driver-assets.test.ts` (skema register, normalisasi plat, alamat aset, `toDriverDocumentDTO` pemilik vs staf) dan `tests/unit/driver-topup.test.ts` (tanda tangan & tamper, pemetaan status notifikasi, nominal, validasi, diagnostik kunci, pembacaan pesan gateway) |
 | Uji langsung ke worker | ✅ `POST /api/v1/driver/wallet/topup` → `PAYMENT_GATEWAY_AUTH_FAILED` dengan `details.diagnostic` = "Kunci yang terpasang adalah CLIENT key…" — penyebab `401` teridentifikasi tanpa menebak |
-| `flutter test` | ✅ **160 lulus**, 1 dilewati (D11 menambah uji `register`/`uploadPhoto`/`deletePhoto`/`uploadDocument`, `photoUrl` + `copyWith`, `AppConfig.absoluteUrl`) — `driver_models_test.dart` (parsing toleran: field hilang, `car` dibuang, payload kanal, sesi bersarang/datar), `driver_repository_test.dart` (path/metode/query/body tiap endpoint, bearer token, `409`/`429` → `ApiException`, logout tetap bersih saat server menolak), `driver_state_logic_test.dart` (mesin fase `nextAction`, leg per status, urutan tawaran, salinan `copyWith`, filter riwayat, konversi jarak), `map_current_location_test.dart` (peta berpusat di posisi yang tiba setelah peta dibangun; posisi tidak diketahui → tampilan netral; ada rute → kamera tidak digeser posisi), `chat_image_request_test.dart` (URL absolut dapat jalur cadangan endpoint Worker tanpa membocorkan token ke CDN; jalur relatif dev langsung ke API; `data:` URI lokal), `brand_assets_test.dart` (logo terdaftar dan bisa didekode; simbolnya **tidak** ikut dibundel — 376 KB yang dulu terkirim ke tiap perangkat tanpa pernah dimuat; simbol berbentuk persegi; ikon Android/iOS/macOS berukuran pas), dompet di `driver_repository_test.dart` (path/metode/body `topup`, kursor ledger, `503 PAYMENT_GATEWAY_UNAVAILABLE` → `ApiException`) dan `driver_state_logic_test.dart` (label mutasi, `DriverWallet` tanpa blok `topup`, `DriverTopUpStatus.fromWire`, `hasPaymentPage`, `WalletState`/`TopUpState`), serta `off_route_test.dart` (jarak titik ke segmen rute, bearing mata angin, keputusan keluar-jalur: langsung gambar ulang, jeda, titik diam terakhir setelah satu menit, kembali ke jalur, `resetStint`, dan pemilihan posisi ikon mentah vs `snapped`), serta `offer_countdown_test.dart` (pembulatan sisa detik, ambang tenang/mendesak/kritis, kalimat penegas, dan bagian bilah kemajuan yang tidak pernah melewati batas), serta `route_map_content_test.dart` (order aktif mengalahkan pratinjau, perjalanan selesai/dibatalkan tidak menyisakan rute maupun ikon motor, dan pratinjau yang kartunya sudah hilang tidak meninggalkan garisnya), serta `brand_assets_test.dart` (ditambah uji: ikon driver peta terdaftar sebagai aset dan bisa didekode), serta `push_notifications_test.dart` + `notification_permission_config_test.dart` (ikon notifikasi: nama drawable dikunci dan meta-data `default_notification_icon` menunjuk berkas yang benar-benar ada) |
+| `flutter test` | ✅ **170 lulus**, 1 dilewati (D36 menambah `wallet_widget_test.dart` — 5 uji widget: riwayat top up menampilkan nominal/status dan membuka rinciannya, tab kosong, mutasi bertaut order membuka detail perjalanan, dan mutasi tanpa order tidak bisa dibuka; D35 menambah uji path/query `listTopUps` di `driver_repository_test.dart` dan dua uji `TopUpHistoryState` di `driver_state_logic_test.dart`; D11 menambah uji `register`/`uploadPhoto`/`deletePhoto`/`uploadDocument`, `photoUrl` + `copyWith`, `AppConfig.absoluteUrl`) — `driver_models_test.dart` (parsing toleran: field hilang, `car` dibuang, payload kanal, sesi bersarang/datar), `driver_repository_test.dart` (path/metode/query/body tiap endpoint, bearer token, `409`/`429` → `ApiException`, logout tetap bersih saat server menolak), `driver_state_logic_test.dart` (mesin fase `nextAction`, leg per status, urutan tawaran, salinan `copyWith`, filter riwayat, konversi jarak), `map_current_location_test.dart` (peta berpusat di posisi yang tiba setelah peta dibangun; posisi tidak diketahui → tampilan netral; ada rute → kamera tidak digeser posisi), `chat_image_request_test.dart` (URL absolut dapat jalur cadangan endpoint Worker tanpa membocorkan token ke CDN; jalur relatif dev langsung ke API; `data:` URI lokal), `brand_assets_test.dart` (logo terdaftar dan bisa didekode; simbolnya **tidak** ikut dibundel — 376 KB yang dulu terkirim ke tiap perangkat tanpa pernah dimuat; simbol berbentuk persegi; ikon Android/iOS/macOS berukuran pas), dompet di `driver_repository_test.dart` (path/metode/body `topup`, kursor ledger, `503 PAYMENT_GATEWAY_UNAVAILABLE` → `ApiException`) dan `driver_state_logic_test.dart` (label mutasi, `DriverWallet` tanpa blok `topup`, `DriverTopUpStatus.fromWire`, `hasPaymentPage`, `WalletState`/`TopUpState`), serta `off_route_test.dart` (jarak titik ke segmen rute, bearing mata angin, keputusan keluar-jalur: langsung gambar ulang, jeda, titik diam terakhir setelah satu menit, kembali ke jalur, `resetStint`, dan pemilihan posisi ikon mentah vs `snapped`), serta `offer_countdown_test.dart` (pembulatan sisa detik, ambang tenang/mendesak/kritis, kalimat penegas, dan bagian bilah kemajuan yang tidak pernah melewati batas), serta `route_map_content_test.dart` (order aktif mengalahkan pratinjau, perjalanan selesai/dibatalkan tidak menyisakan rute maupun ikon motor, dan pratinjau yang kartunya sudah hilang tidak meninggalkan garisnya), serta `brand_assets_test.dart` (ditambah uji: ikon driver peta terdaftar sebagai aset dan bisa didekode), serta `push_notifications_test.dart` + `notification_permission_config_test.dart` (ikon notifikasi: nama drawable dikunci dan meta-data `default_notification_icon` menunjuk berkas yang benar-benar ada) |
 | `flutter test test/live_driver_api_smoke_test.dart` | ⏭️ **belum dijalankan** — opt-in (`--dart-define=CONNECT_LIVE_API=true`) karena menulis status Online + laporan posisi ke data dev (celah 1) |
 | `flutter build apk --release` / `flutter build web` | ⏭️ belum dijalankan untuk `driver_app` |
 

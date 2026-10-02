@@ -206,8 +206,42 @@ class TopUpController extends StateNotifier<TopUpState> {
       return intent.paymentUrl != null;
     } on ApiException catch (error) {
       if (!mounted) return false;
+
+      // Server menolak tagihan kedua; yang benar ditampilkan adalah tagihan yang sudah ada —
+      // bukan pesan galat yang menyuruh mengulang hal yang sama. Ini jaring pengaman untuk
+      // kalau pemeriksaan saat layar dibuka terlewat (mis. offline sesaat).
+      final existing = _pendingIntentFrom(error);
+      if (existing != null) {
+        state = state.copyWith(
+          submitting: false,
+          intent: existing,
+          clearError: true,
+          notice: 'Masih ada top up yang menunggu pembayaran.',
+        );
+        return false;
+      }
+
       state = state.copyWith(submitting: false, errorMessage: _messageFor(error));
       return false;
+    }
+  }
+
+  /// Memuat tagihan yang sudah berjalan saat layar dibuka.
+  ///
+  /// Satu kali per pembukaan layar, bukan berkala (§5.3): kalau masih ada niat yang menunggu,
+  /// layarnya harus menampilkan tagihan itu beserta tombol membukanya lagi — bukan formulir
+  /// nominal kedua. Niat yang sudah lunas/kedaluwarsa tidak dianggap berjalan.
+  Future<void> loadActive() async {
+    if (state.intent != null) return;
+
+    try {
+      final active = await _repository.getActiveTopUp();
+      if (!mounted || active == null || state.intent != null) return;
+
+      state = state.copyWith(intent: active);
+    } on ApiException {
+      // Gagal membaca tagihan yang berjalan tidak menghalangi layar: formulir tetap bisa
+      // dipakai, dan server akan menolaknya dengan jelas kalau ternyata masih ada tagihan.
     }
   }
 
@@ -256,8 +290,135 @@ class TopUpController extends StateNotifier<TopUpState> {
     'PAYMENT_GATEWAY_AUTH_FAILED' => 'Top up belum bisa diproses. Hubungi admin.',
     _ => error.message,
   };
+
+  /// Niat yang sudah menunggu, ikut dibawa server pada penolakan `TOPUP_ALREADY_PENDING`.
+  DriverTopUpIntent? _pendingIntentFrom(ApiException error) {
+    if (error.code != 'TOPUP_ALREADY_PENDING') return null;
+
+    final intent = error.details['intent'];
+    return intent is Map
+        ? DriverTopUpIntent.fromJson(Map<String, dynamic>.from(intent))
+        : null;
+  }
 }
 
-final topUpProvider = StateNotifierProvider.autoDispose<TopUpController, TopUpState>(
-  (ref) => TopUpController(ref.watch(driverRepositoryProvider)),
-);
+final topUpProvider = StateNotifierProvider.autoDispose<TopUpController, TopUpState>((ref) {
+  final controller = TopUpController(ref.watch(driverRepositoryProvider));
+
+  // Layar dibuka: tagihan yang masih menunggu dimuat sekali supaya yang tampil adalah tagihan
+  // itu, bukan formulir nominal yang akan ditolak server. Pemanggil berikutnya (`submit`,
+  // `check`) tetap bereaksi atas tindakan pengguna.
+  unawaited(controller.loadActive());
+
+  return controller;
+});
+
+/// Ukuran satu halaman riwayat top up. Sama dengan riwayat isi saldo penumpang: tiap barisnya
+/// ringkas (nominal, status, waktu), jadi satu layar penuh sudah cukup.
+const topUpHistoryPageSize = 20;
+
+/// Riwayat top up driver, terbaru dulu.
+class TopUpHistoryState {
+  const TopUpHistoryState({
+    this.items = const [],
+    this.loading = true,
+    this.loadingOlder = false,
+    this.hasMore = false,
+    this.cursor,
+    this.errorMessage,
+  });
+
+  final List<DriverTopUpIntent> items;
+  final bool loading;
+  final bool loadingOlder;
+  final bool hasMore;
+  final String? cursor;
+  final String? errorMessage;
+
+  TopUpHistoryState copyWith({
+    List<DriverTopUpIntent>? items,
+    bool? loading,
+    bool? loadingOlder,
+    bool? hasMore,
+    String? cursor,
+    String? errorMessage,
+    bool clearError = false,
+  }) {
+    return TopUpHistoryState(
+      items: items ?? this.items,
+      loading: loading ?? this.loading,
+      loadingOlder: loadingOlder ?? this.loadingOlder,
+      hasMore: hasMore ?? this.hasMore,
+      cursor: cursor ?? this.cursor,
+      errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
+    );
+  }
+}
+
+class TopUpHistoryController extends StateNotifier<TopUpHistoryState> {
+  TopUpHistoryController(this._repository) : super(const TopUpHistoryState());
+
+  final DriverRepository _repository;
+
+  /// Membaca ulang halaman pertama riwayat.
+  Future<void> refresh() async {
+    state = state.copyWith(loading: state.items.isEmpty, clearError: true);
+
+    try {
+      final page = await _repository.listTopUps(limit: topUpHistoryPageSize);
+      if (!mounted) return;
+
+      state = TopUpHistoryState(
+        items: page.items,
+        hasMore: page.hasMore,
+        cursor: page.nextCursor,
+        loading: false,
+      );
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      state = state.copyWith(loading: false, errorMessage: error.message);
+    }
+  }
+
+  /// Halaman riwayat berikutnya (yang lebih lama).
+  Future<void> loadOlder() async {
+    final cursor = state.cursor;
+    if (cursor == null || state.loadingOlder) return;
+
+    state = state.copyWith(loadingOlder: true, clearError: true);
+
+    try {
+      final page = await _repository.listTopUps(
+        cursor: cursor,
+        limit: topUpHistoryPageSize,
+      );
+      if (!mounted) return;
+
+      state = state.copyWith(
+        items: [...state.items, ...page.items],
+        hasMore: page.hasMore,
+        cursor: page.nextCursor,
+        loadingOlder: false,
+      );
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      state = state.copyWith(loadingOlder: false, errorMessage: error.message);
+    }
+  }
+}
+
+final topUpHistoryProvider =
+    StateNotifierProvider.autoDispose<TopUpHistoryController, TopUpHistoryState>((ref) {
+      final controller = TopUpHistoryController(ref.watch(driverRepositoryProvider));
+      unawaited(controller.refresh());
+
+      // Kabar "saldo bertambah" berarti satu baris riwayat berubah statusnya — dibaca ulang
+      // sekali saat peristiwa itu tiba, supaya "Menunggu pembayaran" tidak tertinggal di layar
+      // padahal admin sudah menyetujuinya.
+      final updates = ref.watch(pushNotificationsProvider).walletUpdated.listen((_) {
+        unawaited(controller.refresh());
+      });
+      ref.onDispose(updates.cancel);
+
+      return controller;
+    });

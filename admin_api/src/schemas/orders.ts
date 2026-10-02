@@ -1,6 +1,11 @@
 import { z } from 'zod';
 
-import { ORDER_STATUSES, PAYMENT_METHODS, SERVICE_TYPES } from '@/types/orders';
+import {
+  BOOKING_PAYMENT_METHODS,
+  ORDER_STATUSES,
+  PAYMENT_METHODS,
+  SERVICE_TYPES,
+} from '@/types/orders';
 import { ROUTE_LEGS } from '@/types/routes';
 
 const plainDateOrIso = z
@@ -67,7 +72,9 @@ export const createOrderSchema = z.object({
   service_type: z.enum(SERVICE_TYPES),
   pickup: coordinateSchema,
   drop: coordinateSchema,
-  payment_method: z.enum(PAYMENT_METHODS),
+  // Penumpang hanya boleh memilih dua cara bayar yang ditawarkan; `midtrans` ditetapkan
+  // server saat pembayarannya benar-benar masuk lewat gateway.
+  payment_method: z.enum(BOOKING_PAYMENT_METHODS),
   voucher_code: z.string().trim().min(3).max(32).optional(),
 });
 

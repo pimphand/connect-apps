@@ -13,6 +13,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:connect/app/app.dart';
 import 'package:connect/core/data/mock_booking_repository.dart';
@@ -51,6 +52,17 @@ class _FakeAuthRepository implements AuthRepository {
     if (profile == null) throw UnimplementedError();
     return profile!;
   }
+
+  @override
+  Future<ApiCustomerProfile> updateProfile({required String name, required String phone}) async {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<void> registerDevice({required String token, required String platform}) async {}
+
+  @override
+  Future<void> forgetDevice({required String token}) async {}
 
   @override
   Future<void> logout() async {}
@@ -152,6 +164,10 @@ Future<void> _pumpHome(
 }
 
 void main() {
+  // Beranda membaca alamat tersimpan dari SharedPreferences; di uji isinya dikosongkan supaya
+  // penyimpanan perangkat tidak pernah dibutuhkan (dan spinner-nya tidak menggantung).
+  setUp(() => SharedPreferences.setMockInitialValues(const {}));
+
   testWidgets('header beranda menampilkan lokasi saat ini', (tester) async {
     await _pumpHome(tester, location: _FakeLocationService());
 
@@ -159,6 +175,16 @@ void main() {
     // Nama kota hard-code sebelumnya tidak boleh muncul lagi.
     expect(find.text('Bandung'), findsNothing);
     expect(find.text('Mencari lokasi…'), findsNothing);
+  });
+
+  testWidgets('kartu saldo beranda hanya menawarkan Isi saldo', (tester) async {
+    await _pumpHome(tester, location: _FakeLocationService());
+
+    // "Bayar" dan "Lainnya" dulu tombol yang tidak membawa ke mana-mana; sekarang dibuang
+    // supaya yang tampil hanya aksi yang benar-benar berjalan.
+    expect(find.text('Isi saldo'), findsOneWidget);
+    expect(find.text('Bayar'), findsNothing);
+    expect(find.text('Lainnya'), findsNothing);
   });
 
   testWidgets('izin lokasi ditolak → header memakai teks netral, tanpa koordinat', (tester) async {

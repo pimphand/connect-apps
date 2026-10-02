@@ -29,7 +29,7 @@ const NAV_DEFINITIONS: readonly NavDefinition[] = [
   { title: 'Penumpang', url: '/dashboard/customers', icon: 'customers', group: 'Operasional', permission: 'user:read' },
   { title: 'Voucher', url: '/dashboard/vouchers', icon: 'vouchers', group: 'Operasional', permission: 'voucher:read' },
   { title: 'Pembayaran', url: '/dashboard/payments', icon: 'payments', group: 'Keuangan', permission: 'payment:read' },
-  { title: 'Top up driver', url: '/dashboard/topups', icon: 'topups', group: 'Keuangan', permission: 'topup:read' },
+  { title: 'Top up', url: '/dashboard/topups', icon: 'topups', group: 'Keuangan', permission: 'topup:read' },
   { title: 'Pengaturan tarif', url: '/dashboard/settings', icon: 'settings', group: 'Sistem', permission: 'fare:read' },
   { title: 'Audit log', url: '/dashboard/audit', icon: 'audit', group: 'Sistem', permission: 'audit:read' },
 ];

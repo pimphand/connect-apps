@@ -57,6 +57,15 @@ export const orders = pgTable(
      */
     pickupRoute: jsonb('pickup_route').$type<StoredOrderRoute | null>(),
     dropRoute: jsonb('drop_route').$type<StoredOrderRoute | null>(),
+    /**
+     * Halaman pembayaran Midtrans untuk order ini (`redirect_url` dari Snap).
+     *
+     * Disimpan per order — bukan dibuat ulang tiap kali dibuka — supaya staf bisa mengirim
+     * tautan yang sama ke penumpang, dan supaya tautan yang sudah kedaluwarsa tidak diam-diam
+     * diganti tanpa jejak. Nilainya **hanya dibaca dashboard**; sengaja tidak ikut
+     * `OrderDetailDTO` yang dipakai aplikasi penumpang/driver.
+     */
+    paymentUrl: text('payment_url'),
     cancelReason: text('cancel_reason'),
     cancelledBy: text('cancelled_by'),
     cancelledAt: timestamp('cancelled_at', { withTimezone: true }),

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
-import { and, count, eq, gte, inArray, sql } from 'drizzle-orm';
+import { and, count, eq, gte, inArray, ne, sql } from 'drizzle-orm';
 
 import { db } from '@/db/client';
 import { drivers, loginAttempts, refreshTokens, staffUsers, users } from '@/db/schema';
@@ -429,6 +429,40 @@ export async function getCustomerProfile(userId: string) {
   if (!user) throw unauthorized();
 
   return toCustomerDTO(user, await getWalletBalance(userId));
+}
+
+export interface UpdateCustomerProfileInput {
+  userId: string;
+  name: string;
+  phone: string;
+}
+
+/**
+ * Menyimpan perubahan nama & telepon penumpang.
+ *
+ * Telepon dicek keunikannya **tanpa** membandingkan dengan diri sendiri (`ne`): menyimpan nomor
+ * yang tidak berubah tidak boleh ditolak seolah dipakai orang lain. Bila barisnya tidak ada
+ * (mis. akun dihapus setelah token diterbitkan), jawabannya `401`, bukan perubahan diam-diam.
+ */
+export async function updateCustomerProfile(input: UpdateCustomerProfileInput) {
+  const phone = input.phone.trim();
+
+  const [taken] = await db
+    .select({ id: users.id })
+    .from(users)
+    .where(and(eq(users.phone, phone), ne(users.id, input.userId)))
+    .limit(1);
+  if (taken) throw conflict('PHONE_TAKEN', 'Nomor telepon ini sudah dipakai akun lain.');
+
+  const [updated] = await db
+    .update(users)
+    .set({ name: input.name.trim(), phone, updatedAt: new Date() })
+    .where(eq(users.id, input.userId))
+    .returning();
+
+  if (!updated) throw unauthorized();
+
+  return toCustomerDTO(updated, await getWalletBalance(updated.id));
 }
 
 export interface StaffLoginResult {

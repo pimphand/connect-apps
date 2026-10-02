@@ -1,5 +1,6 @@
 export * from './audit';
 export * from './chat';
+export * from './customer-money';
 export * from './devices';
 export * from './driver-money';
 export * from './drivers';

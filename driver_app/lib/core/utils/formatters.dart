@@ -39,6 +39,18 @@ const _monthsLong = [
 /// `12500` → `Rp 12.500`.
 String formatRupiah(int amount) => _currency.format(amount);
 
+/// Label singkat metode bayar order.
+///
+/// `midtrans` ditulis server saat pembayaran sebuah order masuk lewat halaman Midtrans
+/// (staf yang membuat tautannya) — uangnya dipegang platform, jadi driver tidak menagih
+/// penumpang. Nilai yang belum dikenal ditampilkan apa adanya.
+String paymentMethodLabel(String method) => switch (method) {
+  'cash' => 'Tunai',
+  'connectpay' => 'ConnectPay',
+  'midtrans' => 'Midtrans',
+  _ => method,
+};
+
 /// Manfaat voucher sebagai teks.
 ///
 /// `discount` hanya terisi kalau API dipanggil dengan `?fare=` (server baru bisa

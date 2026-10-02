@@ -15,7 +15,7 @@ import {
 } from '@/lib/simulation';
 import { CHANNEL_TICKET_HEADER } from '@/realtime/channel-ticket';
 import { channelPathFor } from '@/realtime/channels';
-import { PAYMENT_METHODS, SERVICE_TYPES } from '@/types/orders';
+import { BOOKING_PAYMENT_METHODS, SERVICE_TYPES } from '@/types/orders';
 import {
   CHANNEL_HEARTBEAT_SECONDS,
   CHANNEL_PROTOCOL_VERSION,
@@ -217,7 +217,7 @@ export async function getSimulationOptions(): Promise<SimulationOptionsDTO> {
     })),
     default_center: defaultCenter,
     service_types: SERVICE_TYPES,
-    payment_methods: PAYMENT_METHODS,
+    payment_methods: BOOKING_PAYMENT_METHODS,
     speed_mps: SIMULATION_SPEED_MPS,
     tick_ms: SIMULATION_TICK_MS,
     arrival_meters: SIMULATION_ARRIVAL_METERS,

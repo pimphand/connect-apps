@@ -4,7 +4,12 @@ import { env } from '@/env';
 import { formatRupiah } from '@/lib/money';
 import { logger } from '@/lib/logging';
 
-import { listDriverDeviceTokens, removeDriverDevice } from './device.service';
+import {
+  listCustomerDeviceTokens,
+  listDriverDeviceTokens,
+  removeCustomerDevice,
+  removeDriverDevice,
+} from './device.service';
 
 /**
  * Notifikasi push untuk driver (butir #3 fase 2).
@@ -30,6 +35,14 @@ import { listDriverDeviceTokens, removeDriverDevice } from './device.service';
  */
 export const DRIVER_OFFER_CHANNEL_ID = 'connect_orders';
 export const DRIVER_WALLET_CHANNEL_ID = 'connect_wallet';
+
+/**
+ * Kanal dompet penumpang — nama yang sama dengan driver, tetapi aplikasi yang berbeda.
+ *
+ * Nama kanal harus cocok dengan yang dibuat `customer_app`; Android tidak menampilkan
+ * notifikasi yang menunjuk kanal yang tidak dikenal (jatuh ke kanal bawaan).
+ */
+export const CUSTOMER_WALLET_CHANNEL_ID = 'connect_wallet';
 
 interface ServiceAccount {
   client_email?: string;
@@ -157,19 +170,23 @@ interface DriverPushMessage {
   channelId: string;
 }
 
+/** Hasil satu pengiriman. `unregistered` memberi tahu pemanggil untuk membuang barisnya. */
+type PushSendOutcome = 'ok' | 'unregistered' | 'failed';
+
 /**
  * Mengirim satu notifikasi ke satu token.
  *
- * Balasan `404` / `UNREGISTERED` berarti token sudah tidak sah (aplikasi dihapus, token
- * dirotasi). Barisnya dihapus supaya tidak dicoba lagi selamanya; kegagalan lain dianggap
- * sementara dan tidak menyentuh basis data.
+ * Balasan `404` / `UNREGISTERED` / `INVALID_ARGUMENT` berarti token sudah tidak sah (aplikasi
+ * dihapus, token dirotasi) dan dilaporkan sebagai `unregistered`; **pembuangan barisnya**
+ * diserahkan ke pemanggil, karena tabel perangkat driver dan penumpang berbeda. Kegagalan lain
+ * dianggap sementara dan tidak menyentuh basis data.
  */
-async function sendDriverPush(
+async function sendPushToToken(
   config: PushConfig,
   accessToken: string,
-  device: { driverId: string; token: string },
+  token: string,
   message: DriverPushMessage,
-): Promise<boolean> {
+): Promise<PushSendOutcome> {
   const response = await fetch(
     `https://fcm.googleapis.com/v1/projects/${config.projectId}/messages:send`,
     {
@@ -180,7 +197,7 @@ async function sendDriverPush(
       },
       body: JSON.stringify({
         message: {
-          token: device.token,
+          token,
           notification: { title: message.title, body: message.body },
           data: message.data,
           android: {
@@ -197,7 +214,7 @@ async function sendDriverPush(
     },
   );
 
-  if (response.ok) return true;
+  if (response.ok) return 'ok';
 
   if (response.status === 404 || response.status === 400) {
     const body = await response.text().catch(() => '');
@@ -206,13 +223,11 @@ async function sendDriverPush(
       body.includes('UNREGISTERED') ||
       body.includes('INVALID_ARGUMENT')
     ) {
-      await removeDriverDevice({ driverId: device.driverId, token: device.token }).catch(
-        () => undefined,
-      );
+      return 'unregistered';
     }
   }
 
-  return false;
+  return 'failed';
 }
 
 /**
@@ -254,13 +269,24 @@ async function dispatchDriverPush(input: {
     const accessToken = await fcmAccessToken(config);
     const results = await Promise.all(
       devices.map((device) =>
-        sendDriverPush(config, accessToken, device, input.message).catch((error) => {
-          logger.warn('push_send_failed', {
-            ...input.log,
-            error: error instanceof Error ? error.message : String(error),
-          });
-          return false;
-        }),
+        sendPushToToken(config, accessToken, device.token, input.message)
+          .then(async (outcome) => {
+            // Token yang ditolak FCM dibuang supaya tidak dicoba lagi selamanya.
+            if (outcome === 'unregistered') {
+              await removeDriverDevice({
+                driverId: device.driverId,
+                token: device.token,
+              }).catch(() => undefined);
+            }
+            return outcome === 'ok';
+          })
+          .catch((error) => {
+            logger.warn('push_send_failed', {
+              ...input.log,
+              error: error instanceof Error ? error.message : String(error),
+            });
+            return false;
+          }),
       ),
     );
 
@@ -360,5 +386,97 @@ export async function notifyDriverTopUpCredited(input: TopUpPushInput): Promise<
       channelId: DRIVER_WALLET_CHANNEL_ID,
     },
     log: { notification: 'wallet.topup_credited', driver_id: input.driverId },
+  });
+}
+
+/**
+ * Mengirim satu pesan ke semua perangkat milik satu penumpang.
+ *
+ * Selalu best-effort dan **tidak pernah melempar**: pemanggilnya menambah saldo, alur yang
+ * lebih penting daripada notifikasinya. Tidak ada `configured` yang dilaporkan ke UI — penumpang
+ * tidak punya halaman diagnostik seperti `/simulasi` milik driver; cukup dicatat di log.
+ */
+async function dispatchCustomerPush(input: {
+  userId: string;
+  message: DriverPushMessage;
+  log: Record<string, unknown>;
+}): Promise<void> {
+  const config = getPushConfig();
+  if (!config) {
+    logger.debug('push_skipped_unconfigured', { ...input.log, customer_id: input.userId });
+    return;
+  }
+
+  let devices: Awaited<ReturnType<typeof listCustomerDeviceTokens>>;
+  try {
+    devices = await listCustomerDeviceTokens([input.userId]);
+  } catch (error) {
+    logger.warn('push_devices_failed', {
+      ...input.log,
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return;
+  }
+
+  if (devices.length === 0) return;
+
+  try {
+    const accessToken = await fcmAccessToken(config);
+
+    await Promise.all(
+      devices.map((device) =>
+        sendPushToToken(config, accessToken, device.token, input.message)
+          .then(async (outcome) => {
+            if (outcome === 'unregistered') {
+              await removeCustomerDevice({ userId: device.userId, token: device.token }).catch(
+                () => undefined,
+              );
+            }
+          })
+          .catch((error) => {
+            logger.warn('push_send_failed', {
+              ...input.log,
+              error: error instanceof Error ? error.message : String(error),
+            });
+          }),
+      ),
+    );
+  } catch (error) {
+    logger.warn('push_dispatch_failed', {
+      ...input.log,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+}
+
+/**
+ * Mengabarkan saldo bertambah ke penumpang.
+ *
+ * Kenapa perlu: saldo bisa bertambah tanpa penumpang menyentuh aplikasinya — notifikasi gateway
+ * yang datang terlambat, atau staf menekan **Sinkronkan** di dashboard. Tanpa kabar ini, layar
+ * isi saldo dan riwayatnya baru benar setelah dibuka ulang, dan beranda tetap menampilkan saldo
+ * lama.
+ *
+ * `data.type` sengaja `wallet.topup_credited` dengan saldo barunya ikut dikirim: aplikasi
+ * memakainya untuk menyegarkan dompet dan riwayatnya, bukan menebak dari teks notifikasi.
+ */
+export async function notifyCustomerTopUpCredited(input: {
+  userId: string;
+  amount: number;
+  balance: number;
+}): Promise<void> {
+  await dispatchCustomerPush({
+    userId: input.userId,
+    message: {
+      title: 'Saldo bertambah',
+      body: `Isi saldo ${formatRupiah(input.amount)} berhasil. Saldo kamu sekarang ${formatRupiah(input.balance)}.`,
+      data: {
+        type: 'wallet.topup_credited',
+        amount: String(input.amount),
+        balance: String(input.balance),
+      },
+      channelId: CUSTOMER_WALLET_CHANNEL_ID,
+    },
+    log: { notification: 'wallet.topup_credited', user_id: input.userId },
   });
 }

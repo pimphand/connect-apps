@@ -1,4 +1,4 @@
-import { withFlash, type FlashKind } from '@/lib/flash';
+import { flashCookie, type FlashKind } from '@/lib/flash';
 
 export type FormValues = Record<string, string>;
 
@@ -14,11 +14,25 @@ export async function readForm(request: Request): Promise<FormValues> {
   return values;
 }
 
+/**
+ * Redirect 303 sambil menitipkan pesan sekali-tampil lewat cookie.
+ *
+ * Pesan tidak boleh ikut di URL: kalau ditempel di query string, muat ulang halaman
+ * akan menampilkannya lagi seolah aksinya baru saja gagal/berhasil.
+ */
 export function formRedirect(
   request: Request,
   path: string,
   kind: FlashKind,
   code: string,
 ): Response {
-  return Response.redirect(new URL(withFlash(path, kind, code), request.url), 303);
+  const secure = new URL(request.url).protocol === 'https:';
+
+  return new Response(null, {
+    status: 303,
+    headers: {
+      Location: new URL(path, request.url).toString(),
+      'Set-Cookie': flashCookie(kind, code, secure),
+    },
+  });
 }

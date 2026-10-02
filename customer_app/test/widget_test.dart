@@ -10,6 +10,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:connect/app/app.dart';
 import 'package:connect/core/models/api_models.dart';
@@ -44,6 +45,17 @@ class _FakeAuthRepository implements AuthRepository {
   }
 
   @override
+  Future<ApiCustomerProfile> updateProfile({required String name, required String phone}) async {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<void> registerDevice({required String token, required String platform}) async {}
+
+  @override
+  Future<void> forgetDevice({required String token}) async {}
+
+  @override
   Future<void> logout() async {}
 }
 
@@ -57,6 +69,10 @@ const _profile = ApiCustomerProfile(
 );
 
 void main() {
+  // Beranda membaca alamat tersimpan dari SharedPreferences; di uji isinya dikosongkan supaya
+  // penyimpanan perangkat tidak pernah dibutuhkan (dan spinner-nya tidak menggantung).
+  setUp(() => SharedPreferences.setMockInitialValues(const {}));
+
   testWidgets('tanpa sesi aplikasi mendarat di layar login', (tester) async {
     final container = ProviderContainer(
       overrides: [

@@ -701,7 +701,7 @@ class _OfferCard extends StatelessWidget {
           ),
           const SizedBox(height: AppSpacing.xs),
           Text(
-            '${offer.code} · ${offer.isCash ? 'Tunai' : 'ConnectPay'}',
+            '${offer.code} · ${paymentMethodLabel(offer.paymentMethod)}',
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(fontSize: 11, color: AppColors.textSecondary),

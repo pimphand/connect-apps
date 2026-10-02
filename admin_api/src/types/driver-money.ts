@@ -25,9 +25,6 @@ export function isDriverTopupStatus(value: unknown): value is DriverTopupStatus 
 export const DRIVER_TOPUP_MIN_AMOUNT = 10_000;
 export const DRIVER_TOPUP_MAX_AMOUNT = 1_000_000;
 
-/** Berapa lama halaman pembayaran berlaku, dalam menit. */
-export const DRIVER_TOPUP_EXPIRY_MINUTES = 60;
-
 /**
  * Saldo minimum yang harus dimiliki driver sebelum boleh **Online**.
  *

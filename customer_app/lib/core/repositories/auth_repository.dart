@@ -19,6 +19,18 @@ abstract class AuthRepository {
 
   Future<ApiCustomerProfile> me();
 
+  /// Mengubah nama & telepon penumpang; email adalah identitas masuk dan tidak diubah di sini.
+  Future<ApiCustomerProfile> updateProfile({required String name, required String phone});
+
+  /// Mendaftarkan/menyegarkan token perangkat untuk notifikasi push (`POST /api/v1/devices`).
+  ///
+  /// Idempoten di server (upsert pada token), jadi memanggilnya ulang hanya menyegarkan
+  /// `last_seen_at` — bukan membuat baris baru.
+  Future<void> registerDevice({required String token, required String platform});
+
+  /// Melupakan perangkat saat penumpang keluar (`DELETE /api/v1/devices`).
+  Future<void> forgetDevice({required String token});
+
   Future<void> logout();
 }
 
@@ -65,6 +77,33 @@ class HttpAuthRepository implements AuthRepository {
   Future<ApiCustomerProfile> me() async {
     final json = await _client.getJson('/api/v1/me');
     return ApiCustomerProfile.fromJson(json);
+  }
+
+  @override
+  Future<ApiCustomerProfile> updateProfile({required String name, required String phone}) async {
+    // Server membalas profil terbaru, jadi layar cukup memakai respons ini — tidak ada
+    // permintaan kedua hanya untuk menampilkan hasil simpanan.
+    final json = await _client.patchJson(
+      '/api/v1/me',
+      body: {'name': name.trim(), 'phone': phone.trim()},
+    );
+
+    return ApiCustomerProfile.fromJson(json);
+  }
+
+  @override
+  Future<void> registerDevice({required String token, required String platform}) async {
+    // Balasannya hanya `{ registered: true }` — pendaftaran tidak mengubah apa pun yang
+    // ditampilkan aplikasi, jadi tidak ada model yang perlu dibuat dari responsnya.
+    await _client.postJson(
+      '/api/v1/devices',
+      body: {'token': token, 'platform': platform},
+    );
+  }
+
+  @override
+  Future<void> forgetDevice({required String token}) async {
+    await _client.deleteJson('/api/v1/devices', body: {'token': token});
   }
 
   @override

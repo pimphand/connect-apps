@@ -126,18 +126,65 @@ function assertTopUpAmount(amount: number): number {
 }
 
 /**
+ * Niat top up yang masih menunggu pembayaran dan belum kedaluwarsa, atau `null`.
+ *
+ * Definisi "masih menunggu" di sini sengaja menyertakan jam, bukan hanya status: baris yang
+ * sudah lewat `expires_at` tetap `pending` di database (notifikasi terlambat harus tetap bisa
+ * masuk, lihat `toDriverTopUpIntentDTO`), tetapi bagi driver tagihan itu sudah mati — jadi ia
+ * tidak boleh ikut memblokir tagihan baru.
+ *
+ * Dipakai di dua tempat: saat aplikasi membuka layar top up (supaya yang tampil adalah tagihan
+ * yang sudah ada) dan sebelum membuat tagihan baru. Keduanya memakai definisi ini, sehingga
+ * "yang ditampilkan" dan "yang diblokir" tidak pernah berbeda tafsir.
+ */
+export async function getActiveDriverTopUp(
+  driverId: string,
+  now: Date = new Date(),
+): Promise<DriverTopUpIntentDTO | null> {
+  const [row] = await db
+    .select()
+    .from(driverTopupIntents)
+    .where(
+      and(
+        eq(driverTopupIntents.driverId, driverId),
+        eq(driverTopupIntents.status, 'pending'),
+        or(isNull(driverTopupIntents.expiresAt), gt(driverTopupIntents.expiresAt, now)),
+      ),
+    )
+    .orderBy(desc(driverTopupIntents.createdAt), desc(driverTopupIntents.id))
+    .limit(1);
+
+  return row ? toDriverTopUpIntentDTO(row, now) : null;
+}
+
+/**
  * Membuat niat top up dan halaman pembayarannya.
  *
  * Urutannya sengaja "baris dulu, tagihan kemudian": kalau pembuatan tagihan gagal, yang
  * tertinggal adalah satu baris `failed` yang bisa ditelusuri — bukan tagihan di gateway tanpa
  * baris yang mencatatnya. Dompetnya juga dipastikan ada sejak sekarang supaya notifikasi
  * pertama tidak gagal hanya karena driver belum pernah menerima penghasilan.
+ *
+ * Satu tagihan berjalan per driver: kalau masih ada niat yang menunggu, yang dikembalikan
+ * adalah niat itu — bukan tagihan kedua dengan nominal yang berbeda. Dua tagihan berjalan untuk
+ * satu maksud membuat driver bisa membayar dua kali, dan tidak ada yang tahu mana yang harus
+ * dipakai.
  */
 export async function createDriverTopUp(input: {
   driverId: string;
   amount: number;
 }): Promise<DriverTopUpIntentDTO> {
   const amount = assertTopUpAmount(input.amount);
+
+  const active = await getActiveDriverTopUp(input.driverId);
+  if (active) {
+    throw businessError(
+      'TOPUP_ALREADY_PENDING',
+      `Masih ada top up ${formatRupiah(active.amount)} yang menunggu pembayaran.`,
+      { intent: active },
+    );
+  }
+
   await ensureDriverWallet(input.driverId);
 
   const [intent] = await db
@@ -187,6 +234,45 @@ export async function getDriverTopUp(input: {
 
   if (!row) throw notFound('Top up tidak ditemukan.');
   return toDriverTopUpIntentDTO(row);
+}
+
+/**
+ * Riwayat top up milik driver pemanggil, terbaru dulu.
+ *
+ * Hanya niat top up — bukan seluruh mutasi saldo; mutasi punya endpointnya sendiri
+ * (`/api/v1/driver/wallet/ledger`) karena pertanyaannya berbeda: "top up saya yang mana yang
+ * sudah masuk" versus "kok saldo saya berubah". Semua baris difilter `driverId`, jadi riwayat
+ * driver lain tidak pernah ikut.
+ */
+export async function listDriverTopUps(input: {
+  driverId: string;
+  limit?: number | undefined;
+  cursor?: string | null;
+}): Promise<{ items: DriverTopUpIntentDTO[]; hasMore: boolean; nextCursor: string | null }> {
+  const limit = clampLimit(input.limit ?? 20);
+  const cursor: Cursor | null = input.cursor ? decodeCursor(input.cursor) : null;
+
+  const conditions: SQL[] = [eq(driverTopupIntents.driverId, input.driverId)];
+  const cursorWhere = cursorCondition(driverTopupIntents.createdAt, driverTopupIntents.id, cursor);
+  if (cursorWhere) conditions.push(cursorWhere);
+
+  const rows = await db
+    .select()
+    .from(driverTopupIntents)
+    .where(and(...conditions))
+    .orderBy(desc(driverTopupIntents.createdAt), desc(driverTopupIntents.id))
+    .limit(limit + 1);
+
+  const page = buildPage(
+    rows.map((row) => ({ id: row.id, createdAt: row.createdAt, row })),
+    limit,
+  );
+
+  return {
+    items: page.items.map((entry) => toDriverTopUpIntentDTO(entry.row)),
+    hasMore: page.hasMore,
+    nextCursor: page.nextCursor,
+  };
 }
 
 export interface DriverTopUpSettlement {

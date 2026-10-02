@@ -319,6 +319,35 @@ void main() {
     expect(page.nextCursor, 'cursor_2');
   });
 
+  test('listTopUps mengirim limit + kursor dan membaca halaman riwayatnya', () async {
+    final repository = build(
+      (_) async => jsonBody(200, {
+        'data': [
+          {
+            'id': '2f1c9a54-0000-4000-8000-000000000001',
+            'amount': 20000,
+            'status': 'paid',
+            'provider': 'midtrans',
+            'payment_url': null,
+            'expires_at': null,
+            'paid_at': '2026-10-01T06:05:00.000Z',
+            'created_at': '2026-10-01T06:00:00.000Z',
+          },
+        ],
+        'meta': {'has_more': true, 'next_cursor': 'cursor_2'},
+      }),
+    );
+
+    final page = await repository.listTopUps(cursor: 'cursor_1', limit: 20);
+
+    expect(adapter.lastRequest.path, '/api/v1/driver/wallet/topups');
+    expect(adapter.lastRequest.queryParameters, {'cursor': 'cursor_1', 'limit': 20});
+    expect(page.items.single.amount, 20000);
+    expect(page.items.single.status, DriverTopUpStatus.paid);
+    expect(page.hasMore, isTrue);
+    expect(page.nextCursor, 'cursor_2');
+  });
+
   test('createTopUp mengirim nominal sebagai angka dan membaca niatnya', () async {
     final repository = build(
       (_) async => envelopeBody({
@@ -365,6 +394,36 @@ void main() {
     expect(intent.status, DriverTopUpStatus.paid);
     // Sudah lunas: tidak ada lagi halaman yang perlu dibuka.
     expect(intent.hasPaymentPage, isFalse);
+  });
+
+  test('getActiveTopUp membaca tagihan yang masih menunggu', () async {
+    final repository = build(
+      (_) async => envelopeBody({
+        'intent': {
+          'id': '2f1c9a54-0000-4000-8000-000000000001',
+          'amount': 50000,
+          'status': 'pending',
+          'provider': 'midtrans',
+          'payment_url': 'https://app.sandbox.midtrans.com/snap/v4/redirection/abc',
+          'expires_at': '2026-09-30T07:00:00.000Z',
+          'paid_at': null,
+          'created_at': '2026-09-30T06:00:00.000Z',
+        },
+      }),
+    );
+
+    final intent = await repository.getActiveTopUp();
+
+    expect(adapter.lastRequest.path, '/api/v1/driver/wallet/topup/active');
+    expect(adapter.lastRequest.method, 'GET');
+    expect(intent?.status, DriverTopUpStatus.pending);
+    expect(intent?.hasPaymentPage, isTrue);
+  });
+
+  test('getActiveTopUp tanpa tagihan berjalan mengembalikan null', () async {
+    final repository = build((_) async => envelopeBody({'intent': null}));
+
+    expect(await repository.getActiveTopUp(), isNull);
   });
 
   test('top up yang gateway-nya belum siap tampil sebagai ApiException berkode', () async {

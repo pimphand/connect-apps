@@ -298,7 +298,6 @@ class _SummaryPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final discount = order.discount;
-    final cash = order.paymentMethod == 'cash';
 
     return Container(
       width: double.infinity,
@@ -329,7 +328,11 @@ class _SummaryPanel extends StatelessWidget {
           ),
           _SummaryRow(
             label: 'Pembayaran',
-            value: cash ? 'Tunai — tagih ke penumpang' : 'ConnectPay — sudah terdebit',
+            value: switch (order.paymentMethod) {
+              'cash' => 'Tunai — tagih ke penumpang',
+              'midtrans' => 'Midtrans — sudah dibayar',
+              _ => 'ConnectPay — sudah terdebit',
+            },
           ),
         ],
       ),

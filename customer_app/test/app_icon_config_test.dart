@@ -67,6 +67,18 @@ void main() {
     expect(size.width, 1024);
   });
 
+  test('logo brand terdaftar sebagai aset dan bisa didekode', () async {
+    // Layar "Tentang aplikasi" menggambar logo ini. Jalur aset yang salah ketik tidak muncul
+    // sebagai galat kompilasi — `Image.asset` baru mengeluh ("Unable to load asset") saat
+    // layarnya dibuka.
+    final data = await rootBundle.load('assets/images/logo.png');
+    expect(data.lengthInBytes, greaterThan(0), reason: 'assets/images/logo.png kosong');
+
+    final codec = await ui.instantiateImageCodec(data.buffer.asUint8List());
+    final frame = await codec.getNextFrame();
+    expect(frame.image.width, greaterThan(0), reason: 'logo tidak bisa didekode');
+  });
+
   test('ikon driver di peta terdaftar sebagai aset dan bisa didekode', () async {
     // Jalur aset yang salah ketik tidak muncul sebagai galat kompilasi: `Image.asset` baru
     // mengeluh saat marker benar-benar digambar, yaitu di perangkat. Uji ini menutup celah itu.

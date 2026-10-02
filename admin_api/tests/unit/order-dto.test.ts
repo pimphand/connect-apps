@@ -27,6 +27,7 @@ function orderRow(overrides: Partial<OrderRow> = {}): OrderRow {
     paymentMethod: 'cash',
     pickupRoute: null,
     dropRoute: null,
+    paymentUrl: null,
     cancelReason: null,
     cancelledBy: null,
     cancelledAt: null,

@@ -18,6 +18,16 @@ describe('pembagian uang penyelesaian order', () => {
     expect(plan).toEqual({ payment_method: 'connectpay', earning: 20_000, charge: 0 });
   });
 
+  it('Midtrans: uang dipegang platform, jadi driver menerima total dikurangi biaya layanan', () => {
+    const plan = driverSettlementPlan({
+      paymentMethod: 'midtrans',
+      platformFee: 2_000,
+      paidAmount: 22_000,
+    });
+
+    expect(plan).toEqual({ payment_method: 'midtrans', earning: 20_000, charge: 0 });
+  });
+
   it('tunai: penumpang bayar ke driver, jadi yang ditagih ke saldo driver hanya biaya layanan', () => {
     const plan = driverSettlementPlan({
       paymentMethod: 'cash',

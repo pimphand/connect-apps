@@ -1,3 +1,5 @@
+import type { AstroCookies } from 'astro';
+
 export type FlashKind = 'success' | 'error';
 
 export interface Flash {
@@ -10,6 +12,7 @@ const SUCCESS_MESSAGES: Record<string, string> = {
   'order.assigned': 'Driver berhasil ditugaskan ke order ini.',
   'order.cancelled': 'Order dibatalkan. Alasan dan pelakunya tercatat di audit log.',
   'order.note': 'Catatan internal ditambahkan.',
+  'order.payment_link': 'Link pembayaran Midtrans dibuat dan disimpan di order ini.',
   'driver.document_verified': 'Dokumen driver diverifikasi.',
   'driver.document_rejected': 'Dokumen driver ditolak.',
   'driver.photo_updated': 'Foto profil driver diperbarui.',
@@ -29,6 +32,11 @@ const SUCCESS_MESSAGES: Record<string, string> = {
   'driver.topup_expired': 'Tagihan kedaluwarsa di penyedia. Status diperbarui.',
   'driver.topup_failed': 'Pembayaran gagal di penyedia. Status diperbarui.',
   'driver.topup_synced': 'Status diperiksa ke penyedia. Saldo tidak berubah.',
+  'customer.topup_credited': 'Pembayaran diterima. Saldo penumpang sudah ditambahkan.',
+  'customer.topup_already_settled': 'Top up ini sudah diproses sebelumnya.',
+  'customer.topup_expired': 'Tagihan kedaluwarsa di penyedia. Status diperbarui.',
+  'customer.topup_failed': 'Pembayaran gagal di penyedia. Status diperbarui.',
+  'customer.topup_synced': 'Status diperiksa ke penyedia. Saldo tidak berubah.',
   'staff.activated': 'Akun staff diaktifkan.',
   'staff.deactivated': 'Akun staff dinonaktifkan dan sesinya dicabut.',
 };
@@ -47,6 +55,8 @@ const ERROR_MESSAGES: Record<string, string> = {
   PHONE_TAKEN: 'Nomor telepon ini sudah terdaftar.',
   ORDER_INVALID_STATUS: 'Order pada tahap ini tidak bisa diubah. Muat ulang halaman order.',
   ORDER_STATUS_CHANGED: 'Status order sudah berubah oleh proses lain. Muat ulang halaman.',
+  ORDER_PAYMENT_NOT_ALLOWED:
+    'Order yang sudah selesai atau dibatalkan tidak perlu link pembayaran.',
   DRIVER_NOT_ACTIVE: 'Driver ini belum aktif atau sedang disuspend.',
   DRIVER_PHOTO_ADMIN_ONLY:
     'Foto profil diatur admin, tidak bisa diganti dari aplikasi driver.',
@@ -84,21 +94,57 @@ export function errorMessage(code: string): string {
   return ERROR_MESSAGES[code] ?? 'Aksi gagal dijalankan. Coba lagi sebentar lagi.';
 }
 
-/** Membaca ?ok= / ?error= dari URL halaman. */
-export function flashFrom(url: URL): Flash | null {
-  const ok = url.searchParams.get('ok');
-  if (ok) {
-    const message = successMessage(ok);
-    if (message) return { kind: 'success', message };
-  }
+/**
+ * Pesan sekali-tampil dibawa lewat **cookie**, bukan query string.
+ *
+ * Sebelumnya kode aksi ditempel di URL (`?ok=order.note`, `?error=NOT_FOUND`). Konsekuensinya
+ * pesan itu ikut di setiap muat ulang, bookmark, dan kirim-ulang tautan — staf melihat
+ * "Penyedia pembayaran tidak bisa dihubungi" terus-menerus padahal aksinya sudah lama selesai.
+ * Cookie dibaca sekali lalu dihapus, jadi muat ulang sudah bersih.
+ */
+const FLASH_COOKIE = 'connect_admin_flash';
 
-  const error = url.searchParams.get('error');
-  if (error) return { kind: 'error', message: errorMessage(error) };
+/** Cukup untuk satu perpindahan halaman; lebih dari itu justru menghidupkan lagi pesan lama. */
+const FLASH_MAX_AGE_SECONDS = 60;
 
-  return null;
+/** Nilai cookie: `success:order.note` atau `error:NOT_FOUND` (tanpa tanda tangan; bukan rahasia). */
+export function flashCookie(kind: FlashKind, code: string, secure: boolean): string {
+  const attributes = [
+    `${FLASH_COOKIE}=${encodeURIComponent(`${kind}:${code}`)}`,
+    'Path=/',
+    `Max-Age=${FLASH_MAX_AGE_SECONDS}`,
+    'HttpOnly',
+    'SameSite=Lax',
+  ];
+
+  if (secure) attributes.push('Secure');
+  return attributes.join('; ');
 }
 
-export function withFlash(path: string, kind: FlashKind, code: string): string {
-  const separator = path.includes('?') ? '&' : '?';
-  return `${path}${separator}${kind === 'success' ? 'ok' : 'error'}=${encodeURIComponent(code)}`;
+/**
+ * Membaca pesan lalu **menghapusnya** dari cookie.
+ *
+ * Penghapusan dilakukan apa pun isi cookie-nya, jadi pesan yang tidak dikenal pun tidak
+ * tertinggal dan tidak mencoba tampil lagi di muat ulang berikutnya.
+ */
+export function consumeFlash(cookies: AstroCookies): Flash | null {
+  const raw = cookies.get(FLASH_COOKIE)?.value;
+  if (!raw) return null;
+
+  cookies.delete(FLASH_COOKIE, { path: '/' });
+
+  const separator = raw.indexOf(':');
+  if (separator < 0) return null;
+
+  const kind = raw.slice(0, separator);
+  const code = raw.slice(separator + 1);
+
+  if (kind === 'error') return { kind, message: errorMessage(code) };
+
+  if (kind === 'success') {
+    const message = successMessage(code);
+    return message ? { kind, message } : null;
+  }
+
+  return null;
 }

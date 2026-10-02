@@ -151,6 +151,21 @@ abstract class DriverRepository {
   /// menekan "Cek status") — bukan berkala (§5.3).
   Future<DriverTopUpIntent> getTopUp(String id);
 
+  /// Tagihan top up yang masih menunggu pembayaran, atau `null` kalau tidak ada
+  /// (`GET /api/v1/driver/wallet/topup/active`).
+  ///
+  /// Dibaca sekali saat layar top up dibuka: kalau ternyata masih ada tagihan yang belum
+  /// selesai, yang ditampilkan adalah tagihan itu — bukan formulir nominal yang akan ditolak
+  /// server.
+  Future<DriverTopUpIntent?> getActiveTopUp();
+
+  /// Riwayat top up milik driver, terbaru dulu (`GET /api/v1/driver/wallet/topups`).
+  ///
+  /// Berbeda dari [listWalletLedger] yang memuat setiap mutasi saldo: di sini hanya niat top
+  /// up beserta status dan waktunya. Pertanyaannya "top up saya yang mana yang sudah masuk",
+  /// bukan "kok saldo saya berubah".
+  Future<ApiPage<DriverTopUpIntent>> listTopUps({String? cursor, int limit = 20});
+
   /// Mencabut refresh token di server; kegagalan diabaikan pemanggil.
   Future<void> logout();
 }
@@ -460,6 +475,26 @@ class HttpDriverRepository implements DriverRepository {
   Future<DriverTopUpIntent> getTopUp(String id) async {
     final json = await _client.getJson('/api/v1/driver/wallet/topup/$id');
     return DriverTopUpIntent.fromJson(json);
+  }
+
+  @override
+  Future<DriverTopUpIntent?> getActiveTopUp() async {
+    final json = await _client.getJson('/api/v1/driver/wallet/topup/active');
+    final intent = json['intent'];
+
+    // `null` adalah jawaban yang sah di sini — artinya tidak ada yang menunggu.
+    return intent is Map
+        ? DriverTopUpIntent.fromJson(Map<String, dynamic>.from(intent))
+        : null;
+  }
+
+  @override
+  Future<ApiPage<DriverTopUpIntent>> listTopUps({String? cursor, int limit = 20}) {
+    return _client.getPage<DriverTopUpIntent>(
+      '/api/v1/driver/wallet/topups',
+      query: {'cursor': ?cursor, 'limit': limit},
+      parse: DriverTopUpIntent.fromJson,
+    );
   }
 
   @override

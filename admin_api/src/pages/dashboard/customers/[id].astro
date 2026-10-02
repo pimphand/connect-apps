@@ -40,6 +40,10 @@ try {
 }
 
 const canBlock = hasPermission(staff.role, 'user:block');
+
+// Tautan ke tab penumpang di halaman top up, sama seperti halaman detail driver menaut ke
+// daftar top up drivernya — supaya riwayat saldo di sini bisa ditelusuri lebih jauh.
+const canReadTopUps = hasPermission(staff.role, 'topup:read');
 ---
 
 <DashboardLayout title={customer ? `Penumpang ${customer.name}` : 'Penumpang'}>
@@ -142,7 +146,17 @@ const canBlock = hasPermission(staff.role, 'user:block');
         </section>
 
         <section class="space-y-3">
-          <h2 class="text-sm font-semibold">Mutasi saldo ConnectPay</h2>
+          <div class="flex items-center justify-between gap-3">
+            <h2 class="text-sm font-semibold">Mutasi saldo ConnectPay</h2>
+            {canReadTopUps && customer && (
+              <a
+                class="text-sm text-primary underline-offset-4 hover:underline"
+                href={`/dashboard/topups?kind=customer&user_id=${customer.id}`}
+              >
+                Lihat top up
+              </a>
+            )}
+          </div>
           {ledger && ledger.items.length > 0 ? (
             <ul class="divide-y rounded-lg border bg-card text-sm">
               {ledger.items.map((entry) => (

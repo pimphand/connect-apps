@@ -7,6 +7,7 @@ import { ROLE_LABELS, hasPermission } from '@/lib/auth/rbac';
 import { logger } from '@/lib/logging';
 import { visibleNavItems } from '@/lib/navigation';
 import { countDriversByState } from '@/server/driver.service';
+import { countPendingCustomerTopUps } from '@/server/customer-topup.service';
 import { countPendingDriverTopUps } from '@/server/driver-topup.service';
 
 import BaseLayout from './BaseLayout.astro';
@@ -32,16 +33,22 @@ try {
   const wantsTopUps = hasPermission(staff.role, 'topup:read');
 
   if (wantsDrivers || wantsTopUps) {
-    const [driverStates, pendingTopUps] = await Promise.all([
+    const [driverStates, pendingTopUps, pendingCustomerTopUps] = await Promise.all([
       wantsDrivers ? countDriversByState() : Promise.resolve(null),
       wantsTopUps ? countPendingDriverTopUps() : Promise.resolve(0),
+      wantsTopUps ? countPendingCustomerTopUps() : Promise.resolve(0),
     ]);
 
     if (driverStates && driverStates.pending_review > 0) {
       badges['/dashboard/drivers'] = driverStates.pending_review;
     }
-    if (pendingTopUps > 0) {
-      badges['/dashboard/topups'] = pendingTopUps;
+
+    // Satu halaman menampung dua antrean (driver + penumpang), jadi penandanya jumlah
+    // keduanya — kalau hanya driver yang dihitung, tab penumpang bisa menyembunyikan
+    // antrean yang butuh tindakan.
+    const totalPendingTopUps = pendingTopUps + pendingCustomerTopUps;
+    if (totalPendingTopUps > 0) {
+      badges['/dashboard/topups'] = totalPendingTopUps;
     }
   }
 } catch (error) {

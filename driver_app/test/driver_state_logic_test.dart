@@ -471,4 +471,30 @@ void main() {
       expect(initial.copyWith().notice, 'Pembayaran belum masuk');
     });
   });
+
+  group('dompet: TopUpHistoryState', () {
+    test('tanpa riwayat yang terbaca: kosong dan masih memuat', () {
+      const state = TopUpHistoryState();
+
+      expect(state.items, isEmpty);
+      expect(state.loading, isTrue);
+      expect(state.hasMore, isFalse);
+    });
+
+    test('copyWith mempertahankan daftar saat hanya penanda memuat yang berubah', () {
+      final intent = DriverTopUpIntent(
+        id: 'intent_1',
+        amount: 50000,
+        status: DriverTopUpStatus.paid,
+        provider: 'midtrans',
+      );
+
+      final loaded = const TopUpHistoryState().copyWith(items: [intent], loading: false);
+      final older = loaded.copyWith(loadingOlder: true);
+
+      expect(older.items, hasLength(1));
+      expect(older.loadingOlder, isTrue);
+      expect(older.loading, isFalse);
+    });
+  });
 }

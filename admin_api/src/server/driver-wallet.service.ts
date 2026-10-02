@@ -174,8 +174,10 @@ export interface DriverSettlementOutcome {
 /**
  * Aturan uang driver dalam satu tempat, sebagai fungsi murni.
  *
- * - **ConnectPay** — platform (Connect) memegang uang penumpang, jadi driver menerima
- *   penghasilan `total dibayar − biaya layanan` dan tidak ditagih apa pun.
+ * - **ConnectPay / Midtrans** — platform (Connect) memegang uang penumpang: saldo di dalam
+ *   aplikasi untuk ConnectPay, atau uang yang benar-benar sudah masuk lewat gateway untuk
+ *   Midtrans. Keduanya membuat driver menerima penghasilan `total dibayar − biaya layanan`
+ *   dan tidak ditagih apa pun.
  * - **Tunai** — uangnya sudah di tangan driver, jadi biaya layanan justru **ditagih ke
  *   saldo driver** dan driver tidak menerima kredit.
  *
@@ -190,9 +192,11 @@ export function driverSettlementPlan(input: {
 }): DriverSettlementPlan {
   const fee = Math.max(input.platformFee, 0);
 
-  if (input.paymentMethod === 'connectpay') {
+  // Satu daftar, bukan dua percabangan yang sama: nilai apa pun yang berarti "platform yang
+  // memegang uang" harus ikut aturan yang sama, dan menambahkannya di sini otomatis benar.
+  if (input.paymentMethod === 'connectpay' || input.paymentMethod === 'midtrans') {
     return {
-      payment_method: 'connectpay',
+      payment_method: input.paymentMethod,
       earning: Math.max(input.paidAmount - fee, 0),
       charge: 0,
     };
@@ -235,10 +239,13 @@ export async function chargeDriverPlatformFeeForCashOrder(
 }
 
 /**
- * Order **ConnectPay**: platform yang memegang uang penumpang, jadi penghasilan driver
- * dikreditkan setelah order selesai: `total − biaya layanan`.
+ * Order yang uangnya dipegang platform — **ConnectPay** maupun **Midtrans**: penghasilan driver
+ * dikreditkan `total − biaya layanan`.
+ *
+ * Idempoten per `(order_id, trip_earning)`, jadi pemanggilan kedua (mis. kredit saat pembayaran
+ * gateway masuk lalu penyelesaian saat order selesai) tidak menggandakan uang.
  */
-export async function creditDriverEarningForConnectPayOrder(
+export async function creditDriverEarningForPlatformOrder(
   orderId: string,
 ): Promise<DriverSettlementOutcome> {
   const order = await loadSettlementContext(orderId);

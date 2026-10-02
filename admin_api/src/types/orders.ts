@@ -137,5 +137,23 @@ export function isAvailableOrder(status: OrderStatus, driverId: string | null): 
   return driverId === null && AVAILABLE_ORDER_STATUSES.includes(status);
 }
 
-export const PAYMENT_METHODS = ['cash', 'connectpay'] as const;
+/**
+ * Cara bayar yang **ditawarkan ke penumpang** saat memesan.
+ *
+ * Dipisah dari `PAYMENT_METHODS` karena penumpang hanya boleh memilih dua ini — nilai lain
+ * di kolom `orders.payment_method` ditetapkan server.
+ */
+export const BOOKING_PAYMENT_METHODS = ['cash', 'connectpay'] as const;
+export type BookingPaymentMethod = (typeof BOOKING_PAYMENT_METHODS)[number];
+
+/**
+ * Seluruh nilai yang sah untuk `orders.payment_method` (enum `payment_method` di database).
+ *
+ * `midtrans` **tidak pernah dipilih penumpang**: ia ditetapkan server ketika pembayaran sebuah
+ * order benar-benar masuk lewat halaman pembayaran Midtrans (lihat
+ * `settleOrderFromGatewayNotification`). Setelah itu uangnya dipegang platform — sama seperti
+ * ConnectPay — sehingga penyelesaian order mengkredit driver `total − biaya layanan` dan
+ * **tidak** mendebit saldo penumpang.
+ */
+export const PAYMENT_METHODS = [...BOOKING_PAYMENT_METHODS, 'midtrans'] as const;
 export type PaymentMethodValue = (typeof PAYMENT_METHODS)[number];

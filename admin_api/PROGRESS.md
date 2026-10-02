@@ -1,6 +1,6 @@
 # Progres — Connect Admin API & Dashboard (CTX-7)
 
-> Terakhir diperbarui: 1 Okt 2026
+> Terakhir diperbarui: 2 Okt 2026
 > Sumber spesripsi: `docs/connect_admin_api_prompt.md`
 
 ## Status ringkas
@@ -2160,3 +2160,408 @@ sendiri — 15 detik terlalu pendek untuk jam sibuk — tanpa menunggu deploy.
 | `bun run lint` | ✅ bersih |
 | `bun run test` | ✅ 43 berkas / **402 uji** (4 uji baru di `offer-settings.test.ts`) |
 
+## P34. Profil penumpang bisa diubah dari aplikasi (2 Okt 2026)
+
+### Kenapa
+
+Layar Pengaturan di `customer_app` punya baris **Profil** yang belum menuju apa pun, dan
+`GET /api/v1/me` hanya bisa dibaca. Nama yang salah ketik saat mendaftar — atau nomor telepon
+yang berganti — tidak bisa diperbaiki sendiri oleh pengguna.
+
+### Yang ditambahkan
+
+- **`updateCustomerProfileSchema`** (`src/schemas/auth.ts`): nama 3–80 karakter dan telepon
+  dengan pola yang sama seperti pendaftaran. **Email tidak ikut** — ia identitas masuk, dan
+  menggantinya adalah alur lain yang butuh verifikasi alamat baru.
+- **`updateCustomerProfile()`** (`src/server/auth.service.ts`): menolak `PHONE_TAKEN` (409) bila
+  nomornya dipakai akun lain — dicek dengan `ne(users.id, …)` supaya menyimpan nomor yang tidak
+  berubah tidak ditolak sendiri. Baris yang sudah tidak ada → `401`.
+- **`PATCH /api/v1/me`** di `src/pages/api/v1/me.ts`: `requireCustomer` → `readJsonBody` →
+  `parseWithSchema` → service. Balasannya profil yang **sudah diperbarui**, bukan `{ ok: true }`,
+  supaya aplikasi tidak perlu permintaan kedua hanya untuk menampilkan hasilnya.
+
+### Verifikasi
+
+| Pemeriksaan | Hasil |
+| --- | --- |
+| `bun run check` | ✅ 0 errors (288 berkas) |
+| `bun run lint` | ✅ bersih |
+| `bun run test` | ✅ 44 berkas / **404 uji** (2 uji baru di `customer-profile-update.test.ts`) |
+
+## P35. Penumpang bisa mengisi saldo ConnectPay (2 Okt 2026)
+
+### Kenapa
+
+Driver sudah bisa top up saldo lewat `POST /api/v1/driver/wallet/topup` (P8/P12), tetapi
+penumpang belum: satu-satunya cara menambah saldo ConnectPay adalah lewat aksi staff. Padahal
+saldo penumpang sudah dipakai untuk membayar perjalanan, jadi alur isi saldo mandiri adalah
+pelengkap yang wajar — dan memang sudah ditandai sebagai pekerjaan berikutnya di
+`customer_app/PROGRESS.md`.
+
+### Yang ditambahkan
+
+- **Tabel `customer_topup_intents`** (`src/db/schema/customer-money.ts`): satu baris = satu
+  niat isi saldo, `order_id` tagihan adalah id barisnya. Indeks `customer_topup_user_idx` dan
+  `customer_topup_status_idx`. Migrasi `drizzle/0013_customer_topup_intents.sql` +
+  `drizzle/meta/0013_snapshot.json`; `schema/index.ts` mengekspor `./customer-money`.
+  **Belum dijalankan ke DB dev** — `bun run db:migrate` perlu dijalankan sebelum alur ini hidup.
+- **`CustomerWalletDTO` / `CustomerTopUpIntentDTO` + batas nominal** (`src/types/customer-money.ts`):
+  `CUSTOMER_TOPUP_MIN_AMOUNT` 10.000, `CUSTOMER_TOPUP_MAX_AMOUNT` 1.000.000, dan status
+  `pending|paid|expired|failed`. Aturan nominal ikut dikirim di `topup` supaya aplikasi tidak
+  menyalin angkanya.
+- **`customer-topup.service.ts`**: `getCustomerWallet`, `createCustomerTopUp` (baris dulu,
+  tagihan Midtrans kemudian — supaya kegagalan tagihan meninggalkan baris `failed` yang bisa
+  ditelusuri), `getCustomerTopUp` (hanya milik pemanggil), dan
+  `settleCustomerTopUpFromNotification`. Penambahan saldo tetap lewat `creditWallet` di
+  `payment.service.ts` — jalur uang yang sama dengan top up lain.
+- **Idempotensi dari klaim baris, bukan ledger.** `wallet_ledger` penumpang belum punya indeks
+  unik `(ref_order_id, reason)`, jadi urutannya: verifikasi tanda tangan Midtrans → cocokkan
+  nominal dengan tagihan kita → klaim `pending`→`paid` (satu pernyataan bersyarat) → baru
+  `creditWallet`. Bila `creditWallet` melempar, status dikembalikan ke `pending` supaya
+  notifikasi ulang bisa memprosesnya lagi; saldo tidak pernah bertambah dua kali.
+- **Endpoint** `GET /api/v1/wallet` (saldo + aturan top up), `POST /api/v1/wallet/topup`
+  (rate limit `customer:topup:<id>` 10/60 dtk), dan `GET /api/v1/wallet/topup/{id}`.
+- **Webhook `src/pages/api/v1/webhooks/midtrans.ts`** disesuaikan: menyelesaikan niat driver
+  lebih dulu, lalu niat penumpang (pindah hanya bila hasilnya `NOT_FOUND`); `order_id` yang
+  tidak dikenal tetap dibalas `200 {outcome:'ignored'}` supaya gateway tidak mengulanginya.
+- **`TOPUP_EXPIRY_MINUTES`** dipindah menjadi konstanta privat di `payment-gateway.service.ts`:
+  kedaluwarsa tagihan kini dibagi dua alur (driver & penumpang), dan tidak ada alasan
+  mengekspornya lewat `types/driver-money.ts` lagi.
+
+### Verifikasi
+
+| Pemeriksaan | Hasil |
+| --- | --- |
+| `bun run check` | ✅ 0 errors (296 berkas) |
+| `bun run lint` | ✅ bersih |
+| `bun run test` | ✅ 45 berkas / **409 uji** (5 uji baru di `customer-topup.test.ts`: saldo bertambah sekali saat settlement, `pending` diabaikan tanpa menyentuh DB, klaim kedua `already_settled`, nominal tak cocok ditolak, tanda tangan palsu ditolak sebelum DB) |
+| `bun run db:migrate` (migrasi `0013`) | ⏳ **belum dijalankan** — perlu dijalankan ke DB dev |
+
+## P36. Halaman top up punya tab Driver | Penumpang (2 Okt 2026)
+
+### Kenapa
+
+Halaman `/dashboard/topups` hanya menampilkan antrean top up driver. Setelah penumpang bisa
+mengisi saldo sendiri (P35), antrean itu jadi dua sumber yang sama-sama butuh tindakan staf —
+tetapi tidak ada tempat melihat yang sisi penumpang, dan penanda sidebar hanya menghitung
+driver. Halaman yang sama diperluas dengan tab, bukan dibuat kedua, supaya staf melihat kedua
+antrean dari satu tempat.
+
+### Yang ditambahkan
+
+- **Sisi staf top up penumpang** di `src/server/customer-topup.service.ts`:
+  `toCustomerTopUpAdminDTO`, `listCustomerTopUpIntents` (inner join `users`, left join `wallets`
+  supaya penumpang tanpa baris dompet tetap tampil), `syncCustomerTopUp`, dan
+  `countPendingCustomerTopUps`. `syncCustomerTopUp` memakai jalur settlement yang sama dengan
+  notifikasi sungguhan (`settleCustomerTopUpFromNotification`) — bukan saldo langsung.
+- **`CustomerTopUpAdminDTO`** (`src/types/customer-money.ts`) + **`customerTopupAdminQuerySchema`**
+  (`src/schemas/customer-money.ts`): status & `user_id` sebagai filter.
+- **Endpoint `POST /api/dashboard/customer-topups/[id]`** — kembar dengan endpoint driver;
+  audit `customer.topup_sync` (ditambahkan ke `AUDIT_ACTIONS`) + label di `order-status.ts`.
+- **Tab Driver | Penumpang** di `src/pages/dashboard/topups/index.astro`, dipilih lewat `?kind=`
+  (tanpa `kind` tetap driver, jadi tautan lama tidak rusak). Baris kedua tab dinormalkan ke satu
+  bentuk sehingga tabel, filter, dan paginasi ditulis sekali. Pemetaan status dipakai bersama
+  (`CUSTOMER_TOPUP_STATUS_PRESENTATION` menunjuk objek driver) karena statusnya identik.
+- **Penanda sidebar** (`DashboardLayout.astro`) menjumlah antrean driver + penumpang; judul nav
+  berubah dari "Top up driver" menjadi "Top up". Pesan flash `customer.topup_*` ditambahkan.
+  Halaman detail penumpang menaut ke `?kind=customer&user_id=…` seperti detail driver menaut ke
+  `?driver_id=…`, jadi riwayat saldo di sana bisa ditelusuri lebih jauh.
+
+### Verifikasi
+
+| Pemeriksaan | Hasil |
+| --- | --- |
+| `bun run check` | ✅ 0 errors (297 berkas) |
+| `bun run lint` | ✅ bersih |
+| `bun run test` | ✅ 45 berkas / **414 uji** (5 uji baru: penggabungan identitas penumpang, saldo nol saat dompet belum ada, hitungan antrean, penolakan sinkronisasi niat final, aturan top up dari dompet) |
+| `bun run build` | ✅ sukses |
+
+## P37. Riwayat isi saldo penumpang + kabar saldo lewat push (2 Okt 2026)
+
+### Kenapa
+
+Penumpang bisa mengisi saldo (P35), tetapi tidak punya tempat melihat riwayatnya, dan tidak
+punya cara tahu saldonya bertambah saat aplikasi di latar belakang — mis. admin menekan
+**Sinkronkan** di dashboard. Keduanya ditutup di sini, dengan pola yang sudah dipakai driver:
+riwayat dari satu endpoint berkursor, dan kabar saldo lewat **push** (bukan polling, §5.3).
+
+### Yang ditambahkan
+
+- **Riwayat isi saldo** `listCustomerTopUps` (`customer-topup.service.ts`) + `GET /api/v1/wallet/topups`:
+  hanya niat milik pemanggil (filter dari token, bukan kueri), terbaru dulu, berkursor.
+- **Tabel `customer_devices`** (`db/schema/devices.ts`) + migrasi `drizzle/0014_customer_devices.sql`
+  + snapshot. Kunci uniknya **token**, sama seperti `driver_devices`: satu pemasangan aplikasi
+  menunjuk satu penumpang. **Belum dijalankan** ke DB dev.
+- **`device.service.ts`**: `registerCustomerDevice` (upsert), `removeCustomerDevice`,
+  `listCustomerDeviceTokens`.
+- **`POST`/`DELETE /api/v1/devices`** — kembar dengan endpoint driver; bentuk permintaannya
+  dipakai bersama lewat `schemas/devices.ts` (driver kini mengalias skema yang sama).
+- **`push.service.ts`**: pengiriman FCM disatukan ke `sendPushToToken` (dipakai driver &
+  penumpang) dan `notifyCustomerTopUpCredited`. Dipanggil **best-effort** dari penyelesaian top
+  up, di luar blok rollback — kegagalan push tidak boleh memutar balik saldo yang sudah bertambah.
+  `data.type = "wallet.topup_credited"` membawa nominal & saldo barunya.
+
+### Verifikasi
+
+| Pemeriksaan | Hasil |
+| --- | --- |
+| `bun run check` | ✅ 0 errors (301 berkas) |
+| `bun run lint` | ✅ bersih |
+| `bun run test` | ✅ 46 berkas / **422 uji** (7 uji baru: riwayat memetakan niat ke DTO, perangkat penumpang upsert/hapus/token, dan 3 uji push penumpang) |
+| `bun run build` | ✅ sukses |
+| `bun run db:migrate` (migrasi `0013` & `0014`) | ⏳ **belum dijalankan** — perlu dijalankan ke DB dev |
+
+## P38. Satu tagihan top up berjalan per pengguna (2 Okt 2026)
+
+### Kenapa
+
+Aplikasi penumpang dan driver bisa mengajukan tagihan baru walau tagihan sebelumnya masih
+menunggu pembayaran. Akibatnya ada dua tagihan berjalan untuk satu maksud yang sama: pengguna
+bisa membayar keduanya, dan tidak ada yang tahu mana yang harus dipakai. Yang dilaporkan dari
+lapangan lebih jauh lagi — setelah meninggalkan halaman pembayaran lalu membukanya lagi,
+yang tampil adalah formulir nominal baru, padahal tagihan lama masih hidup di gateway.
+
+### Yang ditambahkan
+
+- **`getActiveCustomerTopUp` / `getActiveDriverTopUp`** — niat `pending` yang **belum lewat
+  `expires_at`**, terbaru dulu. Definisi "masih menunggu" sengaja menyertakan jam, bukan hanya
+  status: baris yang sudah kedaluwarsa tetap `pending` di database (notifikasi terlambat harus
+  tetap bisa menambah saldo) tetapi tidak boleh memblokir tagihan baru.
+- **`createCustomerTopUp` / `createDriverTopUp` menolak tagihan kedua** dengan
+  `422 TOPUP_ALREADY_PENDING`, membawa niat yang sudah ada di `details.intent` supaya aplikasi
+  bisa langsung menampilkannya. Penolakannya terjadi **sebelum** baris/tagihan apa pun dibuat.
+- **`GET /api/v1/wallet/topup/active`** dan **`GET /api/v1/driver/wallet/topup/active`** —
+  `{ intent: … | null }`. Dipanggil sekali saat layar top up dibuka (bukan berkala, §5.3),
+  supaya yang tampil adalah tagihan yang sudah ada beserta tombol membukanya lagi.
+
+### Verifikasi
+
+| Pemeriksaan | Hasil |
+| --- | --- |
+| `bun run check` | ✅ 0 errors (304 berkas) |
+| `bun run lint` | ✅ bersih |
+| `bun run test` | ✅ 48 berkas / **434 uji** (12 uji baru: 4 penumpang + 4 driver — penolakan tagihan kedua, pembacaan niat berjalan, `null` saat tidak ada, dan niat kedaluwarsa tidak lagi dianggap menunggu; plus 4 uji `midtrans-webhook.test.ts` untuk pemilihan tabel notifikasi) |
+| `bun run build` | ✅ sukses |
+
+### Catatan: webhook notifikasi sudah ada, kini dijaga uji
+
+`POST /api/v1/webhooks/midtrans` sudah menjadi jalur otomatis yang menambah saldo saat
+Midtrans melaporkan pembayaran **settlement** (atau `capture` dengan `fraud_status: accept`):
+satu endpoint melayani dua tabel — niat driver dulu, lalu niat penumpang — dan keduanya
+memakai jalur klaim `pending → paid` yang sama (P35). Yang ditambahkan di sini hanya
+`tests/unit/midtrans-webhook.test.ts` (4 uji), karena pemilihan tabel itu bagian paling mahal
+kalau salah: notifikasi penumpang yang gagal dicocokkan berarti saldo tidak pernah bertambah,
+sedangkan tanda tangan yang salah yang ikut jatuh ke tabel kedua akan berakhir `ignored` alih-
+alih dicoba ulang. Agar benar-benar berjalan di produksi, tiga hal masih perlu disiapkan:
+jalankan migrasi `0013` & `0014`, pastikan `MIDTRANS_SERVER_KEY` adalah **server key** (bukan
+client key), dan pasang alamat notifikasi `https://<host-worker>/api/v1/webhooks/midtrans` di
+dashboard Midtrans (Settings → Configuration → Payment Notification URL).
+
+## P39. Link pembayaran Midtrans per order di dashboard (2 Okt 2026)
+
+### Kenapa
+
+Halaman order menampilkan metode bayar, tetapi staf tidak punya cara memberi penumpang halaman
+pembayaran Midtrans untuk order tertentu. Nominalnya pun harus diambil dari order, bukan
+diketik ulang — angka yang diketik staf adalah sumber selisih yang paling mudah terjadi.
+
+### Yang ditambahkan
+
+- **Kolom `orders.payment_url`** + migrasi `drizzle/0015_orders_payment_url.sql`. Tautannya
+  disimpan per order supaya staf bisa mengirim tautan yang sama berulang kali.
+- **`createOrderPaymentCharge`** (`payment-gateway.service.ts`) — pengiriman Snap disatukan ke
+  `createSnapCharge` privat; `createTopUpCharge` (60 menit) dan link order (24 jam) hanya berbeda
+  umur dan pesan "belum dikonfigurasi", bukan cara memanggil Snap-nya.
+- **`createOrderPaymentLink` / `getOrderPaymentLink`** (`payment.service.ts`): membuat tagihan
+  senilai **total order** lalu menyimpan `redirect_url`-nya. Order `completed`/`cancelled`
+  ditolak (`ORDER_PAYMENT_NOT_ALLOWED`); membuat ulang menimpa tautan lama supaya tidak ada dua
+  tautan hidup untuk satu order.
+- **Aksi dashboard `payment_link`** (`POST /api/dashboard/orders/[id]`) dengan izin
+  `payment:link` (finance/admin — bukan `order:*` milik ops, karena ini membuat tagihan nyata)
+  dan audit `order.payment_link`. Tautannya sengaja **tidak** dicatat di audit log: ia memuat
+  token Snap yang masih bisa dibayar, dan audit log dibaca lebih banyak orang.
+- **Halaman `/dashboard/orders/[id]`**: bagian "Tarif dan pembayaran" menampilkan tautannya
+  (bisa dibuka) dan tombol **Buat link Midtrans** / **Buat ulang link Midtrans**.
+- `payment_url` **tidak** ikut `OrderDetailDTO`: DTO itu dipakai aplikasi penumpang/driver, dan
+  halaman order membacanya sendiri lewat `getOrderPaymentLink`.
+
+### Batas yang disadari (celah)
+
+Tautan ini berhenti di "tersimpan": **membayarnya belum menandai order lunas**. Webhook
+`/api/v1/webhooks/midtrans` mencocokkan `order_id` ke tabel niat top up, jadi notifikasi untuk
+order akan berakhir `ignored` — tidak ada saldo yang salah, tetapi order tidak berubah. Untuk
+menjadikannya jalur pembayaran sungguhan, penyelesaian order (menandai `payments` lunas,
+mengkredit penghasilan driver, dan **tidak** mendebit ConnectPay) perlu ditambahkan ke jalur
+notifikasi — belum dikerjakan.
+
+### Verifikasi
+
+| Pemeriksaan | Hasil |
+| --- | --- |
+| `bun run check` | ✅ 0 errors (306 berkas) |
+| `bun run lint` | ✅ bersih |
+| `bun run test` | ✅ 49 berkas / **439 uji** (5 uji baru: tagihan dibuat dari total order, order selesai ditolak sebelum menyentuh gateway, order tak ada → `NOT_FOUND`, baca tautan tersimpan, `null` saat belum ada) |
+| `bun run build` | ✅ sukses |
+| `bun run db:migrate` (migrasi `0015`) | ✅ **dijalankan** — bersama `0013` & `0014` yang tertunda; `customer_topup_intents`, `customer_devices`, dan `orders.payment_url` kini ada di DB dev |
+
+## P40. Notifikasi Midtrans menandai order lunas + mengkredit driver (2 Okt 2026)
+
+### Kenapa
+
+Link pembayaran order (P39) membuat tagihan nyata, tetapi membayarnya tidak mengubah apa pun:
+webhook hanya mencocokkan `order_id` ke tabel niat top up, sehingga notifikasi order berakhir
+`ignored`. Uang masuk ke merchant tanpa order yang mencatatnya.
+
+### Aturan uangnya
+
+Dipilih bersama pemilik produk: begitu notifikasi pembayaran masuk, order ditandai lunas **dan
+saldo driver dikreditkan seketika** (bila sudah ada driver). Order yang dibayar sebelum dapat
+driver tetap lunas; kreditnya menyusul di `settleOrderPayment` saat perjalanan selesai.
+
+Order yang dibayar lewat Midtrans memindahkan metode bayarnya menjadi **`midtrans`**: uangnya
+dipegang platform, jadi penyelesaian saat perjalanan selesai mengkredit driver
+`total − biaya layanan` dan **tidak** mendebit saldo penumpang dan **tidak** menagih biaya
+layanan ke driver (yang keduanya justru benar untuk tunai).
+
+### Yang diubah
+
+- **`settleOrderFromGatewayNotification`** (`payment.service.ts`): periksa tanda tangan → cari
+  order → **wajib punya `payment_url`** (tanpa syarat ini, notifikasi sah untuk transaksi lain
+  bisa menandai order apa pun lunas) → cocokkan nominal dengan `payments.amount` → klaim
+  `payments` `pending → paid` → set `orders.payment_method = 'midtrans'` → kredit driver.
+  Kredit sengaja **di luar** klaim supaya notifikasi ulang bisa menutup kredit yang sempat
+  gagal, tanpa menggandakan (`trip_earning` idempoten per order).
+- **Webhook** kini mencocokkan tiga tabel berurutan: niat driver → niat penumpang → order;
+  `order_id` asing tetap `200 ignored`.
+- **Penyaring `order_id` non-uuid**: notifikasi **percobaan** Midtrans dari dashboard memakai
+  id buatan (`payment_notif_test_G421715606_…`), dan meng-query kolom `uuid` dengan teks itu
+  melempar galat tipe Postgres → `500` (inilah penyebab pesan "internal error" yang dilaporkan,
+  bukan hanya tabel yang belum ada). Id seperti itu sekarang dibalas `200 ignored` tanpa
+  menyentuh basis data.
+- **`driverSettlementPlan`**: `midtrans` diperlakukan seperti `connectpay` (satu cabang
+  "platform memegang uang"). `creditDriverEarningForConnectPayOrder` diganti nama menjadi
+  `creditDriverEarningForPlatformOrder` karena sekarang melayani keduanya.
+- **`settleOrderPayment`**: cabang `midtrans` — tanpa debit dompet, tanpa tagih biaya layanan.
+- **`PAYMENT_METHODS`** kini memuat `midtrans`, tetapi pemesanan penumpang dan halaman simulasi
+  memakai **`BOOKING_PAYMENT_METHODS`** (`cash`, `connectpay`) supaya klien tidak bisa memilihnya;
+  endpoint `/api/v1/payment-methods` tetap menawarkan dua itu saja.
+- **Migrasi `0016_payment_method_midtrans.sql`** (`ALTER TYPE payment_method ADD VALUE
+  'midtrans'`), dijalankan ke DB dev.
+- **Halaman order**: status pembayaran (Lunas / Belum dibayar) ditampilkan di samping link; tombol
+  pembuatan link disembunyikan saat sudah lunas.
+- **Aplikasi penumpang & driver**: label metode bayar `midtrans` ditambahkan
+  (`paymentMethodLabel` di `formatters.dart` masing-masing), supaya order yang dibayar lewat
+  Midtrans tidak lagi tampil sebagai "ConnectPay".
+
+### Batas yang disadari
+
+- Order yang **dibatalkan setelah dibayar** tidak otomatis di-refund; uangnya sudah di merchant dan
+  pembalikannya keputusan manual (sama dengan catatan `refund`/`chargeback` di `planTopUpNotification`).
+- Kalau perjalanan sudah `completed` sebagai ConnectPay/tunai **sebelum** notifikasi tiba, debit
+  dompet/tagihan biaya layanan sudah telanjur jalan. Dalam praktik notifikasi tiba dalam hitungan
+  detik, tetapi ini celah yang disadari.
+
+### Verifikasi
+
+| Pemeriksaan | Hasil |
+| --- | --- |
+| `bun run check` | ✅ 0 errors (307 berkas) |
+| `bun run lint` | ✅ bersih |
+| `bun run test` | ✅ 50 berkas / **449 uji** (10 uji baru: 7 penyelesaian order dari notifikasi + 2 webhook merutekan ke order & menyaring id non-uuid + 1 aturan `driverSettlementPlan` midtrans) |
+| `bun run build` | ✅ sukses |
+| `flutter analyze` / `flutter test` (customer_app) | ✅ bersih / **125 lulus** |
+| `flutter analyze` / `flutter test` (driver_app) | ✅ bersih / **162 lulus** |
+| `bun run deploy` | ✅ `connect-admin` versi `aa77422b` |
+| Uji langsung worker: payload percobaan Midtrans (`payment_notif_test_…`) | ✅ `200` + `{"outcome":"ignored","reason":"unknown_intent"}` (sebelumnya `500`) |
+| Uji langsung worker: `order_id` uuid + tanda tangan palsu | ✅ `401 INVALID_SIGNATURE` (tidak ada regresi) |
+
+## P41. Pesan status lewat cookie + metode pembayaran ikut diperbarui (2 Okt 2026)
+
+Dua keluhan dari pemakaian nyata dashboard, keduanya soal "status yang tidak sinkron".
+
+### 1. Pesan status tidak lagi menempel di URL
+
+Pesan flash dulu dibawa di query string (`?ok=order.note`, `?error=PAYMENT_GATEWAY_ERROR`) lalu
+`formRedirect` **mengubah URL** — konsekuensinya pesan ikut di setiap muat ulang, bookmark, dan
+kirim-ulang tautan. Staf yang gagal membuat link pembayaran melihat "Penyedia pembayaran tidak bisa
+dihubungi. Coba lagi." terus-menerus walau aksinya sudah lama selesai (contoh persis dari laporan).
+
+- **`lib/flash.ts`**: kode aksi dititipkan lewat cookie `connect_admin_flash`, bukan URL.
+  `flashCookie(kind, code, secure)` menyusun header `Set-Cookie` (`Max-Age=60`, `HttpOnly`,
+  `SameSite=Lax`, `Secure` saat https), dan `consumeFlash(cookies)` membacanya **lalu selalu
+  menghapusnya** — termasuk saat isinya tidak dikenal — jadi muat ulang sudah bersih.
+- **`lib/http/form.ts`**: `formRedirect` tetap memakai tanda tangan lama (semua ~15 pemanggil tidak
+  ikut berubah) tetapi sekarang membalas `303` dengan `Set-Cookie` alih-alih menempelkan kode di URL.
+- **`api/auth/login.ts`** dan **`pages/login.astro`**: kegagalan masuk juga memakai cookie.
+- **Diambil di middleware, bukan di komponen.** Percobaan pertama membaca cookie di
+  `FlashMessage.astro`, dan itu **gagal di produksi**: pesan tampil tetapi `Set-Cookie`
+  penghapusnya tidak pernah terkirim, jadi muat ulang terus menampilkan pesan yang sama.
+  Penyebabnya runtime Cloudflare: komponen dirender saat body sudah streaming, sehingga cookie
+  yang dihapus di situ datang setelah header response ter-flush dan hilang. Halaman `/login` yang
+  kecil tidak kena karena `consumeFlash` di sana dipanggil di frontmatter, sebelum render.
+  Sekarang `consumeFlash(context.cookies)` dijalankan **di middleware sebelum `next()`** (untuk
+  permintaan halaman, bukan API) dan hasilnya ditaruh di `locals.flash`; `FlashMessage.astro`
+  serta `login.astro` tinggal membaca `Astro.locals.flash`.
+- **Bukti nyata:** sebelum perbaikan, `GET /dashboard/topups?kind=customer` dengan cookie flash
+  membalas pesan tetapi **tanpa** `Set-Cookie`; sesudah deploy, keempat halaman dashboard
+  (`/dashboard`, `/dashboard/payments`, `/dashboard/topups`, `/dashboard/orders`) mengirim
+  `connect_admin_flash=deleted`, cookie hilang dari jar, dan muat ulang berikutnya bersih.
+
+### 2. Order yang lunas lewat Midtrans ikut tampil benar di dashboard
+
+`settleOrderFromGatewayNotification` mengubah `orders.paymentMethod` menjadi `midtrans`, tetapi
+**tidak** mengubah `payments.method`. Akibatnya daftar transaksi masih menampilkan metode lama, dan
+lebih serius: `settleOrderPayment`/`driverSettlementPlan` membaca kolom itu, jadi order yang dibayar
+**sebelum dapat driver** diselesaikan sebagai tunai (driver ditagih biaya layanan) atau ConnectPay
+(saldo penumpang terpotong dua kali).
+
+- Klaim baris `payments` (`pending` → `paid`) kini sekaligus menulis `method: 'midtrans'`.
+- `paymentListQuerySchema.method` dan filter metode di halaman **Pembayaran** menerima `midtrans`.
+
+### Verifikasi
+
+| Pemeriksaan | Hasil |
+| --- | --- |
+| `bun run check` | ✅ 0 errors / 0 warnings (308 berkas) |
+| `bun run lint` | ✅ bersih |
+| `bun run test` | ✅ 51 berkas / **456 uji** (7 uji baru untuk cookie flash + 1 asersi `payments.method` = `midtrans` pada penyelesaian order) |
+| `bun run build` | ✅ sukses |
+| `bun run deploy` | ✅ `connect-admin` versi `750770b8`, lalu `a5b3c449` (perbaikan middleware flash) |
+
+
+## P42. Riwayat saldo penumpang lengkap + riwayat top up driver (2 Okt 2026)
+
+Dua riwayat yang sebelumnya hanya separuh sekarang lengkap, dan keduanya bertumpu pada satu
+aturan yang sama: **pertanyaannya berbeda, jadi daftarnya juga berbeda** — "isi saldo saya yang
+mana yang sudah masuk" (niat top up) versus "kok saldo saya berubah" (mutasi/ledger).
+
+### 1. Mutasi saldo penumpang punya endpointnya sendiri
+
+Sebelumnya ledger penumpang hanya dipakai dashboard (`listWalletLedger` di `payment.service.ts`);
+aplikasi penumpang tidak punya jalannya sama sekali.
+
+- **`GET /api/v1/wallet/ledger`** (`pages/api/v1/wallet/ledger.ts`) mengembalikan halaman ledger
+  milik penumpang pemanggil. Filternya `userId` dari token, bukan dari kueri — mutasi penumpang
+  lain tidak pernah bisa terbaca. Bentuknya memakai `WalletLedgerDTO` yang sudah ada
+  (`server/dto.ts`), jadi tidak ada DTO kembar yang bisa menyimpang.
+- `customerLedgerQuerySchema` ditambahkan (kunci halaman yang sama dengan daftar lain).
+- Catatan di `types/customer-money.ts` yang menyebut ledger "belum ditampilkan" diperbarui.
+
+### 2. Riwayat top up driver punya endpoint dan fungsinya
+
+Dashboard sudah punya `listDriverTopUpIntents`, tetapi itu membawa identitas driver (khusus
+staf). Aplikasi driver tidak punya daftar niat top up sendiri.
+
+- **`listDriverTopUps({ driverId, limit, cursor })`** di `server/driver-topup.service.ts`
+  mengembalikan `DriverTopUpIntentDTO` (bentuk aplikasi) yang **terikat `driverId` pemanggil**.
+  Semua baris disaring di `where`, bukan dibaca semua lalu dibuang di klien.
+- **`GET /api/v1/driver/wallet/topups`** (`pages/api/v1/driver/wallet/topups.ts`) memakainya.
+- `driverTopupListQuerySchema` ditambahkan untuk kunci halaman.
+
+### Verifikasi
+
+| Pemeriksaan | Hasil |
+| --- | --- |
+| `bun run check` | ✅ 0 errors / 0 warnings (311 berkas) |
+| `bun run lint` | ✅ bersih |
+| `bun run test` | ✅ 52 berkas / **460 uji** (uji baru: `driver-topup-history.test.ts` 3, pemetaan ledger penumpang 1) |

@@ -65,6 +65,21 @@ class MockAuthRepository implements AuthRepository {
   }
 
   @override
+  Future<ApiCustomerProfile> updateProfile({required String name, required String phone}) async {
+    final current = _current ?? defaultUser;
+    _current = current.copyWith(name: name.trim(), phone: phone.trim());
+    return _current!;
+  }
+
+  @override
+  Future<void> registerDevice({required String token, required String platform}) async {
+    // Mode mock tidak punya backend notifikasi; pendaftaran perangkat cukup jadi no-op.
+  }
+
+  @override
+  Future<void> forgetDevice({required String token}) async {}
+
+  @override
   Future<void> logout() async {
     _current = null;
   }

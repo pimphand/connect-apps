@@ -9,6 +9,7 @@ import { logger } from '@/lib/logging';
 import { assignOrderSchema, cancelOrderSchema, orderNoteSchema } from '@/schemas/orders';
 import { recordAudit } from '@/server/audit.service';
 import { addOrderNote, assignDriverToOrder, cancelOrderByStaff } from '@/server/order.service';
+import { createOrderPaymentLink } from '@/server/payment.service';
 
 export const prerender = false;
 
@@ -46,6 +47,33 @@ export const POST: APIRoute = async ({ request, params, locals }) => {
       await addOrderNote({ staff, orderId, body: input.body, ip });
 
       return formRedirect(request, redirectTo, 'success', 'order.note');
+    }
+
+    if (action === 'payment_link') {
+      // Membuat tagihan nyata di gateway adalah urusan uang, bukan urusan order: izinnya
+      // `payment:*` (finance/admin), bukan `order:*` milik ops.
+      assertPermission(staff.role, 'payment:link');
+      const paymentUrl = await createOrderPaymentLink(orderId);
+
+      await recordAudit({
+        staffUserId: staff.id,
+        action: 'order.payment_link',
+        entityType: 'order',
+        entityId: orderId,
+        // Tautannya sendiri tidak dicatat: ia memuat token Snap yang masih bisa dibayar, dan
+        // audit log dibaca lebih banyak orang daripada halaman order. Faktanya yang dicatat.
+        after: { payment_url_saved: true },
+        ip,
+      });
+
+      logger.info('order_payment_link_created', {
+        route: redirectTo,
+        order_id: orderId,
+        // Panjangnya saja, bukan URL-nya: cukup untuk membuktikan tautannya terbentuk.
+        url_length: paymentUrl.length,
+      });
+
+      return formRedirect(request, redirectTo, 'success', 'order.payment_link');
     }
 
     return formRedirect(request, redirectTo, 'error', 'VALIDATION_ERROR');

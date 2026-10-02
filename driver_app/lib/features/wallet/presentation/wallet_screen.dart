@@ -61,6 +61,11 @@ class _WalletScreenState extends ConsumerState<WalletScreen> {
         title: const Text('Dompet'),
         actions: [
           IconButton(
+            tooltip: 'Riwayat top up',
+            onPressed: () => context.push(AppRoutes.walletTopUpHistory),
+            icon: const Icon(Icons.history),
+          ),
+          IconButton(
             tooltip: 'Muat ulang',
             onPressed: state.loading
                 ? null
@@ -236,6 +241,12 @@ class _TopUpAction extends StatelessWidget {
 }
 
 /// Satu baris mutasi: alasan, waktu, dan saldo setelahnya.
+///
+/// Baris yang menyebut sebuah order (`ref_order_id` terisi — penghasilan perjalanan atau biaya
+/// layanan order tunai) bisa disentuh untuk membuka detail perjalanannya. Pertanyaan yang muncul
+/// setelah membaca mutasi hampir selalu \"perjalanan yang mana?\", dan id order mentah tidak
+/// berarti apa-apa bagi driver. Baris tanpa order (top up, penyesuaian admin) tidak diberi tanda
+/// panah karena memang tidak ada yang bisa dibuka.
 class _LedgerRow extends StatelessWidget {
   const _LedgerRow({required this.entry});
 
@@ -245,8 +256,10 @@ class _LedgerRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final positive = entry.delta >= 0;
     final color = positive ? AppColors.primaryDark : AppColors.textPrimary;
+    final orderId = entry.refOrderId;
 
     return AppCard(
+      onTap: orderId == null ? null : () => context.push(AppRoutes.historyDetail(orderId)),
       padding: const EdgeInsets.symmetric(
         horizontal: AppSpacing.md,
         vertical: AppSpacing.sm,
@@ -304,6 +317,10 @@ class _LedgerRow extends StatelessWidget {
               color: color,
             ),
           ),
+          if (orderId != null) ...[
+            const SizedBox(width: AppSpacing.xs),
+            const Icon(Icons.chevron_right, size: 18, color: AppColors.textSecondary),
+          ],
         ],
       ),
     );

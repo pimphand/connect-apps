@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
+import '../../../app/router/app_router.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/formatters.dart';
 import '../../auth/data/auth_controller.dart';
@@ -98,17 +100,18 @@ class SettingsScreen extends ConsumerWidget {
                 _SettingsItem(
                   icon: Icons.person_outline,
                   title: 'Profil',
-                  onTap: () {},
+                  onTap: () => context.push(AppRoutes.profile),
                 ),
                 _SettingsItem(
                   icon: Icons.location_on_outlined,
                   title: 'Alamat tersimpan',
-                  onTap: () {},
+                  onTap: () => context.push(AppRoutes.savedAddresses),
                 ),
                 _SettingsItem(
                   icon: Icons.payment_outlined,
                   title: 'Metode pembayaran',
-                  onTap: () {},
+                  // Belum ada layar/tujuan untuk ini; jangan diam saja saat ditekan.
+                  onTap: () => _notYetAvailable(context),
                 ),
               ],
             ),
@@ -120,12 +123,12 @@ class SettingsScreen extends ConsumerWidget {
                 _SettingsItem(
                   icon: Icons.notifications_outlined,
                   title: 'Notifikasi',
-                  onTap: () {},
+                  onTap: () => _notYetAvailable(context),
                 ),
                 _SettingsItem(
                   icon: Icons.security_outlined,
                   title: 'Keamanan',
-                  onTap: () {},
+                  onTap: () => _notYetAvailable(context),
                 ),
               ],
             ),
@@ -137,12 +140,12 @@ class SettingsScreen extends ConsumerWidget {
                 _SettingsItem(
                   icon: Icons.help_outline,
                   title: 'Bantuan',
-                  onTap: () {},
+                  onTap: () => context.push(AppRoutes.help),
                 ),
                 _SettingsItem(
                   icon: Icons.info_outline,
                   title: 'Tentang aplikasi',
-                  onTap: () {},
+                  onTap: () => context.push(AppRoutes.about),
                 ),
               ],
             ),
@@ -216,6 +219,14 @@ class SettingsScreen extends ConsumerWidget {
     if (confirmed != true) return;
     await ref.read(authControllerProvider.notifier).signOut();
   }
+}
+
+/// Baris yang tidak punya tujuan (masih "Belum aktif"). Diam saja saat ditekan membuat
+/// pengguna menduga aplikasinya menggantung; pesan singkat ini menjelaskan keadaannya.
+void _notYetAvailable(BuildContext context) {
+  ScaffoldMessenger.of(context).showSnackBar(
+    const SnackBar(content: Text('Fitur ini belum tersedia.')),
+  );
 }
 
 class _SettingsSection extends StatelessWidget {

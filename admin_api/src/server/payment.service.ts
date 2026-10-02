@@ -4,14 +4,20 @@ import { and, desc, eq, gte, sql, type SQL } from 'drizzle-orm';
 
 import { db } from '@/db/client';
 import { orders, payments, users, walletLedger, wallets } from '@/db/schema';
-import { businessError, conflict, notFound } from '@/lib/http/errors';
+import { AppError, businessError, conflict, notFound } from '@/lib/http/errors';
 import { assertRupiah } from '@/lib/money';
 import { buildPage, clampLimit, decodeCursor } from '@/lib/pagination';
 
 import {
   chargeDriverPlatformFeeForCashOrder,
-  creditDriverEarningForConnectPayOrder,
+  creditDriverEarningForPlatformOrder,
 } from './driver-wallet.service';
+import {
+  createOrderPaymentCharge,
+  parseGrossAmount,
+  planTopUpNotification,
+  verifyMidtransSignature,
+} from './payment-gateway.service';
 import { toPaymentDTO, toWalletLedgerDTO, type PaymentDTO, type WalletLedgerDTO } from './dto';
 import { cursorCondition } from './paging';
 
@@ -162,25 +168,34 @@ export async function settleOrderPayment(orderId: string): Promise<void> {
 
   if (!order) throw notFound('Order tidak ditemukan.');
 
+  // Tunai menagih biaya layanan ke saldo driver; Midtrans tidak — uangnya sudah dipegang
+  // platform sejak pembayaran masuk, jadi tidak ada yang perlu ditagih ke driver.
   if (payment.method === 'cash') {
     await chargeDriverPlatformFeeForCashOrder(orderId);
   }
 
   if (payment.status === 'paid') {
-    // Sisi penumpang sudah beres; pastikan sisi driver ikut tuntas (idempoten).
-    if (payment.method === 'connectpay') await creditDriverEarningForConnectPayOrder(orderId);
+    // Sisi penumpang sudah beres; pastikan sisi driver ikut tuntas (idempoten). Midtrans ikut
+    // ke sini karena saldo penumpang tidak pernah didebit untuknya.
+    if (payment.method === 'connectpay' || payment.method === 'midtrans') {
+      await creditDriverEarningForPlatformOrder(orderId);
+    }
     return;
   }
 
-  if (payment.method === 'connectpay') {
-    await debitWallet({
-      userId: order.customerId,
-      amount: payment.amount,
-      reason: 'order_payment',
-      orderId,
-    });
+  if (payment.method === 'connectpay' || payment.method === 'midtrans') {
+    // ConnectPay mendebit saldo penumpang dulu; Midtrans sudah lunas di gateway, jadi hanya
+    // sisi driver yang diselesaikan.
+    if (payment.method === 'connectpay') {
+      await debitWallet({
+        userId: order.customerId,
+        amount: payment.amount,
+        reason: 'order_payment',
+        orderId,
+      });
+    }
 
-    await creditDriverEarningForConnectPayOrder(orderId);
+    await creditDriverEarningForPlatformOrder(orderId);
   }
 
   await db
@@ -194,6 +209,189 @@ export async function failOrderPayment(orderId: string): Promise<void> {
     .update(payments)
     .set({ status: 'failed', updatedAt: new Date() })
     .where(and(eq(payments.orderId, orderId), eq(payments.status, 'pending')));
+}
+
+export interface OrderPaymentInfo {
+  /** Tautan Midtrans yang tersimpan di order, `null` kalau belum pernah dibuat. */
+  url: string | null;
+  /** `null` = order belum punya baris pembayaran sama sekali. */
+  status: 'pending' | 'paid' | 'failed' | 'refunded' | null;
+}
+
+/**
+ * Link pembayaran + status pembayaran satu order, untuk halaman order.
+ *
+ * Sengaja **bukan** bagian `OrderDetailDTO`: DTO itu dipakai aplikasi penumpang dan driver, dan
+ * tautan ini hanya urusan dashboard. Halaman order memanggilnya sendiri, jadi tautan itu tidak
+ * pernah ikut terkirim ke klien mana pun hanya karena ia ada di barisnya.
+ */
+export async function getOrderPaymentInfo(orderId: string): Promise<OrderPaymentInfo> {
+  const [row] = await db
+    .select({ url: orders.paymentUrl, status: payments.status })
+    .from(orders)
+    .leftJoin(payments, eq(payments.orderId, orders.id))
+    .where(eq(orders.id, orderId))
+    .limit(1);
+
+  if (!row) throw notFound('Order tidak ditemukan.');
+  return { url: row.url, status: row.status ?? null };
+}
+
+/**
+ * Membuat link pembayaran Midtrans untuk satu order lalu menyimpannya di baris order itu.
+ *
+ * Dijalankan staf dari halaman order. Order yang **sudah selesai atau dibatalkan** ditolak:
+ * keduanya sudah punya penyelesaian uangnya sendiri, dan menawarkan tautan bayar di sana hanya
+ * membuka peluang penumpang membayar dua kali untuk perjalanan yang sama.
+ *
+ * Tautannya dibuat ulang dan **menimpa** yang lama setiap kali dipanggil: Snap hanya memberi satu
+ * halaman per transaksi, dan menyimpan dua tautan hidup untuk satu order membuat staf mengirim
+ * yang sudah kedaluwarsa tanpa sadar.
+ *
+ * Membuat tautan saja **tidak** menandai order lunas: yang menandainya adalah notifikasi
+ * Midtrans lewat `settleOrderFromGatewayNotification`. Ini hanya memberi penumpang halaman
+ * bayarnya; status pembayarannya dibaca dari baris `payments` order yang sama.
+ */
+export async function createOrderPaymentLink(orderId: string): Promise<string> {
+  const [order] = await db
+    .select({ id: orders.id, total: orders.total, status: orders.status })
+    .from(orders)
+    .where(eq(orders.id, orderId))
+    .limit(1);
+
+  if (!order) throw notFound('Order tidak ditemukan.');
+
+  if (order.status === 'completed' || order.status === 'cancelled') {
+    throw businessError(
+      'ORDER_PAYMENT_NOT_ALLOWED',
+      'Order yang sudah selesai atau dibatalkan tidak perlu link pembayaran.',
+    );
+  }
+
+  const charge = await createOrderPaymentCharge({ orderId: order.id, amount: order.total });
+
+  const [updated] = await db
+    .update(orders)
+    .set({ paymentUrl: charge.paymentUrl, updatedAt: new Date() })
+    .where(eq(orders.id, order.id))
+    .returning({ paymentUrl: orders.paymentUrl });
+
+  if (!updated?.paymentUrl) {
+    throw new AppError('INTERNAL_ERROR', 500, 'Link pembayaran gagal disimpan.');
+  }
+
+  return updated.paymentUrl;
+}
+
+export interface OrderGatewaySettlement {
+  outcome: 'credited' | 'already_settled' | 'ignored';
+  reason?: string;
+  balance?: number;
+}
+
+/**
+ * Menandai pembayaran sebuah order lunas dari notifikasi Midtrans, dan mengkredit driver.
+ *
+ * Yang menjaga idempotensinya adalah **klaim baris `payments`** (`pending` → `paid`), sama
+ * polanya dengan niat top up: satu pernyataan bersyarat, jadi notifikasi yang dikirim ulang
+ * tidak memproses apa pun dua kali.
+ *
+ * Tiga syarat sebelum uang bergerak, semuanya disengaja:
+ *
+ * 1. tanda tangan diperiksa — tanpa ini siapa pun bisa mengklaim sudah membayar;
+ * 2. ordernya **harus punya `payment_url`** — tanpa syarat ini, notifikasi sah untuk transaksi
+ *    lain bisa dipakai menandai order mana pun lunas, karena `order_id`-nya sama-sama milik kita;
+ * 3. nominal notifikasi harus sama dengan nominal yang **kita** tagih (`payments.amount`).
+ *
+ * Setelah lunas, metode ordernya diubah menjadi `midtrans`: uangnya dipegang platform, dan
+ * itulah yang dibaca `settleOrderPayment` saat perjalanan selesai supaya saldo penumpang tidak
+ * didebit lagi dan driver tidak ditagih biaya layanan.
+ *
+ * Kredit driver dijalankan **di luar** klaim: kalau percobaan pertama gagal (mis. basis data
+ * tersendat di tengah), notifikasi ulang dari gateway tetap bisa menutupnya karena
+ * `creditDriverEarningForPlatformOrder` idempoten per `(order_id, trip_earning)`.
+ */
+export async function settleOrderFromGatewayNotification(input: {
+  orderId: string;
+  statusCode: string;
+  grossAmount: string;
+  signatureKey: string;
+  transactionStatus: string;
+  fraudStatus?: string | undefined;
+}): Promise<OrderGatewaySettlement> {
+  if (!verifyMidtransSignature(input)) {
+    throw new AppError('INVALID_SIGNATURE', 401, 'Tanda tangan notifikasi pembayaran tidak valid.');
+  }
+
+  const amount = parseGrossAmount(input.grossAmount);
+  if (amount === null) {
+    throw businessError(
+      'INVALID_NOTIFICATION_AMOUNT',
+      'Nominal pada notifikasi pembayaran tidak bisa dibaca.',
+    );
+  }
+
+  const [order] = await db
+    .select({ id: orders.id, driverId: orders.driverId, paymentUrl: orders.paymentUrl })
+    .from(orders)
+    .where(eq(orders.id, input.orderId))
+    .limit(1);
+
+  if (!order) throw notFound('Order untuk notifikasi ini tidak ditemukan.');
+  if (!order.paymentUrl) throw notFound('Order ini tidak punya link pembayaran Midtrans.');
+
+  const action = planTopUpNotification({
+    transactionStatus: input.transactionStatus,
+    fraudStatus: input.fraudStatus,
+  });
+
+  // `pending`, `expire`, dan `fail` tidak mengubah apa pun di order: tautan yang kedaluwarsa
+  // berarti halamannya mati, bukan perjalanannya gagal — staf tinggal membuat tautan baru.
+  if (action.kind !== 'credit') {
+    return { outcome: 'ignored', reason: action.kind === 'ignore' ? action.reason : action.kind };
+  }
+
+  const [payment] = await db.select().from(payments).where(eq(payments.orderId, order.id)).limit(1);
+  if (!payment) throw notFound('Pembayaran untuk order ini tidak ditemukan.');
+
+  // Nominal dipercaya dari tagihan kita, bukan dari notifikasi.
+  if (payment.amount !== amount) {
+    throw businessError(
+      'PAYMENT_AMOUNT_MISMATCH',
+      'Nominal notifikasi tidak sama dengan nominal yang ditagih untuk order ini.',
+      { expected: payment.amount, received: amount },
+    );
+  }
+
+  const now = new Date();
+  // `method` ikut diubah ke `midtrans`, bukan hanya `status`: `settleOrderPayment`,
+  // `driverSettlementPlan`, dan daftar transaksi dashboard semuanya membaca kolom ini. Kalau
+  // dibiarkan `cash`/`connectpay`, order yang dibayar lewat Midtrans sebelum dapat driver akan
+  // diselesaikan sebagai tunai (driver ditagih biaya layanan) atau ConnectPay (saldo penumpang
+  // terpotong dua kali).
+  const [claimed] = await db
+    .update(payments)
+    .set({ status: 'paid', method: 'midtrans', paidAt: now, updatedAt: now })
+    .where(and(eq(payments.id, payment.id), eq(payments.status, 'pending')))
+    .returning({ id: payments.id });
+
+  if (claimed) {
+    await db
+      .update(orders)
+      .set({ paymentMethod: 'midtrans', updatedAt: now })
+      .where(eq(orders.id, order.id));
+  }
+
+  // Order yang dibayar sebelum dapat driver tetap lunas; kreditnya menyusul di
+  // `settleOrderPayment` saat perjalanan selesai.
+  if (!order.driverId) return { outcome: 'credited' };
+
+  const credited = await creditDriverEarningForPlatformOrder(order.id);
+
+  return {
+    outcome: claimed ? 'credited' : 'already_settled',
+    balance: credited.balance,
+  };
 }
 
 export interface PaymentFilters {

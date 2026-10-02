@@ -7,6 +7,9 @@ import '../../../core/location/location_service.dart';
 import '../../../core/models/models.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/formatters.dart';
+import '../../profile/data/saved_address.dart';
+import '../../profile/data/saved_addresses_data.dart';
+import '../../profile/presentation/saved_address_ui.dart';
 import '../data/home_data.dart';
 
 class HomeScreen extends ConsumerWidget {
@@ -16,7 +19,7 @@ class HomeScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final profile = ref.watch(homeProfileProvider);
     final services = ref.watch(homeServicesProvider);
-    final savedLocations = ref.watch(savedLocationsProvider);
+    final savedAddresses = ref.watch(savedAddressesProvider);
 
     // Header memakai lokasi penumpang saat ini (GPS + reverse geocode), bukan
     // nama kota yang dipatok di kode. `null` = izin ditolak/GPS mati.
@@ -57,6 +60,7 @@ class HomeScreen extends ConsumerWidget {
                 loading: profile.isLoading,
                 errorMessage: profile.hasError ? 'Gagal memuat saldo' : null,
                 onRetry: () => ref.invalidate(homeProfileProvider),
+                onTopUp: () => context.push(AppRoutes.topUp),
               ),
             ),
 
@@ -104,19 +108,20 @@ class HomeScreen extends ConsumerWidget {
               ),
             ),
 
-            // Saved locations
+            // Alamat tersimpan (disimpan di perangkat; lihat `features/profile`)
             SliverToBoxAdapter(
               child: _SavedLocations(
-                locations: savedLocations,
+                addresses: savedAddresses,
                 // Pintasan lokasi memakai layanan yang benar-benar ada di beranda —
                 // kalau tidak, halaman ini memesan layanan yang tidak ia tawarkan.
-                onTap: (location) => context.push(
+                onTap: (address) => context.push(
                   AppRoutes.booking,
                   extra: BookingArguments(
                     serviceId: 'motor',
-                    destination: location.toApiLocation(),
+                    destination: address.toApiLocation(),
                   ),
                 ),
+                onManage: () => context.push(AppRoutes.savedAddresses),
               ),
             ),
 
@@ -310,6 +315,7 @@ class _WalletCard extends StatelessWidget {
     required this.balance,
     required this.loading,
     required this.onRetry,
+    required this.onTopUp,
     this.errorMessage,
   });
 
@@ -317,6 +323,7 @@ class _WalletCard extends StatelessWidget {
   final bool loading;
   final String? errorMessage;
   final VoidCallback onRetry;
+  final VoidCallback onTopUp;
 
   @override
   Widget build(BuildContext context) {
@@ -332,6 +339,7 @@ class _WalletCard extends StatelessWidget {
         loading: loading,
         errorMessage: errorMessage,
         onRetry: onRetry,
+        onTopUp: onTopUp,
       ),
     );
   }
@@ -344,12 +352,16 @@ class ConnectPayCard extends StatelessWidget {
     this.loading = false,
     this.errorMessage,
     this.onRetry,
+    this.onTopUp,
   });
 
   final int? balance;
   final bool loading;
   final String? errorMessage;
   final VoidCallback? onRetry;
+
+  /// Membuka layar isi saldo (`/topup`). `null` = kartu dipakai tanpa aksi itu.
+  final VoidCallback? onTopUp;
 
   @override
   Widget build(BuildContext context) {
@@ -436,32 +448,19 @@ class ConnectPayCard extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 8),
-          // Action buttons — lebarnya dipatok supaya tetap rapi di layar sempit.
+          // Satu tombol saja: "Isi saldo". "Bayar" dan "Lainnya" dulu ikut tampil tetapi
+          // hanya `_noop` — tidak ada yang terjadi saat ditekan. Tombol yang tidak membawa ke
+          // mana-mana lebih buruk daripada tidak ada tombol, jadi keduanya dibuang alih-alih
+          // dibiarkan menunggu fitur.
           Row(
             mainAxisSize: MainAxisSize.min,
-            children: const [
-              ActionButton(
-                icon: Icons.qr_code_scanner,
-                label: 'Bayar',
-                bgColor: Color(0xFFF3F3F3),
-                iconColor: Color(0xFF9E9E9E),
-                onTap: _noop,
-              ),
-              SizedBox(width: 10),
+            children: [
               ActionButton(
                 icon: Icons.add,
                 label: 'Isi saldo',
-                bgColor: Color(0xFF00C853),
+                bgColor: const Color(0xFF00C853),
                 iconColor: Colors.white,
-                onTap: _noop,
-              ),
-              SizedBox(width: 10),
-              ActionButton(
-                icon: Icons.more_horiz,
-                label: 'Lainnya',
-                bgColor: Color(0xFFF3F3F3),
-                iconColor: Color(0xFF9E9E9E),
-                onTap: _noop,
+                onTap: onTopUp ?? _noop,
               ),
             ],
           ),
@@ -700,84 +699,153 @@ class _ServiceCard extends StatelessWidget {
   }
 }
 
-// Saved locations
+// Alamat tersimpan (disimpan di perangkat, lihat `features/profile`).
 class _SavedLocations extends StatelessWidget {
-  const _SavedLocations({required this.locations, required this.onTap});
+  const _SavedLocations({
+    required this.addresses,
+    required this.onTap,
+    required this.onManage,
+  });
 
-  final List<SavedLocation> locations;
-  final ValueChanged<SavedLocation> onTap;
+  final AsyncValue<List<SavedAddress>> addresses;
+  final ValueChanged<SavedAddress> onTap;
+  final VoidCallback onManage;
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
-      child: Column(
-        children: locations.map((loc) {
-          return Padding(
-            padding: const EdgeInsets.only(bottom: AppSpacing.md),
-            child: GestureDetector(
-              onTap: () => onTap(loc),
-              child: Container(
-              width: double.infinity,
-              decoration: BoxDecoration(
-                color: AppColors.surface,
-                borderRadius: BorderRadius.circular(AppRadius.lg),
-                boxShadow: AppShadows.subtle,
-              ),
-              padding: const EdgeInsets.all(AppSpacing.lg),
-              child: Row(
+    final list = addresses.valueOrNull ?? const <SavedAddress>[];
+
+    if (addresses.isLoading && list.isEmpty) {
+      return const Padding(
+        padding: EdgeInsets.all(AppSpacing.xl),
+        child: Center(child: CircularProgressIndicator()),
+      );
+    }
+
+    if (list.isEmpty) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+        child: Container(
+          width: double.infinity,
+          decoration: BoxDecoration(
+            color: AppColors.surface,
+            borderRadius: BorderRadius.circular(AppRadius.lg),
+            boxShadow: AppShadows.subtle,
+          ),
+          padding: const EdgeInsets.all(AppSpacing.lg),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Row(
                 children: [
-                  Container(
-                    width: 44,
-                    height: 44,
-                    decoration: BoxDecoration(
-                      color: AppColors.primaryLight,
-                      borderRadius: BorderRadius.circular(AppRadius.md),
-                    ),
-                    child: Icon(loc.icon, color: AppColors.primary, size: 22),
-                  ),
-                  const SizedBox(width: AppSpacing.md),
+                  Icon(Icons.bookmark_add_outlined, color: AppColors.primary, size: 22),
+                  SizedBox(width: AppSpacing.sm),
                   Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          loc.name,
-                          style: const TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w600,
-                            color: AppColors.textPrimary,
-                          ),
-                        ),
-                        const SizedBox(height: AppSpacing.xs),
-                        Text(
-                          loc.address,
-                          style: const TextStyle(
-                            fontSize: 12,
-                            color: AppColors.textSecondary,
-                          ),
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ],
+                    child: Text(
+                      'Belum ada alamat tersimpan',
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.textPrimary,
+                      ),
                     ),
-                  ),
-                  const Icon(
-                    Icons.chevron_right,
-                    color: AppColors.textSecondary,
-                    size: 20,
                   ),
                 ],
               ),
+              const SizedBox(height: AppSpacing.xs),
+              const Text(
+                'Simpan rumah atau kantor supaya memesan jadi lebih cepat.',
+                style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
+              ),
+              const SizedBox(height: AppSpacing.md),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  onPressed: onManage,
+                  icon: const Icon(Icons.add, size: 18),
+                  label: const Text('Tambah alamat'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+      child: Column(
+        children: [
+          for (final address in list)
+            Padding(
+              padding: const EdgeInsets.only(bottom: AppSpacing.md),
+              child: GestureDetector(
+                onTap: () => onTap(address),
+                child: Container(
+                  width: double.infinity,
+                  decoration: BoxDecoration(
+                    color: AppColors.surface,
+                    borderRadius: BorderRadius.circular(AppRadius.lg),
+                    boxShadow: AppShadows.subtle,
+                  ),
+                  padding: const EdgeInsets.all(AppSpacing.lg),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 44,
+                        height: 44,
+                        decoration: BoxDecoration(
+                          color: AppColors.primaryLight,
+                          borderRadius: BorderRadius.circular(AppRadius.md),
+                        ),
+                        child: Icon(
+                          iconForAddressKind(address.kind),
+                          color: AppColors.primary,
+                          size: 22,
+                        ),
+                      ),
+                      const SizedBox(width: AppSpacing.md),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              address.label,
+                              style: const TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w600,
+                                color: AppColors.textPrimary,
+                              ),
+                            ),
+                            const SizedBox(height: AppSpacing.xs),
+                            Text(
+                              address.address,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: AppColors.textSecondary,
+                              ),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ],
+                        ),
+                      ),
+                      const Icon(
+                        Icons.chevron_right,
+                        color: AppColors.textSecondary,
+                        size: 20,
+                      ),
+                    ],
+                  ),
+                ),
               ),
             ),
-          );
-        }).toList(),
+        ],
       ),
     );
   }
 }
 
-/// Placeholder untuk aksi kartu saldo. Top-up/pindai QR belum punya endpoint di
-/// API (tercatat di `PROGRESS.md`), dan referensi fungsi top-level ini `const`
-/// sehingga `ActionButton` tetap bisa dibuat const.
+/// Placeholder untuk aksi kartu saldo yang belum punya layar (pindai QR dan menu lainnya).
+/// Referensi fungsi top-level ini `const` sehingga `ActionButton` tetap bisa dibuat const;
+/// aksi "Isi saldo" tidak lagi memakainya karena sudah menuju `/topup`.
 void _noop() {}

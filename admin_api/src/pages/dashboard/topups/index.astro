@@ -10,9 +10,13 @@ import { formatAppDateTime } from '@/lib/datetime';
 import { isAppError } from '@/lib/http/errors';
 import { formatRupiah } from '@/lib/money';
 import { DRIVER_TOPUP_STATUS_PRESENTATION } from '@/lib/order-status';
+import {
+  customerTopupAdminQuerySchema,
+} from '@/schemas/customer-money';
 import { driverTopupAdminQuerySchema } from '@/schemas/driver-money';
+import { listCustomerTopUpIntents } from '@/server/customer-topup.service';
 import { listDriverTopUpIntents } from '@/server/driver-topup.service';
-import { DRIVER_TOPUP_STATUSES } from '@/types/driver-money';
+import { DRIVER_TOPUP_STATUSES, type DriverTopupStatus } from '@/types/driver-money';
 
 export const prerender = false;
 
@@ -21,64 +25,170 @@ if (!staff) return Astro.redirect('/login');
 
 assertPermission(staff.role, 'topup:read');
 
-const parsed = driverTopupAdminQuerySchema.safeParse(
-  Object.fromEntries(Astro.url.searchParams.entries()),
-);
+/**
+ * Tab yang aktif. Default `driver` supaya tautan lama tanpa `kind` tetap membuka daftar
+ * driver seperti sebelumnya.
+ */
+const kind = Astro.url.searchParams.get('kind') === 'customer' ? 'customer' : 'driver';
 
-let topups: Awaited<ReturnType<typeof listDriverTopUpIntents>> | null = null;
+const params = Object.fromEntries(Astro.url.searchParams.entries());
+
+/**
+ * Satu baris dinormalkan ke bentuk yang sama untuk kedua tab, supaya tabelnya ditulis sekali.
+ * Yang berbeda hanya identitas dan tujuan tautan/aksinya — dan itu memang satu-satunya yang
+ * berbeda antara top up driver dan penumpang.
+ */
+interface TopUpRow {
+  id: string;
+  createdAt: string;
+  amount: number;
+  status: DriverTopupStatus;
+  expiresAt: string | null;
+  paidAt: string | null;
+  partyName: string;
+  partyPhone: string;
+  partyHref: string;
+  partyBalance: number;
+  actionPath: string;
+}
+
+// Status & label kedua jenis top up identik (`pending|paid|expired|failed`), jadi daftar
+// filter dan pemetaannya dipakai bersama — bukan disalin.
+const statuses = DRIVER_TOPUP_STATUSES;
+const presentation = DRIVER_TOPUP_STATUS_PRESENTATION;
+
+type TopUpFilter = {
+  status?: DriverTopupStatus;
+  cursor?: string;
+  limit?: number;
+  driver_id?: string;
+  user_id?: string;
+};
+
+let filter: TopUpFilter | undefined;
+
+if (kind === 'driver') {
+  const parsed = driverTopupAdminQuerySchema.safeParse(params);
+  if (parsed.success) filter = parsed.data;
+} else {
+  const parsed = customerTopupAdminQuerySchema.safeParse(params);
+  if (parsed.success) filter = parsed.data;
+}
+
+let rows: TopUpRow[] = [];
+let nextCursor: string | null = null;
 let loadError: string | null = null;
 
-if (parsed.success) {
+if (!filter) {
+  loadError = 'Filter yang dikirim tidak valid. Reset filter lalu coba lagi.';
+} else {
   try {
-    topups = await listDriverTopUpIntents({
-      status: parsed.data.status,
-      driverId: parsed.data.driver_id,
-      cursor: parsed.data.cursor,
-      limit: parsed.data.limit,
-    });
+    if (kind === 'driver') {
+      const page = await listDriverTopUpIntents({
+        status: filter.status,
+        driverId: filter.driver_id,
+        cursor: filter.cursor ?? null,
+        limit: filter.limit,
+      });
+
+      rows = page.items.map((item) => ({
+        id: item.id,
+        createdAt: item.created_at,
+        amount: item.amount,
+        status: item.status,
+        expiresAt: item.expires_at,
+        paidAt: item.paid_at,
+        partyName: item.driver_name,
+        partyPhone: item.driver_phone,
+        partyHref: `/dashboard/drivers/${item.driver_id}`,
+        partyBalance: item.driver_balance,
+        actionPath: `/api/dashboard/topups/${item.id}`,
+      }));
+      nextCursor = page.nextCursor;
+    } else {
+      const page = await listCustomerTopUpIntents({
+        status: filter.status,
+        userId: filter.user_id,
+        cursor: filter.cursor ?? null,
+        limit: filter.limit,
+      });
+
+      rows = page.items.map((item) => ({
+        id: item.id,
+        createdAt: item.created_at,
+        amount: item.amount,
+        status: item.status,
+        expiresAt: item.expires_at,
+        paidAt: item.paid_at,
+        partyName: item.customer_name,
+        partyPhone: item.customer_phone,
+        partyHref: `/dashboard/customers/${item.user_id}`,
+        partyBalance: item.customer_balance,
+        actionPath: `/api/dashboard/customer-topups/${item.id}`,
+      }));
+      nextCursor = page.nextCursor;
+    }
   } catch (error) {
     if (!isAppError(error)) throw error;
     loadError = error.message;
   }
-} else {
-  loadError = 'Filter yang dikirim tidak valid. Reset filter lalu coba lagi.';
 }
 
 /** Hanya role yang boleh menyentuh uang yang dapat tombolnya; role lain tetap bisa melihat. */
 const canSync = hasPermission(staff.role, 'topup:manage');
-const driverId = parsed.success ? parsed.data.driver_id : undefined;
+
+const partyLabel = kind === 'driver' ? 'Driver' : 'Penumpang';
+const partyId = kind === 'driver' ? filter?.driver_id : filter?.user_id;
+const partyIdField = kind === 'driver' ? 'driver_id' : 'user_id';
+const emptyDescription =
+  kind === 'driver'
+    ? 'Top up dari aplikasi driver akan muncul di sini.'
+    : 'Top up dari aplikasi penumpang akan muncul di sini.';
+
+// Reset & paginasi kembali ke tab yang sedang dibuka.
+const pagePath = kind === 'customer' ? '/dashboard/topups?kind=customer' : '/dashboard/topups';
+const cursorHref = `/dashboard/topups?${new URLSearchParams({
+  ...Object.fromEntries(Astro.url.searchParams),
+  cursor: nextCursor ?? '',
+}).toString()}`;
+
+const tabClass = (active: boolean) =>
+  `h-9 flex-1 rounded-md px-3 text-sm font-medium text-center ${
+    active ? 'bg-primary text-primary-foreground' : 'hover:bg-accent'
+  }`;
 ---
 
-<DashboardLayout title="Top up driver">
+<DashboardLayout title="Top up">
   <PageHeader
-    title="Top up driver"
-    description="Top up saldo driver dari aplikasi. Saldo bertambah setelah pembayaran dikonfirmasi penyedia."
+    title="Top up"
+    description="Top up saldo dari aplikasi driver dan penumpang. Saldo bertambah setelah pembayaran dikonfirmasi penyedia."
   />
 
   <FlashMessage />
 
-  <p class="rounded-lg border bg-card p-3 text-sm text-muted-foreground">
-    <span class="font-medium text-foreground">Sinkronkan</span> mengecek pembayaran ke penyedia; kalau
-    lunas, saldo driver langsung bertambah dan notifikasinya dikirim. Pakai saat driver bilang sudah
-    bayar tapi saldo belum masuk, lalu muat ulang halaman ini.
-  </p>
+  <div class="flex items-center gap- rounded-lg border bg-card">
+    <a href="/dashboard/topups" class={tabClass(kind === 'driver')}>Driver</a>
+    <a href="/dashboard/topups?kind=customer" class={tabClass(kind === 'customer')}>Penumpang</a>
+  </div>
 
   <form method="get" class="grid gap-3 rounded-lg border bg-card p-3 sm:grid-cols-3">
+    {kind === 'customer' && <input type="hidden" name="kind" value="customer" />}
+
     <div class="space-y-1">
       <label for="status" class="text-xs font-medium">Status</label>
       <select id="status" name="status" class="h-9 w-full rounded-md border bg-background px-2 text-sm">
         <option value="">Semua status</option>
         {
-          DRIVER_TOPUP_STATUSES.map((status) => (
-            <option value={status} selected={parsed.success && parsed.data.status === status}>
-              {DRIVER_TOPUP_STATUS_PRESENTATION[status].label}
+          statuses.map((status) => (
+            <option value={status} selected={filter?.status === status}>
+              {presentation[status].label}
             </option>
           ))
         }
       </select>
     </div>
 
-    {driverId && <input type="hidden" name="driver_id" value={driverId} />}
+    {partyId && <input type="hidden" name={partyIdField} value={partyId} />}
 
     <div class="flex items-end gap-2">
       <button
@@ -87,7 +197,7 @@ const driverId = parsed.success ? parsed.data.driver_id : undefined;
       >
         Terapkan filter
       </button>
-      <a href="/dashboard/topups" class="flex h-9 items-center rounded-md border px-3 text-sm hover:bg-accent">
+      <a href={pagePath} class="flex h-9 items-center rounded-md border px-3 text-sm hover:bg-accent">
         Reset
       </a>
     </div>
@@ -95,25 +205,20 @@ const driverId = parsed.success ? parsed.data.driver_id : undefined;
 
   {
     loadError ? (
-      <ErrorState message={loadError} retryHref="/dashboard/topups" />
-    ) : topups && topups.items.length === 0 ? (
-      <EmptyState
-        title="Belum ada top up dengan filter ini"
-        description="Top up dari aplikasi driver akan muncul di sini."
-        actionLabel="Reset filter"
-        actionHref="/dashboard/topups"
-      />
-    ) : topups ? (
+      <ErrorState message={loadError} retryHref={pagePath} />
+    ) : rows.length === 0 ? (
+      <EmptyState title="Belum ada top up dengan filter ini" description={emptyDescription} actionLabel="Reset filter" actionHref={pagePath} />
+    ) : (
       <div class="space-y-3">
         <div class="overflow-x-auto rounded-lg border">
           <table class="w-full text-sm">
-            <caption class="sr-only">Daftar top up driver</caption>
+            <caption class="sr-only">Daftar top up {partyLabel.toLowerCase()}</caption>
             <thead class="bg-muted text-left text-xs text-muted-foreground">
               <tr>
                 <th scope="col" class="px-3 py-2 font-medium">Dibuat</th>
-                <th scope="col" class="px-3 py-2 font-medium">Driver</th>
+                <th scope="col" class="px-3 py-2 font-medium">{partyLabel}</th>
                 <th scope="col" class="px-3 py-2 text-right font-medium">Nominal</th>
-                <th scope="col" class="px-3 py-2 text-right font-medium">Saldo driver</th>
+                <th scope="col" class="px-3 py-2 text-right font-medium">Saldo {partyLabel.toLowerCase()}</th>
                 <th scope="col" class="px-3 py-2 font-medium">Status</th>
                 <th scope="col" class="px-3 py-2 font-medium">Berlaku sampai</th>
                 <th scope="col" class="px-3 py-2 font-medium">Dibayar</th>
@@ -121,43 +226,40 @@ const driverId = parsed.success ? parsed.data.driver_id : undefined;
               </tr>
             </thead>
             <tbody>
-              {topups.items.map((topup) => {
-                const presentation = DRIVER_TOPUP_STATUS_PRESENTATION[topup.status];
+              {rows.map((topup) => {
+                const status = presentation[topup.status];
                 const isPending = topup.status === 'pending';
 
                 return (
                   <tr class="border-t align-top">
                     <td class="px-3 py-2 text-muted-foreground">
-                      {formatAppDateTime(new Date(topup.created_at))}
+                      {formatAppDateTime(new Date(topup.createdAt))}
                     </td>
                     <td class="px-3 py-2">
-                      <a
-                        class="underline-offset-4 hover:underline"
-                        href={`/dashboard/drivers/${topup.driver_id}`}
-                      >
-                        {topup.driver_name}
+                      <a class="underline-offset-4 hover:underline" href={topup.partyHref}>
+                        {topup.partyName}
                       </a>
-                      <span class="block text-xs text-muted-foreground">{topup.driver_phone}</span>
+                      <span class="block text-xs text-muted-foreground">{topup.partyPhone}</span>
                     </td>
                     <td class="px-3 py-2 text-right tabular-nums">{formatRupiah(topup.amount)}</td>
                     <td class="px-3 py-2 text-right tabular-nums text-muted-foreground">
-                      {formatRupiah(topup.driver_balance)}
+                      {formatRupiah(topup.partyBalance)}
                     </td>
                     <td class="px-3 py-2">
-                      <StatusBadge label={presentation.label} tone={presentation.tone} />
+                      <StatusBadge label={status.label} tone={status.tone} />
                     </td>
                     <td class="px-3 py-2 text-muted-foreground">
-                      {topup.expires_at ? formatAppDateTime(new Date(topup.expires_at)) : '—'}
+                      {topup.expiresAt ? formatAppDateTime(new Date(topup.expiresAt)) : '—'}
                     </td>
                     <td class="px-3 py-2 text-muted-foreground">
-                      {topup.paid_at ? formatAppDateTime(new Date(topup.paid_at)) : '—'}
+                      {topup.paidAt ? formatAppDateTime(new Date(topup.paidAt)) : '—'}
                     </td>
                     <td class="px-3 py-2">
                       {isPending && canSync ? (
-                        <form method="post" action={`/api/dashboard/topups/${topup.id}`}>
+                        <form method="post" action={topup.actionPath}>
                           <button
                             type="submit"
-                            aria-label={`Sinkronkan status top up ${topup.driver_name} ${formatRupiah(topup.amount)}`}
+                            aria-label={`Sinkronkan status top up ${topup.partyName} ${formatRupiah(topup.amount)}`}
                             class="inline-flex h-8 items-center justify-center rounded-md border border-input bg-background px-3 text-xs font-medium shadow-sm transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                           >
                             Sinkronkan
@@ -176,15 +278,15 @@ const driverId = parsed.success ? parsed.data.driver_id : undefined;
           </table>
         </div>
 
-        {topups.nextCursor && (
+        {nextCursor && (
           <a
-            href={`/dashboard/topups?${new URLSearchParams({ ...Object.fromEntries(Astro.url.searchParams), cursor: topups.nextCursor }).toString()}`}
+            href={cursorHref}
             class="inline-flex h-8 items-center rounded-md border px-3 text-sm hover:bg-accent"
           >
             Muat berikutnya
           </a>
         )}
       </div>
-    ) : null
+    )
   }
 </DashboardLayout>

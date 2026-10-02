@@ -10,6 +10,9 @@ import { cursorQuerySchema, optionalQuery } from './orders';
 
 export const driverLedgerQuerySchema = cursorQuerySchema;
 
+/** Riwayat top up driver (aplikasi): kunci halaman yang sama dengan daftar lain. */
+export const driverTopupListQuerySchema = cursorQuerySchema;
+
 /**
  * Filter daftar top up di dashboard staf. `driver_id` disaring di sini karena halaman detail
  * driver menaut ke daftar ini; nama driver bisa berubah, idnya tidak.

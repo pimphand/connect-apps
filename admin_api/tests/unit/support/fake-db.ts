@@ -19,6 +19,12 @@ interface FakeQuery {
   args: unknown[];
 }
 
+/** Nilai yang ditulis lewat `.set(...)` / `.values(...)`, untuk memastikan kolom yang benar diubah. */
+interface FakeMutation {
+  method: 'set' | 'values';
+  args: unknown[];
+}
+
 const METHODS = [
   'from',
   'where',
@@ -38,12 +44,16 @@ const METHODS = [
 
 let queue: unknown[] = [];
 const queries: FakeQuery[] = [];
+const mutations: FakeMutation[] = [];
 
 function makeThenable(): Record<string, unknown> {
   const chain: Record<string, unknown> = {};
 
   for (const method of METHODS) {
-    chain[method] = () => chain;
+    chain[method] = (...args: unknown[]) => {
+      if (method === 'set' || method === 'values') mutations.push({ method, args });
+      return chain;
+    };
   }
 
   chain.then = (resolve: Resolve, reject?: Reject) =>
@@ -80,7 +90,13 @@ export function fakeDbQueries(): readonly FakeQuery[] {
   return queries;
 }
 
+/** Nilai `.set(...)` / `.values(...)` yang sudah dijalankan, untuk memeriksa kolom yang diubah. */
+export function fakeDbMutations(): readonly FakeMutation[] {
+  return mutations;
+}
+
 export function resetFakeDb(): void {
   queue = [];
   queries.length = 0;
+  mutations.length = 0;
 }

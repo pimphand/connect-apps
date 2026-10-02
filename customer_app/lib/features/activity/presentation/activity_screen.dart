@@ -230,7 +230,7 @@ class _OrderCard extends StatelessWidget {
             Row(
               children: [
                 Text(
-                  order.paymentMethod == 'cash' ? 'Tunai' : 'ConnectPay',
+                  paymentMethodLabel(order.paymentMethod),
                   style: const TextStyle(fontSize: 13, color: AppColors.textSecondary),
                 ),
                 const Spacer(),

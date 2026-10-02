@@ -92,6 +92,34 @@
       "when": 1790849827478,
       "tag": "0012_login_attempts_device_metadata",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1790932113814,
+      "tag": "0013_customer_topup_intents",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1790936124994,
+      "tag": "0014_customer_devices",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1790942961486,
+      "tag": "0015_orders_payment_url",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1790943907282,
+      "tag": "0016_payment_method_midtrans",
+      "breakpoints": true
     }
   ]
 }

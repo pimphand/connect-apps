@@ -25,6 +25,7 @@ import {
 import { orderIdParamSchema } from '@/schemas/orders';
 import { listOrderMessagesForStaff } from '@/server/chat.service';
 import { getOrderDetail } from '@/server/order.service';
+import { getOrderPaymentInfo, type OrderPaymentInfo } from '@/server/payment.service';
 import { getOrderRouteSnapshot } from '@/server/route.service';
 
 export const prerender = false;
@@ -38,10 +39,12 @@ const parsedParams = orderIdParamSchema.safeParse(Astro.params);
 let order: Awaited<ReturnType<typeof getOrderDetail>> | null = null;
 let route: Awaited<ReturnType<typeof getOrderRouteSnapshot>> = null;
 let chat: Awaited<ReturnType<typeof listOrderMessagesForStaff>> | null = null;
+let paymentInfo: OrderPaymentInfo | null = null;
 let loadError: string | null = null;
 
 let routeError: string | null = null;
 let chatError: string | null = null;
+let paymentLinkError: string | null = null;
 
 /**
  * Satu bagian halaman gagal dimuat → nilai kosong + pesan yang bisa ditampilkan.
@@ -82,13 +85,15 @@ if (!parsedParams.success) {
     // bagian dari halaman ini, bukan syarat keberadaannya. Satu bagian yang gagal — mis.
     // migrasi lampiran gambar belum diterapkan di database — tidak boleh menyembunyikan
     // ordernya, sebab justru saat ada masalah halaman inilah yang dibutuhkan tim ops.
-    const [routeResult, chatResult] = await Promise.allSettled([
+    const [routeResult, chatResult, paymentLinkResult] = await Promise.allSettled([
       getOrderRouteSnapshot(parsedParams.data.id),
       listOrderMessagesForStaff({ orderId: parsedParams.data.id }),
+      getOrderPaymentInfo(parsedParams.data.id),
     ]);
 
     ({ value: route, error: routeError } = unwrap('peta', routeResult));
     ({ value: chat, error: chatError } = unwrap('percakapan', chatResult));
+    ({ value: paymentInfo, error: paymentLinkError } = unwrap('link pembayaran', paymentLinkResult));
   }
 }
 
@@ -104,6 +109,9 @@ const orderTimeZone = order
 const canAssign = hasPermission(staff.role, 'order:assign');
 const canCancel = hasPermission(staff.role, 'order:cancel');
 const canNote = hasPermission(staff.role, 'order:note');
+// Membuat tagihan Midtrans adalah urusan uang (`payment:*` — finance/admin), bukan urusan
+// operasional order, jadi izinnya terpisah dari `order:*` milik ops.
+const canLinkPayment = hasPermission(staff.role, 'payment:link');
 const actionUrl = order ? `/api/dashboard/orders/${order.id}` : '';
 
 /**
@@ -267,6 +275,66 @@ function routeSummary(snapshot: Awaited<ReturnType<typeof getOrderRouteSnapshot>
                 <dd>{SERVICE_TYPE_LABELS[order.service_type] ?? order.service_type}</dd>
               </div>
             </dl>
+
+            <div class="space-y-2 border-t pt-3">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <p class="text-xs font-medium">Link pembayaran Midtrans</p>
+                {paymentInfo?.status === 'paid' ? (
+                  <span class="rounded-md bg-primary/10 px-2 py-0.5 text-[11px] font-semibold text-primary-dark">
+                    Lunas
+                  </span>
+                ) : paymentInfo?.status === 'pending' ? (
+                  <span class="rounded-md bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+                    Belum dibayar
+                  </span>
+                ) : null}
+              </div>
+
+              {paymentLinkError ? (
+                <p role="alert" class="text-xs text-destructive">
+                  {paymentLinkError}
+                </p>
+              ) : paymentInfo?.url ? (
+                <a
+                  href={paymentInfo.url}
+                  target="_blank"
+                  rel="noopener"
+                  class="block break-all text-xs text-primary underline-offset-4 hover:underline"
+                >
+                  {paymentInfo.url}
+                </a>
+              ) : (
+                <p class="text-xs text-muted-foreground">
+                  Belum ada link pembayaran untuk order ini.
+                </p>
+              )}
+
+              {paymentInfo?.url && paymentInfo.status !== 'paid' && (
+                <p class="text-xs text-muted-foreground">
+                  Berlaku 24 jam sejak dibuat. Kirim tautan ini ke penumpang, atau buat ulang kalau
+                  sudah kedaluwarsa.
+                </p>
+              )}
+
+              {paymentInfo?.status === 'paid' ? (
+                <p class="text-xs text-muted-foreground">
+                  Pembayaran sudah masuk lewat Midtrans. Saldo driver dikreditkan saat perjalanan
+                  selesai.
+                </p>
+              ) : (
+                canLinkPayment && (
+                  <form method="post" action={actionUrl}>
+                    <input type="hidden" name="action" value="payment_link" />
+                    <button
+                      type="submit"
+                      class="h-8 rounded-md border px-3 text-xs font-medium hover:bg-muted"
+                    >
+                      {paymentInfo?.url ? 'Buat ulang link Midtrans' : 'Buat link Midtrans'}
+                    </button>
+                  </form>
+                )
+              )}
+            </div>
 
             {
               order.cancel && (

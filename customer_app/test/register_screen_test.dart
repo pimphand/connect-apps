@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:connect/app/app.dart';
 import 'package:connect/core/models/api_models.dart';
@@ -73,6 +74,17 @@ class _FakeAuthRepository implements AuthRepository {
   }
 
   @override
+  Future<ApiCustomerProfile> updateProfile({required String name, required String phone}) async {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<void> registerDevice({required String token, required String platform}) async {}
+
+  @override
+  Future<void> forgetDevice({required String token}) async {}
+
+  @override
   Future<void> logout() async {}
 }
 
@@ -118,6 +130,9 @@ Future<void> _tapSubmit(WidgetTester tester) async {
 }
 
 void main() {
+  // Beranda membaca alamat tersimpan dari SharedPreferences; di uji isinya dikosongkan.
+  setUp(() => SharedPreferences.setMockInitialValues(const {}));
+
   testWidgets('menolak input yang tidak memenuhi aturan server', (tester) async {
     final repository = _FakeAuthRepository();
     await _pumpRegisterScreen(tester, _container(repository));

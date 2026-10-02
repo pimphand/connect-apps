@@ -170,8 +170,6 @@ class _PaymentCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cash = order.paymentMethod == 'cash';
-
     return AppCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -188,9 +186,11 @@ class _PaymentCard extends StatelessWidget {
           ),
           const SizedBox(height: AppSpacing.xs),
           Text(
-            cash
-                ? 'Tunai — dibayar langsung oleh penumpang'
-                : 'ConnectPay — terdebit dari saldo penumpang',
+            switch (order.paymentMethod) {
+              'cash' => 'Tunai — dibayar langsung oleh penumpang',
+              'midtrans' => 'Midtrans — sudah dibayar lewat halaman Midtrans',
+              _ => 'ConnectPay — terdebit dari saldo penumpang',
+            },
             style: AppTypography.supporting,
           ),
         ],

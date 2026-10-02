@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 import { ORDER_STATUSES } from '@/types/orders';
 
+import { deviceRegistrationSchema, deviceRemovalSchema } from './devices';
 import { cursorQuerySchema, optionalQuery, queryOrDefault } from './orders';
 
 export const driverListQuerySchema = cursorQuerySchema.extend({
@@ -33,20 +34,13 @@ export const driverLocationSchema = z.object({
 });
 
 /**
- * Token perangkat untuk notifikasi push (butir #3 fase 2).
+ * Perangkat driver untuk notifikasi push (butir #3 fase 2).
  *
- * `token` dibatasi panjangnya (token FCM ±150–200 karakter) supaya tidak ada yang menumpuk
- * ribuan karakter di kolom unik — batas atasnya longgar, tetapi ada.
+ * Bentuknya sama dengan perangkat penumpang (lihat `./devices`) — yang berbeda hanya siapa
+ * pemiliknya, dan itu diambil dari token sesi, bukan dari isian.
  */
-export const driverDeviceSchema = z.object({
-  token: z.string().trim().min(1, 'Token perangkat wajib diisi.').max(4_096),
-  platform: z.enum(['android', 'ios']),
-});
-
-/** Melupakan perangkat saat driver keluar: cukup tokennya. */
-export const driverDeviceRemovalSchema = z.object({
-  token: z.string().trim().min(1, 'Token perangkat wajib diisi.').max(4_096),
-});
+export const driverDeviceSchema = deviceRegistrationSchema;
+export const driverDeviceRemovalSchema = deviceRemovalSchema;
 
 /**
  * Daftar order masuk untuk driver: radius pencarian dari posisi driver dan

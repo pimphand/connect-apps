@@ -13,6 +13,14 @@
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
 
+    <!-- Notifikasi kabar saldo. Wajib sejak Android 13: tanpa ini FCM tetap menerima pesannya,
+         tetapi OS membuang notifikasinya tanpa galat. Izinnya diminta saat pengguna membuka
+         alur isi saldo, bukan saat aplikasi dibuka. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+
+    <!-- FCM: agar notifikasi tetap sampai setelah perangkat di-restart. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+
     <application
         android:label="Connect"
         android:name="${applicationName}"
@@ -39,6 +47,20 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+        <!-- Ikon kecil notifikasi yang digambar FCM sendiri saat aplikasi di latar belakang/mati.
+             Isinya siluet putih dari simbol logo brand: Android hanya memakai kanal alpha-nya,
+             jadi ikon berwarna akan tampil sebagai bulatan putih kosong. Nama resource ini harus
+             sama dengan `androidNotificationIcon` di `core/notifications/push_notifications.dart`. -->
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_icon"
+            android:resource="@drawable/ic_notification" />
+
+        <!-- Kanal notifikasi Android untuk kabar saldo. Harus sama dengan `customerWalletChannelId`
+             di `push_notifications.dart` dan `CUSTOMER_WALLET_CHANNEL_ID` di server. -->
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_channel_id"
+            android:value="connect_wallet" />
+
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data
@@ -54,6 +76,13 @@
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT"/>
             <data android:mimeType="text/plain"/>
+        </intent>
+        <!-- Halaman pembayaran isi saldo dibuka di peramban (plugin `url_launcher`). Android 11+
+             menyembunyikan aplikasi lain dari paket ini kecuali skemanya dideklarasikan, jadi
+             tanpa entri ini peramban tidak akan ditemukan. -->
+        <intent>
+            <action android:name="android.intent.action.VIEW"/>
+            <data android:scheme="https"/>
         </intent>
     </queries>
 </manifest>

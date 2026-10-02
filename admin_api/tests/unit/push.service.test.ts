@@ -8,16 +8,25 @@ const envMock = vi.hoisted(() => ({
   FCM_PROJECT_ID: undefined as string | undefined,
 }));
 
-const { listDriverDeviceTokens, removeDriverDevice } = vi.hoisted(() => ({
-  listDriverDeviceTokens: vi.fn(async () => [] as unknown[]),
-  removeDriverDevice: vi.fn(async () => undefined),
-}));
+const { listDriverDeviceTokens, removeDriverDevice, listCustomerDeviceTokens, removeCustomerDevice } =
+  vi.hoisted(() => ({
+    listDriverDeviceTokens: vi.fn(async () => [] as unknown[]),
+    removeDriverDevice: vi.fn(async () => undefined),
+    listCustomerDeviceTokens: vi.fn(async () => [] as unknown[]),
+    removeCustomerDevice: vi.fn(async () => undefined),
+  }));
 
 vi.mock('@/env', () => ({ env: envMock }));
-vi.mock('@/server/device.service', () => ({ listDriverDeviceTokens, removeDriverDevice }));
+vi.mock('@/server/device.service', () => ({
+  listDriverDeviceTokens,
+  removeDriverDevice,
+  listCustomerDeviceTokens,
+  removeCustomerDevice,
+}));
 
 import {
   getPushConfig,
+  notifyCustomerTopUpCredited,
   notifyDriverTestPush,
   notifyDriverTopUpCredited,
   notifyDriversOfferAvailable,
@@ -213,6 +222,66 @@ describe('notifyDriverTopUpCredited', () => {
     expect(body).toContain('"balance":"45000"');
     // Kanal terpisah dari tawaran: mematikan notifikasi order tidak boleh mematikan kabar uang.
     expect(body).toContain('"channel_id":"connect_wallet"');
+  });
+});
+
+/**
+ * Kabar "saldo bertambah" untuk penumpang — jalur yang sama dengan driver, tetapi tokennya
+ * dari tabel `customer_devices`. Yang diuji: token yang ditolak FCM dibuang dari tabel
+ * **penumpang**, bukan tabel driver.
+ */
+describe('notifyCustomerTopUpCredited', () => {
+  const fetchMock = vi.fn();
+
+  beforeEach(() => {
+    vi.stubGlobal('fetch', fetchMock);
+    fetchMock.mockReset();
+    listCustomerDeviceTokens.mockReset();
+    removeCustomerDevice.mockReset();
+    envMock.FCM_SERVICE_ACCOUNT = serviceAccountJson();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('tidak mengirim apa pun saat kredensial belum diisi', async () => {
+    envMock.FCM_SERVICE_ACCOUNT = undefined;
+
+    await notifyCustomerTopUpCredited({ userId: 'usr_1', amount: 50_000, balance: 90_000 });
+
+    expect(listCustomerDeviceTokens).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('mengirim saldo baru dengan kanal dompet penumpang', async () => {
+    listCustomerDeviceTokens.mockResolvedValue([
+      { userId: 'usr_1', token: 'tok_1', platform: 'android' },
+    ]);
+    fetchMock.mockImplementation(respondByUrl({ ok: true, status: 200, text: '' }));
+
+    await notifyCustomerTopUpCredited({ userId: 'usr_1', amount: 50_000, balance: 90_000 });
+
+    const sendCall = fetchMock.mock.calls.find((call) =>
+      String(call[0]).startsWith('https://fcm.googleapis.com/'),
+    );
+    const body = String(sendCall?.[1]?.body);
+
+    expect(body).toContain('"type":"wallet.topup_credited"');
+    expect(body).toContain('"balance":"90000"');
+    expect(body).toContain('"channel_id":"connect_wallet"');
+    expect(removeCustomerDevice).not.toHaveBeenCalled();
+  });
+
+  it('membuang token penumpang yang ditolak FCM (UNREGISTERED)', async () => {
+    listCustomerDeviceTokens.mockResolvedValue([
+      { userId: 'usr_1', token: 'tok_mati', platform: 'android' },
+    ]);
+    fetchMock.mockImplementation(respondByUrl({ ok: false, status: 404, text: 'UNREGISTERED' }));
+
+    await notifyCustomerTopUpCredited({ userId: 'usr_1', amount: 50_000, balance: 90_000 });
+
+    expect(removeCustomerDevice).toHaveBeenCalledWith({ userId: 'usr_1', token: 'tok_mati' });
   });
 });
 

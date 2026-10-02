@@ -140,7 +140,7 @@ class _OrderDetailBody extends ConsumerWidget {
                 _FareRow(label: 'Voucher', value: 0, trailing: order.voucherCode!),
               const Divider(height: AppSpacing.lg),
               _FareRow(
-                label: order.paymentMethod == 'cash' ? 'Tunai' : 'ConnectPay',
+                label: paymentMethodLabel(order.paymentMethod),
                 value: order.total,
                 bold: true,
               ),

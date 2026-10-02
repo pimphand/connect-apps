@@ -18,6 +18,7 @@ import {
 import { createRequestId, runWithRequestId } from '@/lib/http/context';
 import { fail } from '@/lib/http/envelope';
 import { isAppError, unauthorized } from '@/lib/http/errors';
+import { consumeFlash } from '@/lib/flash';
 import { readCookie } from '@/lib/http/request';
 import { logger } from '@/lib/logging';
 
@@ -75,6 +76,12 @@ export const onRequest = defineMiddleware(async (context, next) => {
 
           context.locals.staff = staff;
         }
+
+        // Pesan sekali-tampil diambil **dan dihapus** di sini, sebelum halaman dirender.
+        // Kalau pembacaan dilakukan di komponen, runtime Cloudflare bisa sudah men-flush header
+        // response saat komponen jalan sehingga `Set-Cookie` penghapusnya hilang dan pesan itu
+        // muncul lagi di setiap muat ulang. Hanya permintaan halaman (bukan API) yang perlu pesan.
+        context.locals.flash = isApiRequest ? null : consumeFlash(context.cookies);
 
         const response = await next();
         logRequest(context, response.status, startedAt);
