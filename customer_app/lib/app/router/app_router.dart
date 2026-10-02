@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/models/api_models.dart';
+import '../../core/models/models.dart';
 import '../../features/activity/presentation/activity_screen.dart';
 import '../../features/activity/presentation/order_detail_screen.dart';
 import '../../features/auth/data/auth_controller.dart';
@@ -33,6 +34,16 @@ abstract final class AppRoutes {
   static const promo = '/promo';
   static const settings = '/settings';
 }
+
+/// Rute yang tepat untuk membuka kembali order yang masih berlangsung.
+///
+/// Order yang belum punya driver dibuka di layar pencarian — layar itu sendiri yang
+/// berpindah ke peta pelacakan begitu driver menerima order. Order setelah
+/// `driver_assigned` langsung dibuka di peta pelacakan.
+String activeOrderRoute(ApiOrder order) =>
+    order.status == OrderStatus.pending || order.status == OrderStatus.searchingDriver
+        ? AppRoutes.orderSearching(order.id)
+        : AppRoutes.orderDriver(order.id);
 
 /// Arguments passed to the booking page.
 class BookingArguments {

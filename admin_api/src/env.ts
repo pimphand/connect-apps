@@ -32,7 +32,7 @@ const EnvSchema = z.object({
   COOKIE_DOMAIN: z.string().optional(),
   PUBLIC_APP_NAME: z.string().min(1).default('Connect'),
   PUBLIC_TZ: z.string().min(1).default('Asia/Jakarta'),
-  DEFAULT_CITY: z.string().min(1).default('BANDUNG'),
+  DEFAULT_CITY: z.string().min(1).default('Bandung'),
   WS_TOKEN_SECRET: z.string().optional(),
   // Daftar origin aplikasi web yang boleh memanggil /api/v1/* (dipisah koma).
   // Kosong = hanya klien native + localhost yang diizinkan (lihat src/lib/http/cors.ts).

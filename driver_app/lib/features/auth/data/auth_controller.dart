@@ -91,6 +91,9 @@ class AuthController extends StateNotifier<AuthState> {
   Future<void> signIn({required String phone, required String password}) async {
     final session = await _repository.login(phone: phone, password: password);
 
+    // Token lama dihapus **sebelum** yang baru disimpan: sesi driver sebelumnya tidak boleh
+    // tertinggal di storage (server juga sudah mencabut refresh token lamanya saat login).
+    await _tokens.clear();
     await _tokens.save(
       TokenPair(
         accessToken: session.accessToken,
@@ -132,6 +135,7 @@ class AuthController extends StateNotifier<AuthState> {
       plateNumber: plateNumber,
     );
 
+    await _tokens.clear();
     await _tokens.save(
       TokenPair(
         accessToken: session.accessToken,

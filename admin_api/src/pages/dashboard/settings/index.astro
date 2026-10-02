@@ -10,7 +10,7 @@ import { isAppError } from '@/lib/http/errors';
 import { formatRupiah } from '@/lib/money';
 import { SERVICE_TYPE_LABELS } from '@/lib/order-status';
 import { listFareConfigs } from '@/server/fare.service';
-import { getOfferRadiusSetting } from '@/server/settings.service';
+import { getOfferRadiusSetting, getOfferWindowSetting } from '@/server/settings.service';
 import { SERVICE_TYPES } from '@/types/orders';
 
 export const prerender = false;
@@ -42,6 +42,16 @@ try {
 } catch (error) {
   if (!isAppError(error)) throw error;
   offerRadius = null;
+}
+
+// Kartu jendela tawaran berdiri sendiri dengan alasan yang sama seperti radius: kegagalan
+// membacanya tidak boleh menjatuhkan halaman tarif.
+let offerWindow: Awaited<ReturnType<typeof getOfferWindowSetting>> | null = null;
+try {
+  offerWindow = await getOfferWindowSetting();
+} catch (error) {
+  if (!isAppError(error)) throw error;
+  offerWindow = null;
 }
 
 // listFareConfigs mengurutkan per layanan dengan effective_from terbaru di atas,
@@ -163,13 +173,66 @@ function configStatus(config: { id: string; service_type: string; effective_from
   }
 
   {
+    offerWindow && (
+      <section class="space-y-3 rounded-lg border bg-card p-4">
+        <h2 class="text-sm font-semibold">Lama waktu driver menerima order</h2>
+        <p class="text-sm text-muted-foreground">
+          Driver punya waktu selama ini untuk menekan Terima sebelum tawaran kedaluwarsa dan
+          diedarkan ke driver lain. Berlaku untuk tawaran berikutnya.
+        </p>
+
+        <p class="text-sm">
+          Sekarang:{' '}
+          <span class="font-medium tabular-nums">{offerWindow.window_seconds} detik</span>
+          {offerWindow.updated_at ? (
+            <span class="text-muted-foreground">
+              {' '}
+              — terakhir diubah {formatAppDateTime(new Date(offerWindow.updated_at))}
+            </span>
+          ) : (
+            <span class="text-muted-foreground"> — masih nilai bawaan</span>
+          )}
+        </p>
+
+        {
+          canManageOffer ? (
+            <form method="post" action="/api/dashboard/settings/window" class="flex flex-wrap items-end gap-3">
+              <div class="space-y-1">
+                <label for="window_seconds" class="text-xs font-medium">Lama waktu (detik)</label>
+                <input
+                  id="window_seconds"
+                  name="window_seconds"
+                  type="number"
+                  min="5"
+                  max="120"
+                  step="1"
+                  required
+                  value={offerWindow.window_seconds}
+                  class="h-9 w-32 rounded-md border bg-background px-2 text-sm"
+                />
+              </div>
+              <button
+                type="submit"
+                class="h-9 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground hover:bg-primary/90"
+              >
+                Simpan lama waktu
+              </button>
+            </form>
+          ) : (
+            <p class="text-xs text-muted-foreground">Hanya admin yang bisa mengubah pengaturan ini.</p>
+          )
+        }
+      </section>
+    )
+  }
+
+  {
     offerRadius && (
       <section class="space-y-3 rounded-lg border bg-card p-4">
         <h2 class="text-sm font-semibold">Radius tawaran</h2>
         <p class="text-sm text-muted-foreground">
-          Driver hanya melihat dan boleh menerima order di dalam radius ini. Satu angka berlaku
-          untuk penawaran dan penerimaan, jadi memperlebarnya tidak bisa dipakai untuk mengambil
-          order yang jauh.
+          Driver hanya bisa melihat dan menerima order di dalam radius ini. Satu angka berlaku untuk
+          penawaran dan penerimaan.
         </p>
 
         <p class="text-sm">

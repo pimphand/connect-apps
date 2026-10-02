@@ -1,10 +1,10 @@
 import { TZDate } from '@date-fns/tz';
-import { differenceInDays, formatDistanceToNowStrict } from 'date-fns';
-import { id as localeId } from 'date-fns/locale';
 
-import { env } from '@/env';
+import { APP_TIME_ZONE, formatDateTimeInZone, formatRelativeInZone } from './timezone';
 
-export const APP_TIME_ZONE = env.PUBLIC_TZ;
+// Zona aplikasi tinggal satu tempat (`timezone.ts`) supaya pemetaan koordinat dan label
+// zona memakai konstanta yang sama.
+export { APP_TIME_ZONE };
 
 /** Awal hari (00:00) di zona aplikasi, dikembalikan sebagai instan UTC. */
 export function startOfDayInAppZone(date: Date): Date {
@@ -25,34 +25,42 @@ export function parseAppZoneDateRange(from: string, to: string): { start: Date; 
   return { start: new Date(start.getTime()), end: new Date(endLocal.getTime()) };
 }
 
-/** "28 Sep 2026, 14:05 WIB" */
+/** "28 Sep 2026, 14:05 WIB" — data tanpa lokasi memakai zona bawaan aplikasi. */
 export function formatAppDateTime(value: Date): string {
-  const zoned = new TZDate(value, APP_TIME_ZONE);
-  const parts = new Intl.DateTimeFormat('id-ID', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  }).formatToParts(zoned);
-
-  const pick = (type: Intl.DateTimeFormatPartTypes): string =>
-    parts.find((part) => part.type === type)?.value ?? '';
-
-  return `${pick('day')} ${pick('month')} ${pick('year')}, ${pick('hour')}:${pick('minute')} WIB`;
+  return formatDateTimeInZone(value, APP_TIME_ZONE);
 }
 
 /** Tanggal relatif hanya untuk < 7 hari, selain itu pakai formatAppDateTime. */
 export function formatAppRelative(value: Date, now: Date = new Date()): string {
-  const diffDays = Math.abs(differenceInDays(value, now));
-  if (diffDays >= 7) return formatAppDateTime(value);
-
-  return `${formatDistanceToNowStrict(value, { locale: localeId, addSuffix: true })}`;
+  return formatRelativeInZone(value, APP_TIME_ZONE, now);
 }
 
 export function toIsoSeconds(value: Date | null): string | null {
   return value ? value.toISOString() : null;
+}
+
+/**
+ * Durasi ringkas untuk dibaca manusia: "38 detik", "12 menit", "4 jam 35 menit",
+ * "2 hari 15 jam". Dipakai di ringkasan operasional supaya menit/detik mentah tidak
+ * tampil apa adanya (mis. "3810 menit"). Satuan terkecil selalu detik, dan komponen
+ * di bawah satuan terbesar hanya ikut tampil kalau bukan nol.
+ */
+export function formatDuration(totalSeconds: number): string {
+  const seconds = Math.max(0, Math.round(totalSeconds));
+  if (seconds < 60) return `${seconds} detik`;
+
+  const totalMinutes = Math.floor(seconds / 60);
+  if (totalMinutes < 60) return `${totalMinutes} menit`;
+
+  const totalHours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  if (totalHours < 24) {
+    return minutes === 0 ? `${totalHours} jam` : `${totalHours} jam ${minutes} menit`;
+  }
+
+  const days = Math.floor(totalHours / 24);
+  const hours = totalHours % 24;
+  return hours === 0 ? `${days} hari` : `${days} hari ${hours} jam`;
 }
 
 const PLAIN_DATE = /^\d{4}-\d{2}-\d{2}$/;

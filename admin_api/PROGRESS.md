@@ -8,7 +8,7 @@
 | Fase | Isi | Status | Bukti |
 | --- | --- | --- | --- |
 | P0 | Project awal: Astro server + Vue + Tailwind v4 + shadcn-vue init | ✅ Selesai | `bun run build` hijau, `components.json` ada |
-| P1 | DB: schema inti + migration + seed dev + `db/client.ts` | 🟡 Sebagian | Schema 8 file + `drizzle/0000_fresh_jetstream.sql` (301 baris); **`bun run db:migrate` ✅ sukses ke Postgres lokal (28 Sep 2026)**; seed `src/db/seed.ts` siap tapi **belum dijalankan** |
+| P1 | DB: schema inti + migration + seed dev + `db/client.ts` | 🟡 Sebagian | Schema 8 file + `drizzle/0000_initial_schema.sql` (301 baris); **`bun run db:migrate` ✅ sukses ke Postgres lokal (28 Sep 2026)**; seed `src/db/seed.ts` siap tapi **belum dijalankan** |
 | P2 | Auth: staff login/logout, session cookie, middleware guard `/dashboard` | ✅ Kode selesai | `/api/auth/{login,logout}` + `middleware.ts` guard `/dashboard\|/api/dashboard\|/api/v1/admin`; login page + flash message; **E2E login belum (butuh DB)** |
 | P3 | Shell dashboard: `sidebar-07` diadaptasi ke token brand + halaman ringkasan | ✅ Kode selesai | `DashboardShell`, `AppSidebar`, token hijau oklch, `index.astro` ringkasan; angka dari DB via `dashboard.service.ts` (**belum terverifikasi data nyata**) |
 | P4 | Orders: list + filter + pagination + detail + timeline + aksi assign/cancel | ✅ Kode selesai | `/dashboard/orders`, `[id]` + `AssignDriverDialog`/`CancelOrderDialog`; semua aksi lewat `transitionOrder` → tulis `audit_logs` + `order_events` |
@@ -134,7 +134,7 @@ E2E terhadap `https://connect-admin.faisaldwiki69.workers.dev`.
 
 Perubahan pendukung:
 
-- Migration `drizzle/0001_swift_shocker.sql`: kolom `drivers.password_hash`; `db:seed` kini
+- Migration `drizzle/0001_drivers_password_hash.sql`: kolom `drivers.password_hash`; `db:seed` kini
   menyetel password 4 driver (`<nomor telepon>` / `Connect#2026`).
 - `refreshCustomerSession` → `refreshSession` (customer + driver, rotasi token) dan
   `logoutCustomer` → `logoutSession` (dengan verifikasi kepemilikan token).
@@ -152,7 +152,7 @@ Dokumentasi lengkap + cara pengecekan: `docs/route_tracking_flow.md`.
 | Bagian | Realisasi |
 | --- | --- |
 | Model rute | Dua leg: `pickup` (titik awal driver → titik jemput, dibekukan saat ACC) dan `trip` (titik jemput → tujuan). Leg dipilih otomatis dari status order (`routeLegForStatus`) |
-| Penyimpanan | Migration `drizzle/0002_modern_lake.sql`: kolom JSONB `orders.pickup_route`, `orders.drop_route` (rute dihitung sekali, dipakai ulang) |
+| Penyimpanan | Migration `drizzle/0002_orders_route_snapshots.sql`: kolom JSONB `orders.pickup_route`, `orders.drop_route` (rute dihitung sekali, dipakai ulang) |
 | Penyedia rute | `src/lib/routing.ts` — OSRM `routing.openstreetmap.de/routed-car` `overview=full&geometries=geojson`, timeout 8 dtk, fallback garis lurus + log `route_provider_failed`, batas 30 hitung ulang/menit/order+leg |
 | Progres | `routeProgress()`: posisi driver ditempelkan ke garis (`snapped`), jarak tempuh/sisa, rasio, arah hadap ikon, ETA — dihitung server agar kedua aplikasi identik |
 | `GET /api/v1/orders/{id}/route` | Rute + progres untuk penumpang/driver; `?leg=pickup\|trip`, `?include_route=false`; driver boleh pratinjau `leg=trip` sebelum ACC |
@@ -355,7 +355,7 @@ baru, bukan hanya halaman.
 
 ### Skema & aturan uang
 
-`drizzle/0003_nebulous_doctor_octopus.sql` (sudah dimigrasi ke DB): `driver_wallets`
+`drizzle/0003_driver_wallets.sql` (sudah dimigrasi ke DB): `driver_wallets`
 (satu baris per driver, `balance`) dan `driver_ledger` (append-only) dengan indeks unik
 **`(ref_order_id, reason)`**. Indeks itulah kunci idempotensi penyelesaian: satu order hanya bisa
 menghasilkan satu `trip_earning` dan satu `platform_fee`, jadi retry/tombol dobel/race tidak pernah
@@ -634,7 +634,7 @@ mendaftarkan chat ↔ customer sebagai fitur yang tertunda.
   (`customer`/`driver`), `sender_id` polimorfik **tanpa FK** — presedennya `order_events.actor_id`,
   arahnya dijaga `sender_role` — `body`, `read_at`, `created_at`. Dua index: urutan baca
   `(order_id, created_at, id)` dan pencarian yang belum dibaca `(order_id, read_at)`.
-  Migrasi: `drizzle/0004_moaning_fabian_cortez.sql` (dihasilkan `bun run db:generate`).
+  Migrasi: `drizzle/0004_order_messages.sql` (dihasilkan `bun run db:generate`).
 - `GET`/`POST /api/v1/orders/{id}/messages` (`src/pages/api/v1/orders/[id]/messages.ts`) untuk
   penumpang **dan** driver; realm dibaca dari klaim `role` token.
 - `src/server/chat.service.ts`: hak akses, aturan kapan boleh menulis, jendela pesan (bawaan 50),
@@ -660,7 +660,7 @@ mendaftarkan chat ↔ customer sebagai fitur yang tertunda.
   penumpang lain `404`, tanpa token `401`, `chat.read` sampai ke pengirim, `?after=` hanya memuat
   pesan lebih baru, `CHAT_CLOSED` setelah selesai (sementara riwayat tetap terbaca), dan
   `ORDER_DRIVER_NOT_ASSIGNED` untuk order yang belum punya driver.
-- Migrasi `0004_moaning_fabian_cortez.sql` **sudah diterapkan** ke database (diverifikasi langsung:
+- Migrasi `0004_order_messages.sql` **sudah diterapkan** ke database (diverifikasi langsung:
   tabel `order_messages` ada dengan 7 kolom, 2 index + primary key, enum `chat_sender_role` =
   `customer, driver`, 0 baris).
 - **Deploy produksi** versi `79c6246f-cb30-4525-a0bc-84ea0c837272` (bundle 2 629 KiB, startup 34 ms).
@@ -926,7 +926,7 @@ berkas**, bukan dari `Content-Type` klien.
   memakainya bersama, jadi tidak ada versi kedua yang bisa menyimpang.
 - **Rate limit gambar = rate limit pesan** (30/60 detik): satu gambar tetap satu pesan dari
   sudut pandang pengguna.
-- **Migrasi `drizzle/0005_chemical_mordo.sql`** — lima kolom nullable di `order_messages`
+- **Migrasi `drizzle/0005_order_messages_image_columns.sql`** — lima kolom nullable di `order_messages`
   (`image_key`, `image_mime`, `image_width`, `image_height`, `image_bytes`). **Belum dijalankan**
   di database — menunggu izin, karena kode baru menuntut kolomnya sudah ada.
 
@@ -1325,7 +1325,7 @@ admin mengetik datanya sebelum bisa masuk dan melengkapi berkas.
 
 ### Yang ditambahkan
 
-- **Skema** `drivers.photoKey` (`photo_key text`) + migrasi `drizzle/0007_wooden_mac_gargan.sql`.
+- **Skema** `drivers.photoKey` (`photo_key text`) + migrasi `drizzle/0007_drivers_photo_key.sql`.
   Disimpan sebagai **kunci objek R2**, bukan URL, supaya bucket boleh dipindah tanpa memigrasi baris.
 - **`src/server/image-bucket.service.ts`** (P17 sudah ada) dipakai ulang; **`driver-asset.service.ts`**
   menyimpan/membaca/membuang foto & dokumen, menuliskan media type dari ekstensi kunci.
@@ -1427,7 +1427,7 @@ pengaturan yang berlaku seketika.
 
 - **`src/db/schema/settings.ts`** (baru): tabel `offer_settings` (`id text PK`, `radius_meters`,
   `updated_by` → staf, `updated_at`). Diekspor lewat `db/schema/index.ts`. Migrasi
-  `0008_clammy_invisible_woman.sql` menyertakan baris bawaan `'default'`/`10000`, sehingga nilai
+  `0008_offer_settings.sql` menyertakan baris bawaan `'default'`/`10000`, sehingga nilai
   selalu ada tanpa perlu seed manual.
 - **`src/server/settings.service.ts`** (baru): `getOfferRadiusMeters()` (dipakai jalur runtime),
   `getOfferRadiusSetting()` (nilai + siapa/kapan untuk UI), `setOfferRadiusMeters()` (validasi
@@ -1599,7 +1599,7 @@ tawaran.
 ### Yang ditambahkan
 
 - **Tabel `driver_devices`** (`src/db/schema/devices.ts`) + migrasi
-  `drizzle/0009_messy_magus.sql`. Kunci uniknya **token**, bukan `driver_id`: satu pemasangan
+  `drizzle/0009_driver_devices.sql`. Kunci uniknya **token**, bukan `driver_id`: satu pemasangan
   aplikasi hanya boleh menunjuk satu driver, dan `ON CONFLICT` membuat ponsel yang berganti
   pemilik berpindah baris, bukan meninggalkan token yang salah alamat.
 - **`src/server/device.service.ts`** — `registerDriverDevice` (upsert), `removeDriverDevice`
@@ -2043,4 +2043,120 @@ Notifikasi ini **hanya** membuktikan sisi server → perangkat. Driver yang belu
 | `bun run test` | ✅ 35 berkas / **343 uji** (4 uji baru di `push.service.test.ts`, 3 di `simulation-driver.test.ts`) |
 | `flutter analyze` (`driver_app`) | ✅ No issues found |
 | `flutter test` (`driver_app`) | ✅ **110 lulus** + 1 dilewati (1 uji baru) |
+
+## P31. Jendela tawaran 15 detik benar-benar 15 detik + driver yang tidak ACC tidak ditawari lagi (2 Okt 2026)
+
+### Kenapa
+
+Dua perilaku yang diminta pengguna:
+
+1. kalau order **tidak di-ACC dalam 15 detik**, order dialihkan ke driver lain;
+2. driver yang **tidak meng-ACC tidak ditawari lagi** untuk order itu.
+
+Infrastruktur gelombangnya sudah ada (fase 3.1), tetapi dua celah membuat perilakunya tidak
+terjadi:
+
+- **Waktu**: gelombang hanya dilanjutkan oleh Cron Trigger Cloudflare, yang **minimumnya satu
+  menit**. Jendela 15 detik di `order_offers.expires_at` tidak pernah ditegakkan tepat waktu —
+  order baru dialihkan hingga \~60 detik kemudian.
+- **Jalur lolos**: `GET /driver/orders/available` dan fallback siaran radius **tidak** menyaring
+  driver yang sudah pernah ditawari, jadi driver yang tidak meng-ACC tetap melihat order itu di
+  daftar (dan pada fallback, ditawari ulang). Kartu di aplikasi driver juga tidak dihapus saat
+  tawarannya kedaluwarsa.
+
+### Yang diperbaiki
+
+- **Alarm Durable Object per order** (`src/realtime/order-channel.ts`): `scheduleOfferDeadline(at)`
+  menyetel `ctx.storage.setAlarm` di `expires_at`; `alarm()` menjalankan
+  `advanceOrderOfferFromAlarm(orderId)` lalu mengulang alarm untuk gelombang berikutnya. DO order
+  sudah satu per order, jadi tidak ada instance baru. Keputusan gelombang dipisah murni di
+  `src/lib/offer-advance.ts` (`planOfferAdvance`), dipakai baik oleh alarm maupun cron
+  (`runOfferScheduler` tetap sebagai jaring pengaman).
+- **Pemberitahuan kedaluwarsa** (`notifyExpiredOffers`): driver yang tawarannya habis menerima
+  `order.removed` di feed-nya, sehingga kartunya hilang — tidak lagi tombol yang tidak akan berhasil.
+- **Saringan "jangan tawarkan lagi"** di tiga jalur: gelombang terarah (sudah ada), **fallback
+  siaran radius** (`broadcastOrderOfferAvailable`), dan **snapshot** `listAvailableOrdersForDriver`
+  (kini menerima `driverId` dan memakai `notExists` pada `order_offers`).
+- **Alarm dibatalkan** saat order dapat driver/dibatalkan (`clearOrderOfferDeadline`) di ACC,
+  penugasan staf, dan pembatalan.
+- `recordOfferWave`/`startOrderOfferWave` mengembalikan `expiresAt` supaya alarm dapat dijadwalkan
+  dari sumber waktu yang sama dengan baris tawaran (`offerExpiryAt`).
+
+### Verifikasi
+
+| Pemeriksaan | Hasil |
+| --- | --- |
+| `bun run check` | ✅ 0 errors (284 berkas) |
+| `bun run lint` | ✅ bersih |
+| `bun run test` | ✅ 42 berkas / **394 uji** (6 uji baru di `offer-advance.test.ts`) |
+| `bun run build` | ✅ sukses (entry Worker + Durable Object terbundel) |
+
+## P32. Tombol Tolak + kartu tawaran benar-benar hilang setelah jendelanya lewat (2 Okt 2026)
+
+### Kenapa
+
+Setelah P31, dua hal masih kurang dari sisi pengguna:
+
+1. **Tidak ada tombol Tolak** di bagian "order di sekitar" aplikasi driver; driver hanya bisa
+   diam atau menunggu kartunya hilang sendiri.
+2. **Kartu tidak hilang setelah 15 detik** (dilaporkan masih ada setelah 30 menit). Penyebabnya
+   dua: backend P31 belum di-deploy, **dan** payload tawaran tidak pernah membawa batas waktu —
+   jadi aplikasi tidak punya cara menghilangkan kartu sendiri saat event penghapusan terlambat.
+
+### Yang ditambahkan
+
+- **Endpoint `POST /api/v1/orders/{id}/decline`** (`driverDeclineOrder`): order tidak berubah
+   status (menolak bukan membatalkan). `recordOfferDeclinedOrExcluded` mencatat penolakan —
+   tawaran gelombang aktif `offered → declined` dengan penalti menolak (sekali, idempoten);
+   kalau tidak ada tawaran aktif, cukup insert penanda `declined` (wave 0) supaya driver itu
+   tidak ditawari lagi, **tanpa penalti**. Lalu `publishOrderOfferRemovedForDriver` menghapus
+   kartunya dari feed driver tersebut.
+- **`expires_at` di payload `order.available`** (`ChannelOrderOffer` + `toOffer`), sehingga
+   aplikasi driver bisa menghitung mundur dan menghilangkan kartu tepat waktu — server tetap
+   penentu utama (alarm + `order.removed`), ini hanya jaring pengaman tampilan.
+
+### Verifikasi
+
+| Pemeriksaan | Hasil |
+| --- | --- |
+| `bun run check` | ✅ 0 errors (286 berkas) |
+| `bun run lint` | ✅ bersih |
+| `bun run test` | ✅ 43 berkas / **398 uji** (4 uji baru di `driver-decline-order.test.ts`) |
+| `bun run build` | ✅ sukses |
+| `flutter analyze` / `flutter test` (`driver_app`) | ✅ bersih / **140 lulus** (9 uji baru di `offer_decline_test.dart`) |
+
+## P33. Lama waktu driver menerima order bisa diatur dari dashboard (2 Okt 2026)
+
+### Kenapa
+
+Jendela tawaran (`offer_settings.offer_window_seconds`) sudah dipakai penegakan kedaluwarsa
+alarm (P31/P32), tetapi nilainya hanya bisa diubah lewat SQL. Operator perlu menyesuaikannya
+sendiri — 15 detik terlalu pendek untuk jam sibuk — tanpa menunggu deploy.
+
+### Yang ditambahkan
+
+- **`getOfferWindowSeconds()` / `getOfferWindowSetting()`** di `src/server/settings.service.ts`:
+  pembacaan nilai efektif (fallback ke `DEFAULT_OFFER_ALLOCATION.window_seconds`) dan pembacaan
+  nilai + siapa/kapan untuk UI. Satu-satunya jalur baca, sehingga alarm (`offerExpiryAt`) dan
+  dashboard tidak pernah memakai angka berbeda.
+- **`setOfferWindowSeconds()`**: validasi `5 ≤ dtk ≤ 120` → `OFFER_WINDOW_INVALID` (422) sebelum
+  menyentuh basis data, upsert `ON CONFLICT DO UPDATE` (menyertakan `radius_meters` karena kolom
+  itu NOT NULL tanpa default saat baris dibuat), dan `recordAudit` (`settings.update`,
+  `offer_settings`, nilai lama → baru). Batas di `DRIVER_OFFER_WINDOW_MIN_SECONDS` /
+  `DRIVER_OFFER_WINDOW_MAX_SECONDS` (`src/types/orders.ts`).
+- **Endpoint `POST /api/dashboard/settings/window`** (`src/pages/api/dashboard/settings/window.ts`)
+  meniru alur radius: `assertPermission('settings:update')` → `offerWindowSchema` → simpan →
+  redirect. Penolakan izin dicatat `permission.denied`.
+- **Kartu "Lama waktu driver menerima order"** di `src/pages/dashboard/settings/index.astro`:
+  menampilkan nilai + kapan terakhir diubah, form detik dengan batas yang sama, dan pesan bahwa
+  perubahan berlaku untuk tawaran berikutnya.
+- Pesan `settings.window_updated` dan `OFFER_WINDOW_INVALID` di `src/lib/flash.ts`.
+
+### Verifikasi
+
+| Pemeriksaan | Hasil |
+| --- | --- |
+| `bun run check` | ✅ 0 errors (287 berkas) |
+| `bun run lint` | ✅ bersih |
+| `bun run test` | ✅ 43 berkas / **402 uji** (4 uji baru di `offer-settings.test.ts`) |
 

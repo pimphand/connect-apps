@@ -4,11 +4,17 @@ import EmptyState from '@/components/dashboard/EmptyState.astro';
 import ErrorState from '@/components/dashboard/ErrorState.astro';
 import FlashMessage from '@/components/dashboard/FlashMessage.astro';
 import PageHeader from '@/components/dashboard/PageHeader.astro';
+import StatusBadge from '@/components/dashboard/StatusBadge.vue';
 import DashboardLayout from '@/layouts/DashboardLayout.astro';
 import { assertPermission } from '@/lib/auth/rbac';
 import { formatAppRelative } from '@/lib/datetime';
 import { isAppError } from '@/lib/http/errors';
-import { DRIVER_STATUS_LABELS } from '@/lib/order-status';
+import {
+  DRIVER_STATUS_LABELS,
+  DRIVER_STATUS_TONES,
+  ONLINE_TONES,
+  SERVICE_TYPE_LABELS,
+} from '@/lib/order-status';
 import { driverListQuerySchema } from '@/schemas/drivers';
 import { listDrivers } from '@/server/driver.service';
 
@@ -139,10 +145,21 @@ function pageHref(cursor: string | null): string {
                   </td>
                   <td class="px-3 py-2">{driver.phone}</td>
                   <td class="px-3 py-2">
-                    {driver.vehicle_type} · {driver.plate_number}
+                    {SERVICE_TYPE_LABELS[driver.vehicle_type] ?? driver.vehicle_type} ·{' '}
+                    {driver.plate_number}
                   </td>
-                  <td class="px-3 py-2">{DRIVER_STATUS_LABELS[driver.status] ?? driver.status}</td>
-                  <td class="px-3 py-2">{driver.is_online ? 'Online' : 'Offline'}</td>
+                  <td class="px-3 py-2">
+                    <StatusBadge
+                      label={DRIVER_STATUS_LABELS[driver.status] ?? driver.status}
+                      tone={DRIVER_STATUS_TONES[driver.status] ?? 'muted'}
+                    />
+                  </td>
+                  <td class="px-3 py-2">
+                    <StatusBadge
+                      label={driver.is_online ? 'Online' : 'Offline'}
+                      tone={ONLINE_TONES[driver.is_online ? 'online' : 'offline']}
+                    />
+                  </td>
                   <td class="px-3 py-2 text-muted-foreground">
                     {driver.last_seen_at ? formatAppRelative(new Date(driver.last_seen_at)) : 'Belum pernah'}
                   </td>

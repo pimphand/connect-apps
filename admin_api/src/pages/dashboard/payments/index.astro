@@ -3,12 +3,17 @@ import EmptyState from '@/components/dashboard/EmptyState.astro';
 import ErrorState from '@/components/dashboard/ErrorState.astro';
 import FlashMessage from '@/components/dashboard/FlashMessage.astro';
 import PageHeader from '@/components/dashboard/PageHeader.astro';
+import StatusBadge from '@/components/dashboard/StatusBadge.vue';
 import DashboardLayout from '@/layouts/DashboardLayout.astro';
 import { assertPermission, hasPermission } from '@/lib/auth/rbac';
 import { formatAppDateTime } from '@/lib/datetime';
 import { isAppError } from '@/lib/http/errors';
 import { formatRupiah } from '@/lib/money';
-import { PAYMENT_METHOD_LABELS, PAYMENT_STATUS_LABELS } from '@/lib/order-status';
+import {
+  PAYMENT_METHOD_LABELS,
+  PAYMENT_STATUS_LABELS,
+  PAYMENT_STATUS_TONES,
+} from '@/lib/order-status';
 import { paymentListQuerySchema } from '@/schemas/payments';
 import { listPayments } from '@/server/payment.service';
 
@@ -127,7 +132,10 @@ const canRefund = hasPermission(staff.role, 'refund:approve');
                   <td class="px-3 py-2">{PAYMENT_METHOD_LABELS[payment.method] ?? payment.method}</td>
                   <td class="px-3 py-2 text-right tabular-nums">{formatRupiah(payment.amount)}</td>
                   <td class="px-3 py-2">
-                    {PAYMENT_STATUS_LABELS[payment.status] ?? payment.status}
+                    <StatusBadge
+                      label={PAYMENT_STATUS_LABELS[payment.status] ?? payment.status}
+                      tone={PAYMENT_STATUS_TONES[payment.status] ?? 'muted'}
+                    />
                     {payment.refund_amount !== null && (
                       <span class="block text-xs text-muted-foreground">
                         Refund {formatRupiah(payment.refund_amount)}

@@ -14,6 +14,7 @@ import '../../../core/widgets/widgets.dart';
 import '../../chat/data/chat_data.dart';
 import '../../settings/data/settings_data.dart';
 import '../data/active_order_data.dart';
+import '../data/route_map_content.dart';
 
 /// Order aktif driver — satu rute untuk tiga fase (jemput, menunggu, antar).
 ///
@@ -32,6 +33,11 @@ class ActiveOrderScreen extends ConsumerWidget {
     final leg = state.leg ?? routeLegForStatus(state.status);
     final current = ref.watch(currentLocationProvider).valueOrNull?.coordinates;
 
+    // Isi peta memakai aturan yang sama dengan beranda: perjalanan yang sudah berakhir tidak
+    // menyisakan garis terakhir maupun ikon motor yang berhenti di titik akhir — peta kembali
+    // hanya menandai posisi driver.
+    final mapContent = routeMapContent(activeOrder: state, previewOffer: null, preview: null);
+
     ref.listen(activeOrderProvider(orderId), (_, next) {
       final notice = next.notice;
       if (notice == null) return;
@@ -46,18 +52,20 @@ class ActiveOrderScreen extends ConsumerWidget {
         children: [
           Positioned.fill(
             child: RideMap(
-              pickup: order?.pickup,
-              destination: order?.drop,
-              route: state.polyline,
-              vehicle: state.vehicle,
-              vehicleBearing: state.bearing,
+              pickup: mapContent.pickup,
+              destination: mapContent.destination,
+              route: mapContent.route,
+              vehicle: mapContent.vehicle,
+              vehicleBearing: mapContent.vehicleBearing,
               showVehiclePulse: true,
               currentLocation: current == null
                   ? null
                   : LatLng(current.latitude, current.longitude),
               // Mengantar penumpang: geometri leg `trip` sudah dibekukan, jadi kamera yang
-              // harus mengikuti motor — kalau tidak, ikon berjalan keluar layar.
-              followVehicle: leg == RouteLeg.trip,
+              // harus mengikuti motor — kalau tidak, ikon berjalan keluar layar. Setelah
+              // perjalanan berakhir tidak ada lagi yang diikuti, dan peta kembali memusatkan
+              // diri ke posisi driver.
+              followVehicle: leg == RouteLeg.trip && mapContent.hasContent,
               fitPadding: const EdgeInsets.fromLTRB(64, 150, 64, 360),
             ),
           ),

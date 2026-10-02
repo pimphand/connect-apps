@@ -6,6 +6,7 @@ import DashboardLayout from '@/layouts/DashboardLayout.astro';
 import { assertPermission } from '@/lib/auth/rbac';
 import { formatAppDateTime } from '@/lib/datetime';
 import { isAppError } from '@/lib/http/errors';
+import { AUDIT_ACTION_LABELS, AUDIT_ENTITY_TYPE_LABELS } from '@/lib/order-status';
 import { auditLogQuerySchema } from '@/schemas/admin';
 import { AUDIT_ACTIONS, listAuditLogs } from '@/server/audit.service';
 
@@ -36,6 +37,16 @@ if (parsed.success) {
 } else {
   loadError = 'Filter yang dikirim tidak valid. Reset filter lalu coba lagi.';
 }
+
+/** Snapshot audit berupa objek jsonb; ditampilkan sebagai pasangan key=value, bukan JSON mentah. */
+function snapshotEntries(value: unknown): { key: string; text: string }[] {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return [];
+
+  return Object.entries(value as Record<string, unknown>).map(([key, item]) => ({
+    key,
+    text: typeof item === 'string' ? item : JSON.stringify(item),
+  }));
+}
 ---
 
 <DashboardLayout title="Audit log">
@@ -52,7 +63,7 @@ if (parsed.success) {
         {
           AUDIT_ACTIONS.map((action) => (
             <option value={action} selected={parsed.success && parsed.data.action === action}>
-              {action}
+              {AUDIT_ACTION_LABELS[action] ?? action}
             </option>
           ))
         }
@@ -111,14 +122,35 @@ if (parsed.success) {
                 <tr class="border-t align-top">
                   <td class="px-3 py-2 text-muted-foreground">{formatAppDateTime(new Date(log.created_at))}</td>
                   <td class="px-3 py-2">{log.staff_name ?? 'Sistem'}</td>
-                  <td class="px-3 py-2 font-mono text-xs">{log.action}</td>
                   <td class="px-3 py-2">
-                    {log.entity_type}
+                    {AUDIT_ACTION_LABELS[log.action] ?? log.action}
+                    <span class="block font-mono text-xs text-muted-foreground">{log.action}</span>
+                  </td>
+                  <td class="px-3 py-2">
+                    {AUDIT_ENTITY_TYPE_LABELS[log.entity_type] ?? log.entity_type}
                     {log.entity_id && <span class="block font-mono text-xs text-muted-foreground">{log.entity_id}</span>}
                   </td>
-                  <td class="px-3 py-2 font-mono text-xs">
-                    {log.before && <span class="block">sebelum: {JSON.stringify(log.before)}</span>}
-                    {log.after && <span class="block">sesudah: {JSON.stringify(log.after)}</span>}
+                  <td class="px-3 py-2">
+                    {log.before && (
+                      <div class="flex flex-wrap items-center gap-1 text-xs">
+                        <span class="text-muted-foreground">sebelum</span>
+                        {snapshotEntries(log.before).map((entry) => (
+                          <span class="rounded bg-muted px-1.5 py-0.5 font-mono">
+                            {entry.key}={entry.text}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                    {log.after && (
+                      <div class="mt-1 flex flex-wrap items-center gap-1 text-xs">
+                        <span class="text-muted-foreground">sesudah</span>
+                        {snapshotEntries(log.after).map((entry) => (
+                          <span class="rounded bg-muted px-1.5 py-0.5 font-mono">
+                            {entry.key}={entry.text}
+                          </span>
+                        ))}
+                      </div>
+                    )}
                   </td>
                   <td class="px-3 py-2 text-muted-foreground">{log.ip ?? '—'}</td>
                 </tr>

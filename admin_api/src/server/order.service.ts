@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import { TZDate } from '@date-fns/tz';
-import { and, asc, desc, eq, gte, inArray, isNull, lt, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, inArray, isNull, lt, notExists, or, sql, type SQL } from 'drizzle-orm';
 
 import { db } from '@/db/client';
 import type { Principal } from '@/lib/auth/jwt';
@@ -9,6 +9,7 @@ import {
   drivers,
   orderEvents,
   orderNotes,
+  orderOffers,
   orderSequences,
   orders,
   staffUsers,
@@ -42,22 +43,32 @@ import {
   toOrderEventDTO,
   toOrderNoteDTO,
   type DriverOfferDTO,
+  type DriverRatingSummaryDTO,
   type OrderDetailDTO,
   type OrderDTO,
+  type OrderRatingDTO,
   type OrderRefs,
   type OrderRow,
 } from './dto';
 import { estimateFare } from './fare.service';
 import { hashRequest, withIdempotency } from './idempotency.service';
+import { recordOfferAcceptedBestEffort, recordOfferDeclinedOrExcluded } from './offer.service';
 import { assertSufficientBalance, createPaymentForOrder, failOrderPayment, settleOrderPayment } from './payment.service';
 import { cursorCondition } from './paging';
-import { publishOrderEvent } from '@/realtime/publish';
+import { clearOrderOfferDeadline, publishOrderEvent } from '@/realtime/publish';
 import {
   publishOrderOfferAvailable,
   publishOrderOfferRemoved,
+  publishOrderOfferRemovedForDriver,
   publishRequestAvailable,
   publishRequestRemoved,
 } from './request-feed.service';
+import {
+  getDriverRatingSummaries,
+  getDriverRatingSummary,
+  getOrderRating,
+  getRatingsForOrderIds,
+} from './rating.service';
 import { warmOrderRoute } from './route.service';
 import { getOfferRadiusMeters } from './settings.service';
 import { releaseVoucherUsage, reserveVoucherUsage, validateVoucherForUser } from './voucher.service';
@@ -302,7 +313,10 @@ function orderListQuery() {
 
 type OrderJoinRow = Awaited<ReturnType<typeof orderListQuery>>[number];
 
-function toRefs(row: OrderJoinRow): OrderRefs {
+function toRefs(
+  row: OrderJoinRow,
+  extras: { rating?: OrderRatingDTO | null; driverRating?: DriverRatingSummaryDTO } = {},
+): OrderRefs {
   return {
     customer: { id: row.customer.id, name: row.customer.name, phone: row.customer.phone },
     driver: row.driver?.id
@@ -314,9 +328,12 @@ function toRefs(row: OrderJoinRow): OrderRefs {
           plate_number: row.driver.plateNumber,
           status: row.driver.status,
           is_online: row.driver.isOnline,
+          rating: extras.driverRating?.rating ?? null,
+          rating_count: extras.driverRating?.rating_count ?? 0,
         }
       : null,
     voucherCode: row.voucherCode,
+    rating: extras.rating ?? null,
   };
 }
 
@@ -371,8 +388,27 @@ export async function listOrders(
     limit,
   );
 
+  // Ringkasan penilaian diambil sekaligus untuk seluruh halaman (bukan satu query per baris).
+  const [ratings, driverRatings] = await Promise.all([
+    getRatingsForOrderIds(page.items.map((entry) => entry.row.order.id)),
+    getDriverRatingSummaries(
+      page.items
+        .map((entry) => entry.row.driver?.id)
+        .filter((id): id is string => Boolean(id)),
+    ),
+  ]);
+
   return {
-    items: page.items.map((entry) => toOrderDTO(entry.row.order, toRefs(entry.row))),
+    items: page.items.map((entry) => {
+      const driverId = entry.row.driver?.id;
+      return toOrderDTO(
+        entry.row.order,
+        toRefs(entry.row, {
+          rating: ratings.get(entry.row.order.id) ?? null,
+          driverRating: driverId ? driverRatings.get(driverId) : undefined,
+        }),
+      );
+    }),
     hasMore: page.hasMore,
     nextCursor: page.nextCursor,
   };
@@ -389,9 +425,13 @@ export async function getOrderDetail(orderId: string): Promise<OrderDetailDTO> {
   if (!joined) throw notFound('Order tidak ditemukan.');
 
   const [events, notes] = await Promise.all([loadTimeline(orderId), loadNotes(orderId)]);
+  const rating = await getOrderRating(orderId);
+  const driverRating = joined.order.driverId
+    ? await getDriverRatingSummary(joined.order.driverId)
+    : undefined;
 
   return {
-    ...toOrderDTO(joined.order, toRefs(joined)),
+    ...toOrderDTO(joined.order, toRefs(joined, { rating, driverRating })),
     timeline: events,
     notes,
   };
@@ -406,8 +446,16 @@ export async function getCustomerOrderDetail(userId: string, orderId: string): P
   }
 
   const [events, notes] = await Promise.all([loadTimeline(orderId), loadNotes(orderId)]);
+  const rating = await getOrderRating(orderId);
+  const driverRating = joined.order.driverId
+    ? await getDriverRatingSummary(joined.order.driverId)
+    : undefined;
 
-  return { ...toOrderDTO(joined.order, toRefs(joined)), timeline: events, notes };
+  return {
+    ...toOrderDTO(joined.order, toRefs(joined, { rating, driverRating })),
+    timeline: events,
+    notes,
+  };
 }
 
 /**
@@ -425,7 +473,11 @@ export async function getTrackedOrderForCustomer(
     throw notFound('Order tidak ditemukan.');
   }
 
-  return { order: joined.order, driver: toRefs(joined).driver };
+  const driverRating = joined.order.driverId
+    ? await getDriverRatingSummary(joined.order.driverId)
+    : undefined;
+
+  return { order: joined.order, driver: toRefs(joined, { driverRating }).driver };
 }
 
 /**
@@ -644,6 +696,8 @@ export async function transitionOrder(
   if (isAvailableOrder(current.status, current.driverId) && !isAvailableOrder(to, row.driverId)) {
     await publishRequestRemoved(orderId, to === 'cancelled' ? 'cancelled' : 'assigned');
     await publishOrderOfferRemoved(orderId);
+    // Order tidak lagi bisa diambil: batalkan alarm gelombang tawarannya.
+    await clearOrderOfferDeadline(orderId);
   }
 
   if (to === 'completed') {
@@ -734,6 +788,7 @@ export async function assignDriverToOrder(input: {
   // Order ini sudah punya driver: keluarkan dari feed permintaan staf dan tawaran driver.
   await publishRequestRemoved(order.id, 'assigned');
   await publishOrderOfferRemoved(order.id);
+  await clearOrderOfferDeadline(order.id);
 
   // Driver berganti → penumpang menerima sapaan dari driver barunya. Kalau yang ditugaskan
   // orang yang sama (menugaskan ulang order yang sudah dipegangnya), pesannya tidak diulang.
@@ -944,6 +999,12 @@ export async function driverAcceptOrder(input: {
   await publishRequestRemoved(order.id, 'assigned');
   await publishOrderOfferRemoved(order.id);
 
+  // Catat penerimaan untuk skor perilaku dan riwayat tawaran. Best-effort: pencatatan skor
+  // tidak boleh menggagalkan ACC yang sudah sah.
+  await recordOfferAcceptedBestEffort({ orderId: order.id, driverId: driver.id });
+  // Order sudah punya driver: alarm gelombang tawaran tidak perlu berbunyi lagi.
+  await clearOrderOfferDeadline(order.id);
+
   // Driver baru langsung menyapa: penumpang yang sedang menunggu tidak perlu menebak
   // apakah ordernya benar-benar diambil. (Kalau ordernya sudah dipegang driver ini,
   // tidak ada sapaan kedua.)
@@ -960,6 +1021,38 @@ export async function driverAcceptOrder(input: {
   );
 
   return getOrderDetail(order.id);
+}
+
+/**
+ * Driver menolak sebuah order dari daftar "order di sekitar" atau dari tawaran gelombang.
+ *
+ * Order tetap milik penumpang dan **tidak** berubah status: menolak bukan membatalkan. Tiga hal
+ * yang terjadi: penolakan dicatat sehingga driver ini tidak ditawari lagi untuk order yang sama,
+ * penalti skor menolak bila tawarannya sedang aktif (sekali — idempoten), dan kartunya dihapus
+ * dari aplikasi driver yang menolak.
+ */
+export async function driverDeclineOrder(input: {
+  driverId: string;
+  orderId: string;
+}): Promise<void> {
+  const [driver] = await db.select().from(drivers).where(eq(drivers.id, input.driverId)).limit(1);
+  if (!driver || driver.status !== 'active') {
+    throw businessError('DRIVER_NOT_ACTIVE', 'Akun driver belum aktif sehingga belum bisa menolak order.');
+  }
+
+  const [order] = await db.select().from(orders).where(eq(orders.id, input.orderId)).limit(1);
+  if (!order) {
+    throw notFound('Order tidak ditemukan.');
+  }
+
+  // Order sudah diambil driver lain / dibatalkan: tidak ada yang perlu ditolak. Tetap 409 supaya
+  // aplikasi tahu kartunya memang harus hilang (dan tidak mencoba lagi).
+  if (!isAvailableOrder(order.status, order.driverId)) {
+    throw conflict('ORDER_INVALID_STATUS', 'Order ini sudah tidak bisa ditolak.');
+  }
+
+  await recordOfferDeclinedOrExcluded({ orderId: order.id, driverId: driver.id });
+  await publishOrderOfferRemovedForDriver(order.id, driver.id);
 }
 
 /**
@@ -1038,6 +1131,7 @@ export async function completePickupAndStartTrip(input: {
 const OFFER_CANDIDATE_LIMIT = 50;
 
 export async function listAvailableOrdersForDriver(input: {
+  driverId?: string | undefined;
   lat?: number | undefined;
   lng?: number | undefined;
   radiusMeters: number;
@@ -1049,6 +1143,23 @@ export async function listAvailableOrdersForDriver(input: {
         or(eq(orders.status, 'pending'), eq(orders.status, 'searching_driver')),
         isNull(orders.driverId),
         inArray(orders.serviceType, [...OFFERABLE_SERVICE_TYPES]),
+        // Driver yang sudah pernah ditawari order ini (diam atau menolak) tidak melihatnya
+        // lagi di snapshot — satunya dengan aturan gelombang/fallback yang tidak menawarinya
+        // ulang. Tanpa ini, "jangan tawarkan lagi" bocor lewat jalur daftar saat kanal
+        // tersambung ulang.
+        input.driverId
+          ? notExists(
+              db
+                .select({ id: orderOffers.id })
+                .from(orderOffers)
+                .where(
+                  and(
+                    eq(orderOffers.orderId, orders.id),
+                    eq(orderOffers.driverId, input.driverId),
+                  ),
+                ),
+            )
+          : undefined,
       ),
     )
     .orderBy(asc(orders.createdAt), asc(orders.id))

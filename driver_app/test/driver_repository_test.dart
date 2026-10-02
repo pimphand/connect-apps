@@ -1,3 +1,4 @@
+import 'package:connect_driver/core/device/device_info_service.dart';
 import 'package:connect_driver/core/models/driver_models.dart';
 import 'package:connect_driver/core/models/models.dart';
 import 'package:connect_driver/core/network/api_client.dart';
@@ -36,6 +37,7 @@ void main() {
           persist: false,
         ),
       ),
+      DeviceInfoService(),
     );
   }
 
@@ -60,6 +62,9 @@ void main() {
       // Spasi di sekitar nomor dibuang sebelum dikirim.
       'phone': '081234567890',
       'password': 'rahasia123',
+      // Info perangkat dikirim untuk audit; di `flutter test` plugin platform tidak
+      // tersedia sehingga map-nya kosong, bukan hilang.
+      'device': <String, dynamic>{},
     });
     expect(session.driver.id, 'drv_1');
     expect(session.accessToken, 'access');

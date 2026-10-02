@@ -9,6 +9,14 @@ import 'package:flutter_test/flutter_test.dart';
 /// Keduanya mudah rusak tanpa terlihat — notifikasi yang menunjuk kanal tak dikenal dibuang
 /// Android tanpa galat apa pun.
 void main() {
+  test('ikon kecil notifikasi menunjuk drawable siluet logo brand', () {
+    // Nama resource ini dipakai dua tempat: di sini (notifikasi lokal & inisialisasi plugin)
+    // dan sebagai `com.google.firebase.messaging.default_notification_icon` di
+    // `AndroidManifest.xml` (notifikasi yang digambar FCM). Salah ketik tidak menghasilkan
+    // galat — Android diam-diam jatuh ke ikon launcher — jadi namanya dikunci di uji ini.
+    expect(androidNotificationIcon, '@drawable/ic_notification');
+  });
+
   test('id kanal notifikasi sama dengan yang dikirim server', () {
     // Server menaruh id ini di `android.notification.channel_id`
     // (lihat `DRIVER_OFFER_CHANNEL_ID` / `DRIVER_WALLET_CHANNEL_ID` di

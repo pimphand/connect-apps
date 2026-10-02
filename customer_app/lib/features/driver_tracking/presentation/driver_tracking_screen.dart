@@ -11,6 +11,7 @@ import '../../../core/widgets/widgets.dart';
 import '../../cancellation/presentation/cancellation_sheet.dart';
 import '../../chat/data/chat_data.dart';
 import '../../order/data/order_tracking_data.dart';
+import '../../rating/presentation/rating_card.dart';
 
 /// Layar pelacakan: peta Leaflet + garis rute dari server + ikon motor yang
 /// bergerak di posisi `progress.snapped`.
@@ -176,6 +177,28 @@ class _TrackingBottomCard extends ConsumerWidget {
                           color: AppColors.textSecondary,
                         ),
                       ),
+                      const SizedBox(height: 3),
+                      // Penilaian driver: rata-rata + jumlah. Tidak ada angka bawaan —
+                      // tanpa penilaian, teksnya jujur "Belum ada penilaian".
+                      if (driver.rating == null)
+                        const Text(
+                          'Belum ada penilaian',
+                          style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                        )
+                      else
+                        Row(
+                          children: [
+                            const Icon(Icons.star_rounded, size: 14, color: AppColors.warning),
+                            const SizedBox(width: 3),
+                            Text(
+                              '${formatRating(driver.rating!)} • ${driver.ratingCount} penilaian',
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: AppColors.textSecondary,
+                              ),
+                            ),
+                          ],
+                        ),
                     ],
                   ),
                 ),
@@ -283,12 +306,18 @@ class _TrackingBottomCard extends ConsumerWidget {
 
           const SizedBox(height: AppSpacing.lg),
 
-          if (finished)
+          if (finished) ...[
+            // Penilaian hanya untuk order `completed`, bukan `cancelled` — `isFinished`
+            // mencakup keduanya, jadi syaratnya dipersempit di sini (aturan D6).
+            if (state.status == OrderStatus.completed) ...[
+              RatingCard(orderId: orderId, initialRating: order?.rating),
+              const SizedBox(height: AppSpacing.md),
+            ],
             AppButton(
               label: 'Selesai',
               onPressed: () => context.go(AppRoutes.home),
-            )
-          else
+            ),
+          ] else
             Row(
               children: [
                 Expanded(

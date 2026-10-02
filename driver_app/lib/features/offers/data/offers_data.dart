@@ -17,6 +17,7 @@ class OffersState {
     this.connection = RealtimeConnectionState.idle,
     this.loading = false,
     this.acceptingOrderId,
+    this.decliningOrderId,
     this.errorMessage,
     this.notice,
   });
@@ -29,12 +30,20 @@ class OffersState {
   /// tidak menerima dua order sekaligus hanya karena menekan cepat.
   final String? acceptingOrderId;
 
+  /// Order yang tombol Tolak-nya sedang dikirim — penguncian yang sama seperti [acceptingOrderId].
+  final String? decliningOrderId;
+
   final String? errorMessage;
 
   /// Pesan sekali-tampil (`ORDER_TAKEN`, order hilang, akun belum aktif).
   final String? notice;
 
   bool isAccepting(String orderId) => acceptingOrderId == orderId;
+
+  bool isDeclining(String orderId) => decliningOrderId == orderId;
+
+  /// Ada aksi yang sedang dikirim untuk satu kartu: tombol kartu lain dikunci selama itu.
+  bool get isBusy => acceptingOrderId != null || decliningOrderId != null;
 
   /// Tawaran dengan id ini; `null` kalau kartunya sudah tidak ada (mis. diambil orang lain).
   DriverOffer? byId(String orderId) {
@@ -45,6 +54,15 @@ class OffersState {
   }
 
   bool get isAcceptingAny => acceptingOrderId != null;
+
+  /// Tawaran dengan jendela yang belum lewat; `null` di [DriverOffer.expiresAt] berarti tanpa
+  /// jendela (mis. dari daftar), jadi selalu dianggap masih berlaku.
+  List<DriverOffer> get unexpiredOffers {
+    final now = DateTime.now();
+    return offers
+        .where((offer) => offer.expiresAt == null || offer.expiresAt!.isAfter(now))
+        .toList(growable: false);
+  }
 
   bool get isEmpty => offers.isEmpty && !loading;
 
@@ -85,6 +103,8 @@ class OffersState {
     bool? loading,
     String? acceptingOrderId,
     bool clearAccepting = false,
+    String? decliningOrderId,
+    bool clearDeclining = false,
     String? errorMessage,
     bool clearError = false,
     String? notice,
@@ -97,6 +117,9 @@ class OffersState {
       acceptingOrderId: clearAccepting
           ? null
           : (acceptingOrderId ?? this.acceptingOrderId),
+      decliningOrderId: clearDeclining
+          ? null
+          : (decliningOrderId ?? this.decliningOrderId),
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
       notice: clearNotice ? null : (notice ?? this.notice),
     );
@@ -139,6 +162,13 @@ class OffersController extends StateNotifier<OffersState> {
 
   StreamSubscription<DriverFeedEvent>? _events;
   StreamSubscription<RealtimeConnectionState>? _connection;
+
+  /// Pengingat **lokal** kapan tawaran berjendela habis.
+  ///
+  /// Ini bukan polling ke server: server tetap yang menentukan (alarm + event `order.removed`).
+  /// Jam di sini hanya jaring pengaman tampilan supaya kartu 15 detik benar-benar hilang tepat
+  /// waktu walau event penghapusan terlambat atau terlewat saat kanal sempat putus.
+  Timer? _expiryTimer;
   bool _started = false;
 
   Future<void> start() async {
@@ -166,6 +196,7 @@ class OffersController extends StateNotifier<OffersState> {
       // Daftar server menggantikan isi lokal: ini snapshot, bukan tambahan. Kartu yang
       // sudah diambil orang lain memang harus hilang.
       state = state.copyWith(offers: offers, loading: false, clearError: true);
+      _scheduleExpiry();
     } on ApiException catch (error) {
       if (!mounted) return;
       state = state.copyWith(loading: false, errorMessage: error.message);
@@ -195,6 +226,8 @@ class OffersController extends StateNotifier<OffersState> {
         state = state.copyWith(offers: const []);
         onForcedOffline?.call();
     }
+
+    _scheduleExpiry();
   }
 
   /// Mengambil satu tawaran. `true` = server menerimanya dan order menjadi milik driver.
@@ -208,6 +241,7 @@ class OffersController extends StateNotifier<OffersState> {
       if (!mounted) return false;
 
       state = state.copyWith(offers: _without(offer.id), clearAccepting: true);
+      _scheduleExpiry();
       onAccepted?.call(order.id);
       return true;
     } on ApiException catch (error) {
@@ -224,8 +258,70 @@ class OffersController extends StateNotifier<OffersState> {
         notice: outcome.notice,
         errorMessage: outcome.gone ? null : error.message,
       );
+      _scheduleExpiry();
       return false;
     }
+  }
+
+  /// Menolak satu tawaran. Kartunya langsung hilang — server mencatat penolakan itu supaya
+  /// order yang sama tidak ditawari lagi ke driver ini.
+  Future<void> decline(DriverOffer offer) async {
+    if (!_enabled || state.isBusy) return;
+
+    state = state.copyWith(decliningOrderId: offer.id, clearError: true, clearNotice: true);
+
+    try {
+      await repository!.declineOrder(offer.id);
+      if (!mounted) return;
+
+      state = state.copyWith(offers: _without(offer.id), clearDeclining: true);
+      _scheduleExpiry();
+    } on ApiException catch (error) {
+      if (!mounted) return;
+
+      // Sama seperti Terima: kartu yang sudah tidak bisa diambil harus hilang, bukan
+      // memunculkan pesan yang membuat driver menekan tombol yang sama berulang kali.
+      final outcome = offerDeclineOutcome(error.code);
+
+      state = state.copyWith(
+        offers: outcome.gone ? _without(offer.id) : state.offers,
+        clearDeclining: true,
+        notice: outcome.notice,
+        errorMessage: outcome.gone ? null : error.message,
+      );
+      _scheduleExpiry();
+    }
+  }
+
+  /// Menyetel ulang pengingat ke jendela tawaran terdekat (satu timer, bukan satu per kartu).
+  void _scheduleExpiry() {
+    _expiryTimer?.cancel();
+    _expiryTimer = null;
+
+    DateTime? soonest;
+    for (final offer in state.offers) {
+      final at = offer.expiresAt;
+      if (at == null) continue;
+      if (soonest == null || at.isBefore(soonest)) soonest = at;
+    }
+
+    if (soonest == null) return;
+
+    final delay = soonest.difference(DateTime.now());
+    // Jendela yang sudah lewat dibersihkan segera (delay nol), bukan menunggu timer negatif.
+    _expiryTimer = Timer(delay.isNegative ? Duration.zero : delay, _dropExpired);
+  }
+
+  /// Membuang kartu yang jendelanya sudah lewat, lalu menjadwalkan jendela berikutnya.
+  void _dropExpired() {
+    if (!mounted) return;
+
+    final next = state.unexpiredOffers;
+    if (next.length != state.offers.length) {
+      state = state.copyWith(offers: List.unmodifiable(next));
+    }
+
+    _scheduleExpiry();
   }
 
   void dismissNotice() {
@@ -253,6 +349,7 @@ class OffersController extends StateNotifier<OffersState> {
   void dispose() {
     _events?.cancel();
     _connection?.cancel();
+    _expiryTimer?.cancel();
     super.dispose();
   }
 }
@@ -268,6 +365,26 @@ class OfferAcceptOutcome {
   final bool gone;
 
   final String? notice;
+}
+
+/// Satu-satunya tempat kode galat `decline` diterjemahkan menjadi perilaku kartu.
+///
+/// Menolak order yang sudah tidak ada/sudah diambil bukan kesalahan pengguna: kartunya hilang
+/// tanpa pesan merah. Akun belum aktif tetap mempertahankan kartu (ordernya masih ada).
+OfferAcceptOutcome offerDeclineOutcome(String? code) {
+  switch (code) {
+    case 'NOT_FOUND':
+      return const OfferAcceptOutcome(gone: true, notice: 'Order itu sudah tidak ada.');
+    case 'ORDER_INVALID_STATUS':
+      return const OfferAcceptOutcome(gone: true, notice: 'Order itu sudah tidak bisa diambil.');
+    case 'DRIVER_NOT_ACTIVE':
+      return const OfferAcceptOutcome(
+        gone: false,
+        notice: 'Akunmu belum aktif sehingga belum bisa menolak order.',
+      );
+    default:
+      return const OfferAcceptOutcome(gone: false);
+  }
 }
 
 /// Satu-satunya tempat kode galat `accept` diterjemahkan menjadi perilaku kartu.

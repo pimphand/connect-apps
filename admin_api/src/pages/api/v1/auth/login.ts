@@ -1,7 +1,7 @@
 import type { APIRoute } from 'astro';
 
 import { ok } from '@/lib/http/envelope';
-import { getClientIp } from '@/lib/http/request';
+import { getClientIp, getUserAgent } from '@/lib/http/request';
 import { parseWithSchema, readJsonBody } from '@/lib/http/validate';
 import { customerLoginSchema } from '@/schemas/auth';
 import { loginCustomer } from '@/server/auth.service';
@@ -16,6 +16,8 @@ export const POST: APIRoute = async ({ request }) => {
     email: input.email,
     password: input.password,
     ip: getClientIp(request),
+    userAgent: getUserAgent(request),
+    device: input.device,
   });
 
   return ok(session);

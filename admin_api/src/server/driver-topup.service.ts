@@ -1,4 +1,4 @@
-import { and, desc, eq, type SQL } from 'drizzle-orm';
+import { and, desc, eq, gt, isNull, or, sql, type SQL } from 'drizzle-orm';
 
 import { db } from '@/db/client';
 import { drivers, driverTopupIntents, driverWallets } from '@/db/schema';
@@ -323,6 +323,28 @@ export async function settleDriverTopUpFromNotification(input: {
   });
 
   return { outcome: 'credited', balance: creditedBalance };
+}
+
+/**
+ * Jumlah niat top up yang masih menunggu pembayaran. Dipakai penanda sidebar supaya staf
+ * melihat antrean yang butuh tindakan tanpa membuka halaman.
+ *
+ * Baris yang sudah lewat `expires_at` sengaja **tidak** dihitung: di UI statusnya tampil
+ * "Kedaluwarsa", jadi menghitungnya di sidebar membuat angkanya tidak cocok dengan daftar.
+ * Batasnya sama dengan `toDriverTopUpIntentDTO` (kedaluwarsa saat `expires_at <= now`).
+ */
+export async function countPendingDriverTopUps(now: Date = new Date()): Promise<number> {
+  const [row] = await db
+    .select({ total: sql<number>`COUNT(*)::int` })
+    .from(driverTopupIntents)
+    .where(
+      and(
+        eq(driverTopupIntents.status, 'pending'),
+        or(isNull(driverTopupIntents.expiresAt), gt(driverTopupIntents.expiresAt, now)),
+      ),
+    );
+
+  return row?.total ?? 0;
 }
 
 /** Daftar niat top up untuk dashboard staf, terbaru dulu. */

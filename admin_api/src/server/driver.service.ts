@@ -24,6 +24,7 @@ import {
 import { toDriverDTO, toDriverDocumentDTO, type DriverDetailDTO, type DriverDTO, type DriverRow } from './dto';
 import { getDriverBalance } from './driver-wallet.service';
 import { cursorCondition } from './paging';
+import { getDriverRatingSummaries, getDriverRatingSummary } from './rating.service';
 import { buildDriverLocationEvent } from './route.service';
 
 const REQUIRED_DOCUMENTS: readonly ('ktp' | 'sim' | 'stnk')[] = ['ktp', 'sim', 'stnk'];
@@ -64,8 +65,11 @@ export async function listDrivers(
     limit,
   );
 
+  // Satu query agregat untuk seluruh halaman (bukan satu per driver).
+  const ratings = await getDriverRatingSummaries(page.items.map((entry) => entry.row.id));
+
   return {
-    items: page.items.map((entry) => toDriverDTO(entry.row)),
+    items: page.items.map((entry) => toDriverDTO(entry.row, ratings.get(entry.row.id))),
     hasMore: page.hasMore,
     nextCursor: page.nextCursor,
   };
@@ -105,10 +109,11 @@ export async function getDriverDetail(
       .where(eq(driverDevices.driverId, driverId)),
   ]);
 
+  const rating = await getDriverRatingSummary(driverId);
   const counts = stats[0];
 
   return {
-    ...toDriverDTO(driver),
+    ...toDriverDTO(driver, rating),
     location:
       driver.lastLat !== null && driver.lastLng !== null
         ? { lat: driver.lastLat, lng: driver.lastLng }

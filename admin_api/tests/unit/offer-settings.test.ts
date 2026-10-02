@@ -16,7 +16,12 @@ vi.mock('@/server/audit.service', () => ({ recordAudit }));
 
 import { enqueueDbResults, resetFakeDb } from './support/fake-db';
 
-import { getOfferRadiusMeters, setOfferRadiusMeters } from '@/server/settings.service';
+import {
+  getOfferRadiusMeters,
+  getOfferWindowSeconds,
+  setOfferRadiusMeters,
+  setOfferWindowSeconds,
+} from '@/server/settings.service';
 import { DRIVER_OFFER_RADIUS_METERS } from '@/types/orders';
 
 describe('getOfferRadiusMeters', () => {
@@ -34,6 +39,57 @@ describe('getOfferRadiusMeters', () => {
   it('jatuh ke konstanta bawaan saat pengaturan tidak terbaca', async () => {
     // Tanpa hasil: barisan query melempar saat destructuring, dan itu harus ditelan.
     expect(await getOfferRadiusMeters()).toBe(DRIVER_OFFER_RADIUS_METERS);
+  });
+});
+
+describe('getOfferWindowSeconds', () => {
+  beforeEach(() => {
+    resetFakeDb();
+    recordAudit.mockClear();
+  });
+
+  it('membaca nilai dari pengaturan', async () => {
+    enqueueDbResults([{ windowSeconds: 30 }]);
+
+    expect(await getOfferWindowSeconds()).toBe(30);
+  });
+
+  it('jatuh ke bawaan saat pengaturan tidak terbaca', async () => {
+    // Tanpa hasil: barisan query melempar saat destructuring, dan itu harus ditelan.
+    expect(await getOfferWindowSeconds()).toBe(15);
+  });
+});
+
+describe('setOfferWindowSeconds', () => {
+  beforeEach(() => {
+    resetFakeDb();
+    recordAudit.mockClear();
+  });
+
+  it('menolak nilai di luar batas sebelum menyentuh basis data', async () => {
+    const error = await setOfferWindowSeconds({ seconds: 4, actorId: 'stf_1' }).catch((e) => e);
+
+    expect(error).toMatchObject({ code: 'OFFER_WINDOW_INVALID', status: 422 });
+    expect(recordAudit).not.toHaveBeenCalled();
+  });
+
+  it('menyimpan nilai dan mencatat audit nilai lama → baru', async () => {
+    enqueueDbResults([{ radiusMeters: 5_000, windowSeconds: 15 }], [{ windowSeconds: 30 }]);
+
+    const result = await setOfferWindowSeconds({ seconds: 30, actorId: 'stf_1', ip: '10.0.0.1' });
+
+    expect(result).toEqual({ before: 15, after: 30 });
+    expect(recordAudit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        staffUserId: 'stf_1',
+        action: 'settings.update',
+        entityType: 'offer_settings',
+        entityId: 'default',
+        before: { window_seconds: 15 },
+        after: { window_seconds: 30 },
+        ip: '10.0.0.1',
+      }),
+    );
   });
 });
 

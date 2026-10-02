@@ -20,6 +20,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:connect/app/config/app_config.dart';
+import 'package:connect/core/device/device_info_service.dart';
 import 'package:connect/core/network/api_client.dart';
 import 'package:connect/core/network/token_store.dart';
 import 'package:connect/core/realtime/realtime_service.dart';
@@ -53,6 +54,7 @@ void main() {
     test('kanal order tersambung dan menerima `ready` dengan klien aplikasi', () async {
       final session = await HttpAuthRepository(
         client,
+        DeviceInfoService(),
       ).login(email: 'ayu@example.com', password: 'Connect#2026');
 
       await client.tokenStore.save(

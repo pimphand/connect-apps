@@ -15,9 +15,28 @@ export const registerCustomerSchema = z.object({
   password: passwordSchema,
 });
 
+/**
+ * Metadata perangkat yang dikirim aplikasi saat login, untuk audit.
+ *
+ * Semua field opsional: server menyimpan apa yang ada. Klien lama (atau web yang tidak
+ * bisa membaca model perangkat) tetap bisa masuk tanpa mengirim apa pun.
+ */
+export const loginDeviceSchema = z
+  .object({
+    platform: z.string().trim().max(40),
+    brand: z.string().trim().max(80),
+    model: z.string().trim().max(120),
+    os_name: z.string().trim().max(60),
+    os_version: z.string().trim().max(60),
+    app_version: z.string().trim().max(40),
+    cpu_cores: z.coerce.number().int().min(1).max(64),
+  })
+  .partial();
+
 export const customerLoginSchema = z.object({
   email: z.string().trim().toLowerCase().email('Format email tidak valid.'),
   password: z.string().min(1, 'Kata sandi wajib diisi.'),
+  device: loginDeviceSchema.optional(),
 });
 
 /** Login aplikasi driver: telepon + password. */
@@ -27,6 +46,7 @@ export const driverLoginSchema = z.object({
     .trim()
     .regex(/^(\+62|62|0)8[1-9][0-9]{6,11}$/, 'Nomor telepon Indonesia tidak valid.'),
   password: z.string().min(1, 'Kata sandi wajib diisi.'),
+  device: loginDeviceSchema.optional(),
 });
 
 /**
@@ -77,3 +97,4 @@ export const createStaffSchema = z.object({
 
 export type RegisterCustomerBody = z.infer<typeof registerCustomerSchema>;
 export type RegisterDriverBody = z.infer<typeof registerDriverSchema>;
+export type LoginDeviceBody = z.infer<typeof loginDeviceSchema>;

@@ -2,11 +2,12 @@
 import ErrorState from '@/components/dashboard/ErrorState.astro';
 import FlashMessage from '@/components/dashboard/FlashMessage.astro';
 import PageHeader from '@/components/dashboard/PageHeader.astro';
+import StatusBadge from '@/components/dashboard/StatusBadge.vue';
 import DashboardLayout from '@/layouts/DashboardLayout.astro';
 import { assertPermission, hasPermission } from '@/lib/auth/rbac';
 import { formatAppDateTime, formatAppRelative } from '@/lib/datetime';
 import { isAppError } from '@/lib/http/errors';
-import { DRIVER_STATUS_LABELS } from '@/lib/order-status';
+import { DRIVER_STATUS_LABELS, DRIVER_STATUS_TONES, SERVICE_TYPE_LABELS } from '@/lib/order-status';
 import { getDriverDetail } from '@/server/driver.service';
 
 export const prerender = false;
@@ -127,12 +128,18 @@ const canReadTopUps = hasPermission(staff.role, 'topup:read');
         <section class="grid gap-4 rounded-lg border bg-card p-4 sm:grid-cols-2 xl:grid-cols-4">
           <div>
             <p class="text-xs text-muted-foreground">Status</p>
-            <p class="text-sm font-medium">{DRIVER_STATUS_LABELS[driver.status] ?? driver.status}</p>
+            <div class="mt-1">
+              <StatusBadge
+                label={DRIVER_STATUS_LABELS[driver.status] ?? driver.status}
+                tone={DRIVER_STATUS_TONES[driver.status] ?? 'muted'}
+              />
+            </div>
           </div>
           <div>
             <p class="text-xs text-muted-foreground">Kendaraan</p>
             <p class="text-sm">
-              {driver.vehicle_type} · {driver.plate_number}
+              {SERVICE_TYPE_LABELS[driver.vehicle_type] ?? driver.vehicle_type} ·{' '}
+              {driver.plate_number}
             </p>
           </div>
           <div>

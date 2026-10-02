@@ -114,7 +114,7 @@ untuk pemetaan kode di klien.
 
 ## 4. Butir 7 — Radius dapat diatur dari dashboard (satuan km) (P1) — ✅ selesai 1 Okt 2026
 
-Diimplementasikan sebagai tabel `offer_settings` (migrasi `drizzle/0008_clammy_invisible_woman.sql`,
+Diimplementasikan sebagai tabel `offer_settings` (migrasi `drizzle/0008_offer_settings.sql`,
 baris bawaan `INSERT … ON CONFLICT DO NOTHING`), service `src/server/settings.service.ts`
 (`getOfferRadiusMeters`, `getOfferRadiusSetting`, `setOfferRadiusMeters`), izin `settings:read`
 (admin+ops) & `settings:update` (admin), endpoint `POST /api/dashboard/settings/radius`, dan

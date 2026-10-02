@@ -99,7 +99,7 @@ sendirinya:
 
 ```bash
 # 1. terapkan tabel niat top up
-cd admin_api && bun run db:migrate           # drizzle/0006_sturdy_firebrand.sql
+cd admin_api && bun run db:migrate           # drizzle/0006_driver_topup_intents.sql
 
 # 2. pasang kunci Midtrans (sandbox dulu)
 bunx wrangler secret put MIDTRANS_SERVER_KEY

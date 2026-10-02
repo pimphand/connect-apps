@@ -42,7 +42,7 @@ Leg otomatis dipilih dari status order (`routeLegForStatus` di `src/server/route
 | `driver_assigned`, `driver_arriving`, `driver_arrived` | `pickup` | driver sedang di jalan menuju penumpang |
 | `trip_started`, `completed`, `cancelled` | `trip` | rute menuju titik akhir |
 
-Penyimpanan: dua kolom JSONB di `orders` (migration `drizzle/0002_modern_lake.sql`):
+Penyimpanan: dua kolom JSONB di `orders` (migration `drizzle/0002_orders_route_snapshots.sql`):
 
 ```jsonc
 // orders.pickup_route / orders.drop_route

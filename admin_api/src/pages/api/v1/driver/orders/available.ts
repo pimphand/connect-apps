@@ -4,6 +4,7 @@ import { requireDriverRequest } from '@/lib/auth/jwt';
 import { okList } from '@/lib/http/envelope';
 import { conflict } from '@/lib/http/errors';
 import { parseWithSchema, readSearchParams } from '@/lib/http/validate';
+import { resolveOfferPosition } from '@/lib/offer-radius';
 import { driverAvailableOrdersQuerySchema } from '@/schemas/drivers';
 import { getDriverById } from '@/server/driver.service';
 import { listAvailableOrdersForDriver } from '@/server/order.service';
@@ -38,9 +39,18 @@ export const GET: APIRoute = async ({ request, url }) => {
   // memakai pengaturan dashboard yang sedang berlaku.
   const radiusMeters = input.radius_meters ?? (await getOfferRadiusMeters());
 
+  // Aplikasi driver tidak mengirim koordinat; pakai posisi tersimpan supaya daftar tidak
+  // selalu kosong (lihat `resolveOfferPosition`).
+  const position = resolveOfferPosition(
+    { lat: input.lat, lng: input.lng },
+    { lat: profile.lastLat, lng: profile.lastLng },
+  );
+
   const page = await listAvailableOrdersForDriver({
-    lat: input.lat,
-    lng: input.lng,
+    // Order yang sudah pernah ditawari ke driver ini tidak muncul lagi di daftar.
+    driverId: driver.driverId,
+    lat: position.lat,
+    lng: position.lng,
     radiusMeters,
     limit: input.limit,
   });

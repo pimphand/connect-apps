@@ -2,6 +2,7 @@ import {
   boolean,
   doublePrecision,
   index,
+  integer,
   pgEnum,
   pgTable,
   text,
@@ -40,6 +41,15 @@ export const drivers = pgTable(
     lastLat: doublePrecision('last_lat'),
     lastLng: doublePrecision('last_lng'),
     lastSeenAt: timestamp('last_seen_at', { withTimezone: true }),
+    /**
+     * Skor perilaku 0–100 dalam **persepuluh** (1000 = 100,0; lihat docs/phase3_rating.md
+     * §15.2). Bilangan bulat ×10 supaya penalti 0,5 tetap bulat dan peringkat deterministik.
+     */
+    scoreX10: integer('score_x10').notNull().default(1_000),
+    /** Kapan driver terakhir ditawari order — dipakai untuk rotasi yang adil. */
+    lastOfferedAt: timestamp('last_offered_at', { withTimezone: true }),
+    offersReceived: integer('offers_received').notNull().default(0),
+    offersAccepted: integer('offers_accepted').notNull().default(0),
     deletedAt: timestamp('deleted_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),

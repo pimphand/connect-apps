@@ -18,6 +18,7 @@ import {
   SidebarGroup,
   SidebarGroupLabel,
   SidebarMenu,
+  SidebarMenuBadge,
   SidebarMenuButton,
   SidebarMenuItem,
 } from '@/components/ui/sidebar';
@@ -56,12 +57,20 @@ const groups = computed(() => {
     <SidebarGroupLabel>{{ group.label }}</SidebarGroupLabel>
     <SidebarMenu>
       <SidebarMenuItem v-for="item in group.groupItems" :key="item.url">
-        <SidebarMenuButton as-child :is-active="item.active" :tooltip="item.title">
+        <SidebarMenuButton
+          as-child
+          :is-active="item.active"
+          :tooltip="item.badge ? `${item.title} (${item.badge})` : item.title"
+        >
           <a :href="item.url">
             <component :is="ICONS[item.icon]" />
             <span>{{ item.title }}</span>
           </a>
         </SidebarMenuButton>
+        <!-- Nada warning = sama artinya dengan badge status: ada yang menunggu tindakan. -->
+        <SidebarMenuBadge v-if="item.badge" class="bg-warning text-warning-foreground">
+          {{ item.badge }}
+        </SidebarMenuBadge>
       </SidebarMenuItem>
     </SidebarMenu>
   </SidebarGroup>

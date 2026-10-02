@@ -119,6 +119,19 @@ export const DRIVER_OFFER_RADIUS_METERS = 10_000;
 export const DRIVER_OFFER_RADIUS_MIN_METERS = 1_000;
 export const DRIVER_OFFER_RADIUS_MAX_METERS = 20_000;
 
+/**
+ * Lama jendela tawaran (detik) yang boleh disimpan lewat dashboard — berapa lama driver punya
+ * waktu menerima order sebelum tawaran itu kedaluwarsa. Nilai efektifnya dibaca dari
+ * `offer_settings.offer_window_seconds`; konstanta bawaan ada di
+ * `server/settings.service.ts` (`DEFAULT_OFFER_ALLOCATION.window_seconds`).
+ *
+ * Batas bawah 5 detik menjaga tawaran tetap terbaca driver sebelum hilang; batas atas 120 detik
+ * menjaga gelombang tawaran tidak menggantung terlalu lama sehingga penumpang menunggu tanpa
+ * kabar.
+ */
+export const DRIVER_OFFER_WINDOW_MIN_SECONDS = 5;
+export const DRIVER_OFFER_WINDOW_MAX_SECONDS = 120;
+
 /** Order bisa diambil driver: belum ada driver dan statusnya masih menunggu. */
 export function isAvailableOrder(status: OrderStatus, driverId: string | null): boolean {
   return driverId === null && AVAILABLE_ORDER_STATUSES.includes(status);

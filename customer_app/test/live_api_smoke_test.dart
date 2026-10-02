@@ -17,6 +17,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:connect/app/config/app_config.dart';
+import 'package:connect/core/device/device_info_service.dart';
 import 'package:connect/core/models/api_models.dart';
 import 'package:connect/core/models/models.dart';
 import 'package:connect/core/network/api_client.dart';
@@ -50,7 +51,7 @@ void main() {
         tokenStore: TokenStore(const FlutterSecureStorage(), persist: false),
       );
 
-      auth = HttpAuthRepository(client);
+      auth = HttpAuthRepository(client, DeviceInfoService());
       booking = HttpBookingRepository(client);
     });
 

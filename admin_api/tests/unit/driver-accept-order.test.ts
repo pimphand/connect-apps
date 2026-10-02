@@ -12,6 +12,7 @@ vi.mock('@/db/client', async () => {
 
 vi.mock('@/realtime/publish', () => ({
   publishOrderEvent: vi.fn(async () => undefined),
+  clearOrderOfferDeadline: vi.fn(async () => undefined),
 }));
 
 vi.mock('@/server/request-feed.service', () => ({
@@ -89,7 +90,12 @@ function joinedRow(): Record<string, unknown> {
   };
 }
 
-/** Urutan query pada jalur sukses: driver → order → pengaturan → update → insert → detail → timeline → notes. */
+/**
+ * Urutan query pada jalur sukses:
+ * driver → order → pengaturan radius → update order → insert event →
+ * pencatatan tawaran (pengaturan alokasi + 3 update) → detail → timeline → notes →
+ * penilaian order → penilaian driver.
+ */
 function enqueueAcceptSuccess(options: { radiusMeters?: number } = {}): void {
   enqueueDbResults(
     [driverRow()],
@@ -97,7 +103,15 @@ function enqueueAcceptSuccess(options: { radiusMeters?: number } = {}): void {
     [{ radiusMeters: options.radiusMeters ?? 5_000 }],
     [{ id: 'ord_1' }],
     undefined,
+    // recordOfferAccepted: pengaturan alokasi, lalu update order_offers (accepted),
+    // update order_offers (superseded), dan update skor driver.
+    undefined,
+    undefined,
+    undefined,
+    undefined,
     [joinedRow()],
+    [],
+    [],
     [],
     [],
   );

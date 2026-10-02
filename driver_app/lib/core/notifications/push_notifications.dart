@@ -25,6 +25,15 @@ const driverOfferChannelName = 'Tawaran order';
 const driverWalletChannelId = 'connect_wallet';
 const driverWalletChannelName = 'Dompet & saldo';
 
+/// Ikon kecil notifikasi Android (lihat `android/app/src/main/res/drawable/ic_notification.png`).
+///
+/// Android hanya memakai **kanal alpha** ikon ini: gambar berwarna digambar ulang sebagai
+/// bulatan putih, jadi berkasnya sengaja berupa siluet putih dari simbol logo brand. Nama
+/// resource yang sama juga didaftarkan sebagai `com.google.firebase.messaging.default_notification_icon`
+/// di `AndroidManifest.xml` — notifikasi yang digambar FCM sendiri (aplikasi di latar belakang
+/// atau mati) memakai ikon yang sama, bukan ikon launcher bawaan.
+const androidNotificationIcon = '@drawable/ic_notification';
+
 /// Tujuan navigasi saat notifikasi diketuk; `null` bila payload bukan tipe yang dikenal.
 ///
 /// Fungsi murni supaya bisa diuji tanpa Firebase: penentu perilaku ketukan adalah `data.type`
@@ -95,7 +104,7 @@ class PushNotifications implements DeviceTokenSource {
     try {
       await _local.initialize(
         settings: const InitializationSettings(
-          android: AndroidInitializationSettings('@mipmap/ic_launcher'),
+          android: AndroidInitializationSettings(androidNotificationIcon),
           iOS: DarwinInitializationSettings(),
         ),
         onDidReceiveNotificationResponse: (_) => openFromNotification(null),

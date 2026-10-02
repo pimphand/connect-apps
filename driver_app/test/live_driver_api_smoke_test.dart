@@ -1,3 +1,4 @@
+import 'package:connect_driver/core/device/device_info_service.dart';
 import 'package:connect_driver/core/network/api_client.dart';
 import 'package:connect_driver/core/network/api_exception.dart';
 import 'package:connect_driver/core/network/token_store.dart';
@@ -59,6 +60,7 @@ void main() {
         dio,
         tokenStore: TokenStore(const FlutterSecureStorage(), persist: false),
       ),
+      DeviceInfoService(),
     );
   });
 

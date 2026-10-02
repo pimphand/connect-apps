@@ -12,11 +12,14 @@
     "binding": "ASSETS"
   },
   "observability": { "enabled": true },
+  // Cron Trigger: penjadwal alokasi order (tandai tawaran kedaluwarsa + penalti, tawarkan
+  // gelombang berikutnya, pulihkan skor). Dijalankan setiap menit.
+  "triggers": { "crons": ["* * * * *"] },
   // Variabel non-rahasia. Rahasia (JWT_SECRET, ...) via `wrangler secret put`.
   "vars": {
     "PUBLIC_APP_NAME": "Connect",
     "PUBLIC_TZ": "Asia/Jakarta",
-    "DEFAULT_CITY": "BANDUNG",
+    "DEFAULT_CITY": "Bandung",
     "JWT_ISSUER": "connect-api",
     "SESSION_COOKIE_NAME": "connect_admin_session",
     "SESSION_TTL_HOURS": "12",

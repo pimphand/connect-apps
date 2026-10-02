@@ -110,6 +110,9 @@ abstract class ApiDriverSummary with _$ApiDriverSummary {
     @Default('') String plateNumber,
     @Default('offline') String status,
     @Default(false) bool isOnline,
+    /// Rata-rata penilaian; `null` = belum ada penilaian. Diformat lewat `formatRating`.
+    double? rating,
+    @Default(0) int ratingCount,
   }) = _ApiDriverSummary;
 
   factory ApiDriverSummary.fromJson(Map<String, dynamic> json) => _$ApiDriverSummaryFromJson(json);
@@ -138,6 +141,22 @@ abstract class ApiOrderEvent with _$ApiOrderEvent {
   factory ApiOrderEvent.fromJson(Map<String, dynamic> json) => _$ApiOrderEventFromJson(json);
 }
 
+/// Penilaian penumpang untuk satu order (`docs/phase3_rating.md`).
+///
+/// `stars` selalu 1–5; `comment` opsional. Satu order hanya punya satu penilaian, jadi objek
+/// ini hadir atau tidak — bukan daftar.
+@freezed
+abstract class ApiOrderRating with _$ApiOrderRating {
+  const factory ApiOrderRating({
+    required String orderId,
+    required int stars,
+    String? comment,
+    DateTime? createdAt,
+  }) = _ApiOrderRating;
+
+  factory ApiOrderRating.fromJson(Map<String, dynamic> json) => _$ApiOrderRatingFromJson(json);
+}
+
 @freezed
 abstract class ApiOrder with _$ApiOrder {
   const factory ApiOrder({
@@ -155,6 +174,8 @@ abstract class ApiOrder with _$ApiOrder {
     @Default(0) int total,
     String? voucherCode,
     @Default('cash') String paymentMethod,
+    /// Penilaian penumpang untuk order ini; `null` = belum dinilai.
+    ApiOrderRating? rating,
     ApiCancelInfo? cancel,
     @OrderStatusConverter() @Default([]) List<OrderStatus> allowedNextStatuses,
     @Default(false) bool canCancel,

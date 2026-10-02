@@ -14,6 +14,7 @@ class AppTextField extends StatelessWidget {
     this.keyboardType,
     this.readOnly = false,
     this.onTap,
+    this.maxLength,
   });
 
   final TextEditingController? controller;
@@ -27,6 +28,7 @@ class AppTextField extends StatelessWidget {
   final TextInputType? keyboardType;
   final bool readOnly;
   final VoidCallback? onTap;
+  final int? maxLength;
 
   @override
   Widget build(BuildContext context) {
@@ -37,6 +39,7 @@ class AppTextField extends StatelessWidget {
       keyboardType: keyboardType,
       readOnly: readOnly,
       onTap: onTap,
+      maxLength: maxLength,
       decoration: InputDecoration(
         hintText: hintText,
         labelText: labelText,

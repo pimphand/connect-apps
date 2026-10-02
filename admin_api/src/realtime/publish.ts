@@ -13,6 +13,10 @@ export interface OrderChannelStub {
   fetch(request: Request): Promise<Response>;
   broadcast(event: ChannelEvent): Promise<number>;
   stats(): Promise<{ sockets: number; roles: string[] }>;
+  /** Menyetel alarm pengingat gelombang tawaran order ini pada `atMs` (epoch milidetik). */
+  scheduleOfferDeadline(atMs: number): Promise<void>;
+  /** Membatalkan alarm tawaran (order sudah diambil/dibatalkan). */
+  clearOfferDeadline(): Promise<void>;
 }
 
 /** Bentuk minimal binding DO — cukup untuk `idFromName` + `get`. */
@@ -88,6 +92,47 @@ export async function publishDriverOffersEvent(
   event: ChannelFeedEvent,
 ): Promise<void> {
   await publishToChannel(driverOffersChannelKey(driverId), event);
+}
+
+/**
+ * Menyetel alarm DO order supaya gelombang tawaran berikutnya dijalankan tepat saat jendela
+ * sekarang habis (mis. 15 detik). Cron Cloudflare minimumnya satu menit, jadi tanpa alarm ini
+ * pengalihan order ke driver lain baru terjadi hingga satu menit terlambat.
+ *
+ * Best-effort seperti siaran lain: kegagalan menyetel alarm tidak boleh menggagalkan pembuatan
+ * order — cron tetap menjadi jaring pengaman.
+ */
+export async function scheduleOrderOfferDeadline(orderId: string, atMs: number): Promise<void> {
+  const namespace = await channelNamespace();
+  if (!namespace) return;
+
+  try {
+    await namespace.get(namespace.idFromName(orderId)).scheduleOfferDeadline(atMs);
+  } catch (error) {
+    logger.warn('offer_alarm_schedule_failed', {
+      order_id: orderId,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+}
+
+/**
+ * Membatalkan alarm tawaran sebuah order. Dipanggil begitu order punya driver atau dibatalkan,
+ * supaya tidak ada bangun-tidur DO yang tidak perlu (handler alarm juga sudah memeriksa
+ * kelayakan order, jadi ini murni penghematan).
+ */
+export async function clearOrderOfferDeadline(orderId: string): Promise<void> {
+  const namespace = await channelNamespace();
+  if (!namespace) return;
+
+  try {
+    await namespace.get(namespace.idFromName(orderId)).clearOfferDeadline();
+  } catch (error) {
+    logger.warn('offer_alarm_clear_failed', {
+      order_id: orderId,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
 }
 
 /** Jumlah socket aktif untuk satu kanal — dipakai skrip pengecekan/ops. */

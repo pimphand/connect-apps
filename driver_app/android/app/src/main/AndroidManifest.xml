@@ -24,6 +24,16 @@
         android:label="Connect Driver"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
+
+        <!-- Ikon kecil notifikasi yang digambar FCM sendiri saat aplikasi di latar belakang/mati.
+             Isinya siluet putih dari simbol logo brand: Android hanya memakai kanal alpha-nya,
+             jadi ikon berwarna akan tampil sebagai bulatan putih kosong.
+             Nama resource ini harus sama dengan `androidNotificationIcon` di
+             `lib/core/notifications/push_notifications.dart`. -->
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_icon"
+            android:resource="@drawable/ic_notification" />
+
         <activity
             android:name=".MainActivity"
             android:exported="true"

@@ -6,6 +6,7 @@
 
 import 'dart:async';
 
+import 'package:connect_driver/core/device/device_info_service.dart';
 import 'package:connect_driver/core/network/api_client.dart';
 import 'package:connect_driver/core/network/token_store.dart';
 import 'package:connect_driver/core/notifications/device_registrar.dart';
@@ -59,6 +60,7 @@ void main() {
           persist: false,
         ),
       ),
+      DeviceInfoService(),
     );
   }
 

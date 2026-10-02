@@ -20,6 +20,13 @@ RouteLeg routeLegForStatus(OrderStatus status) => switch (status) {
   OrderStatus.tripStarted || OrderStatus.completed || OrderStatus.cancelled => RouteLeg.trip,
 };
 
+/// Status order yang masih berlangsung — cerminan `ACTIVE_ORDER_STATUSES` di backend
+/// (`admin_api/src/server/order.service.ts`). Order aktif tidak bisa ditinggalkan begitu
+/// saja: server menolak order baru dengan `ACTIVE_ORDER_EXISTS` sampai order ini selesai
+/// atau dibatalkan.
+bool isOngoingStatus(OrderStatus status) =>
+    status != OrderStatus.completed && status != OrderStatus.cancelled;
+
 /// Status yang boleh dibatalkan penumpang **sendiri** — cerminan `CANCELLABLE_STATUSES`
 /// di backend (`admin_api/src/types/orders.ts`).
 ///
@@ -93,8 +100,7 @@ class OrderTrackingState {
 
   ApiDriverSummary? get driver => tracking?.driver ?? order?.driver;
 
-  bool get isFinished =>
-      status == OrderStatus.completed || status == OrderStatus.cancelled;
+  bool get isFinished => !isOngoingStatus(status);
 
   /// Boleh dibatalkan penumpang **sekarang**: kata server (`can_cancel`) digabung status
   /// terbaru, karena flag itu tidak ikut berubah saat status datang dari kanal.
@@ -355,4 +361,20 @@ final orderTrackingProvider = StateNotifierProvider.autoDispose
 /// Detail order untuk layar riwayat/detail (`GET /order/{id}`).
 final orderDetailProvider = FutureProvider.autoDispose.family<ApiOrder, String>((ref, orderId) {
   return ref.watch(bookingRepositoryProvider).getOrder(orderId);
+});
+
+/// Order penumpang yang masih berlangsung, kalau ada.
+///
+/// Server hanya mengizinkan **satu** order aktif per penumpang, dan order itu selalu yang
+/// terbaru — order baru ditolak dengan `ACTIVE_ORDER_EXISTS` selama yang lama belum
+/// selesai. Jadi halaman pertama riwayat sudah memuatnya; pemindaian tetap dilakukan
+/// supaya layar tidak bergantung pada urutan halaman yang bisa berubah.
+final activeOrderProvider = FutureProvider.autoDispose<ApiOrder?>((ref) async {
+  final page = await ref.watch(bookingRepositoryProvider).getOrderHistory(limit: 20);
+
+  for (final order in page.items) {
+    if (isOngoingStatus(order.status)) return order;
+  }
+
+  return null;
 });

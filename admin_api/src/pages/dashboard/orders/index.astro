@@ -7,10 +7,10 @@ import PageHeader from '@/components/dashboard/PageHeader.astro';
 import OrderStatusBadge from '@/components/orders/OrderStatusBadge.vue';
 import DashboardLayout from '@/layouts/DashboardLayout.astro';
 import { assertPermission } from '@/lib/auth/rbac';
-import { formatAppDateTime } from '@/lib/datetime';
 import { isAppError } from '@/lib/http/errors';
 import { formatRupiah } from '@/lib/money';
 import { PAYMENT_METHOD_LABELS, SERVICE_TYPE_LABELS, orderStatusLabel } from '@/lib/order-status';
+import { formatDateTimeInZone, timeZoneForCoordinates } from '@/lib/timezone';
 import { orderListQuerySchema } from '@/schemas/orders';
 import { listOrders } from '@/server/order.service';
 import { ORDER_STATUSES, PAYMENT_METHODS, SERVICE_TYPES } from '@/types/orders';
@@ -192,7 +192,12 @@ function buildPageHref(cursor: string | null): string {
                     {(order.distance_meters / 1000).toFixed(1)} km
                   </td>
                   <td class="px-3 py-2 text-right tabular-nums">{formatRupiah(order.total)}</td>
-                  <td class="px-3 py-2 text-muted-foreground">{formatAppDateTime(new Date(order.created_at))}</td>
+                  <td class="px-3 py-2 text-muted-foreground">
+                    {formatDateTimeInZone(
+                      new Date(order.created_at),
+                      timeZoneForCoordinates(order.pickup.lat, order.pickup.lng),
+                    )}
+                  </td>
                   <td class="px-3 py-2">
                     <DetailLink
                       href={`/dashboard/orders/${order.id}`}

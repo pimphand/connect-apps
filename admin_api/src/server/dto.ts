@@ -7,6 +7,7 @@ import type {
   orderEvents,
   orderMessages,
   orderNotes,
+  orderRatings,
   orders,
   payments,
   staffUsers,
@@ -38,6 +39,7 @@ export type PaymentRow = InferSelectModel<typeof payments>;
 export type VoucherRow = InferSelectModel<typeof vouchers>;
 export type AuditLogRow = InferSelectModel<typeof auditLogs>;
 export type WalletLedgerRow = InferSelectModel<typeof walletLedger>;
+export type OrderRatingRow = InferSelectModel<typeof orderRatings>;
 
 export interface OrderPartyDTO {
   id: string;
@@ -50,6 +52,24 @@ export interface OrderDriverDTO extends OrderPartyDTO {
   plate_number: string;
   status: DriverRow['status'];
   is_online: boolean;
+  /** Rata-rata penilaian driver; `null` = belum ada penilaian sama sekali. */
+  rating: number | null;
+  /** Jumlah penilaian yang membentuk [rating]. */
+  rating_count: number;
+}
+
+/** Penilaian penumpang untuk satu order (lihat docs/phase3_rating.md). */
+export interface OrderRatingDTO {
+  order_id: string;
+  stars: number;
+  comment: string | null;
+  created_at: string;
+}
+
+/** Ringkasan penilaian seorang driver; dipakai aplikasi driver dan dashboard. */
+export interface DriverRatingSummaryDTO {
+  rating: number | null;
+  rating_count: number;
 }
 
 export interface OrderLocationDTO {
@@ -73,6 +93,8 @@ export interface OrderDTO {
   total: number;
   voucher_code: string | null;
   payment_method: string;
+  /** Penilaian penumpang untuk order ini; `null` = belum dinilai. */
+  rating: OrderRatingDTO | null;
   cancel: { reason: string | null; by: string | null; at: string | null } | null;
   allowed_next_statuses: readonly OrderStatus[];
   /** Penumpang boleh membatalkan sendiri (tanpa `trip_started`). */
@@ -208,6 +230,8 @@ export interface OrderRefs {
   customer: OrderPartyDTO | null;
   driver: OrderDriverDTO | null;
   voucherCode: string | null;
+  /** Penilaian order ini; `null`/tidak diisi = belum dinilai. */
+  rating?: OrderRatingDTO | null;
 }
 
 export function toOrderDTO(order: OrderRow, refs: OrderRefs): OrderDTO {
@@ -226,6 +250,7 @@ export function toOrderDTO(order: OrderRow, refs: OrderRefs): OrderDTO {
     total: order.total,
     voucher_code: refs.voucherCode,
     payment_method: order.paymentMethod,
+    rating: refs.rating ?? null,
     cancel:
       order.status === 'cancelled'
         ? {
@@ -306,6 +331,9 @@ export interface DriverDTO {
   is_online: boolean;
   last_seen_at: string | null;
   created_at: string;
+  /** Rata-rata penilaian; `null` = belum ada penilaian. */
+  rating: number | null;
+  rating_count: number;
 }
 
 export interface DriverDocumentDTO {
@@ -332,7 +360,10 @@ export interface DriverDetailDTO extends DriverDTO {
   registered_devices: number;
 }
 
-export function toDriverDTO(driver: DriverRow): DriverDTO {
+export function toDriverDTO(
+  driver: DriverRow,
+  rating: DriverRatingSummaryDTO = EMPTY_DRIVER_RATING,
+): DriverDTO {
   return {
     id: driver.id,
     name: driver.name,
@@ -344,6 +375,20 @@ export function toDriverDTO(driver: DriverRow): DriverDTO {
     is_online: driver.isOnline,
     last_seen_at: driver.lastSeenAt ? driver.lastSeenAt.toISOString() : null,
     created_at: driver.createdAt.toISOString(),
+    rating: rating.rating,
+    rating_count: rating.rating_count,
+  };
+}
+
+/** Ringkasan untuk driver yang belum punya penilaian — dipakai sebagai nilai bawaan murni. */
+export const EMPTY_DRIVER_RATING: DriverRatingSummaryDTO = { rating: null, rating_count: 0 };
+
+export function toOrderRatingDTO(row: OrderRatingRow): OrderRatingDTO {
+  return {
+    order_id: row.orderId,
+    stars: row.stars,
+    comment: row.comment,
+    created_at: row.createdAt.toISOString(),
   };
 }
 

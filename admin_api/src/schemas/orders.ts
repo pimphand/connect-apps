@@ -86,6 +86,21 @@ export const cancelOrderSchema = z.object({
     .max(280, 'Alasan pembatalan maksimal 280 karakter.'),
 });
 
+/** Penilaian penumpang (`POST /api/v1/orders/{id}/rating`). Komentar opsional; kosong = tidak ada. */
+export const orderRatingSchema = z.object({
+  stars: z
+    .number({ invalid_type_error: 'Nilai bintang harus berupa angka.' })
+    .int('Nilai bintang harus bilangan bulat.')
+    .min(1, 'Minimal 1 bintang.')
+    .max(5, 'Maksimal 5 bintang.'),
+  comment: z
+    .string()
+    .trim()
+    .max(280, 'Komentar maksimal 280 karakter.')
+    .optional()
+    .transform((value) => (value && value.length > 0 ? value : undefined)),
+});
+
 export const assignOrderSchema = z.object({
   driver_id: z.string().uuid('Pilih driver terlebih dahulu.'),
 });
@@ -133,3 +148,4 @@ export const orderIdParamSchema = z.object({
 export type OrderListQuery = z.infer<typeof orderListQuerySchema>;
 export type CreateOrderBody = z.infer<typeof createOrderSchema>;
 export type FareEstimateBody = z.infer<typeof fareEstimateSchema>;
+export type OrderRatingBody = z.infer<typeof orderRatingSchema>;

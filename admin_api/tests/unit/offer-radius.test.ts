@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
 import { distanceMeters } from '@/lib/geo';
-import { DRIVER_POSITION_MAX_AGE_MS, checkOfferRadius, isWithinOfferRadius } from '@/lib/offer-radius';
+import {
+  DRIVER_POSITION_MAX_AGE_MS,
+  checkOfferRadius,
+  isWithinOfferRadius,
+  resolveOfferPosition,
+} from '@/lib/offer-radius';
 import { DRIVER_OFFER_RADIUS_METERS } from '@/types/orders';
 
 const NOW = new Date('2026-10-01T10:00:00.000Z');
@@ -136,5 +141,27 @@ describe('checkOfferRadius', () => {
     expect(result.ok).toBe(false);
     if (result.ok) throw new Error('tidak boleh lolos');
     expect(result.reason).toBe('out_of_range');
+  });
+});
+
+describe('resolveOfferPosition', () => {
+  it('jatuh ke posisi tersimpan saat klien tidak mengirim koordinat', () => {
+    // Inilah regresi "driver terdekat tidak menerima order": snapshot tidak membawa koordinat,
+    // dan tanpa cadangan ini jaraknya `null` (dianggap di luar radius) sehingga daftarnya kosong.
+    expect(resolveOfferPosition({}, { lat: -6.9, lng: 107.6 })).toEqual({ lat: -6.9, lng: 107.6 });
+  });
+
+  it('mendahulukan koordinat kiriman klien bila ada', () => {
+    expect(resolveOfferPosition({ lat: -6.8, lng: 107.5 }, { lat: -6.9, lng: 107.6 })).toEqual({
+      lat: -6.8,
+      lng: 107.5,
+    });
+  });
+
+  it('mengembalikan undefined saat keduanya kosong', () => {
+    expect(resolveOfferPosition({}, { lat: null, lng: null })).toEqual({
+      lat: undefined,
+      lng: undefined,
+    });
   });
 });

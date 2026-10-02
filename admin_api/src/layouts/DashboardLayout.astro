@@ -3,8 +3,11 @@ import '@/styles/globals.css';
 
 import DashboardShell from '@/components/dashboard/DashboardShell.vue';
 import { env } from '@/env';
-import { ROLE_LABELS } from '@/lib/auth/rbac';
+import { ROLE_LABELS, hasPermission } from '@/lib/auth/rbac';
+import { logger } from '@/lib/logging';
 import { visibleNavItems } from '@/lib/navigation';
+import { countDriversByState } from '@/server/driver.service';
+import { countPendingDriverTopUps } from '@/server/driver-topup.service';
 
 import BaseLayout from './BaseLayout.astro';
 
@@ -20,7 +23,34 @@ if (!staff) {
   return Astro.redirect('/login');
 }
 
-const navItems = visibleNavItems(staff.role, Astro.url.pathname);
+// Penanda sidebar: jumlah item yang menunggu tindakan staf (verifikasi driver & top up).
+// Best-effort — halaman tetap tampil walau hitungannya gagal, hanya tanpa angka.
+const badges: Record<string, number> = {};
+
+try {
+  const wantsDrivers = hasPermission(staff.role, 'driver:read');
+  const wantsTopUps = hasPermission(staff.role, 'topup:read');
+
+  if (wantsDrivers || wantsTopUps) {
+    const [driverStates, pendingTopUps] = await Promise.all([
+      wantsDrivers ? countDriversByState() : Promise.resolve(null),
+      wantsTopUps ? countPendingDriverTopUps() : Promise.resolve(0),
+    ]);
+
+    if (driverStates && driverStates.pending_review > 0) {
+      badges['/dashboard/drivers'] = driverStates.pending_review;
+    }
+    if (pendingTopUps > 0) {
+      badges['/dashboard/topups'] = pendingTopUps;
+    }
+  }
+} catch (error) {
+  logger.warn('sidebar_badge_count_failed', {
+    error: error instanceof Error ? error.message : String(error),
+  });
+}
+
+const navItems = visibleNavItems(staff.role, Astro.url.pathname, badges);
 ---
 
 <BaseLayout title={title}>

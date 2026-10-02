@@ -3,6 +3,7 @@ import { and, eq, gte, inArray, lt, sql } from 'drizzle-orm';
 import { db } from '@/db/client';
 import { orders, users } from '@/db/schema';
 import { startOfDayInAppZone } from '@/lib/datetime';
+import { timeZoneForCoordinates } from '@/lib/timezone';
 import type { OrderStatus } from '@/types/orders';
 
 import { averageAssignmentWaitSeconds, countDriversByState } from './driver.service';
@@ -76,6 +77,8 @@ export interface RecentOrderRow {
   customer_name: string;
   total: number;
   created_at: string;
+  /** Zona waktu titik jemput order — dipakai halaman untuk merender waktu lokalnya. */
+  timezone: string;
 }
 
 /** Lima order terbaru untuk tabel ringkas di halaman ringkasan. */
@@ -87,6 +90,8 @@ export async function getRecentOrders(limit = 5): Promise<RecentOrderRow[]> {
       status: orders.status,
       customerName: users.name,
       total: orders.total,
+      pickupLat: orders.pickupLat,
+      pickupLng: orders.pickupLng,
       createdAt: orders.createdAt,
     })
     .from(orders)
@@ -101,5 +106,6 @@ export async function getRecentOrders(limit = 5): Promise<RecentOrderRow[]> {
     customer_name: row.customerName,
     total: row.total,
     created_at: row.createdAt.toISOString(),
+    timezone: timeZoneForCoordinates(row.pickupLat, row.pickupLng),
   }));
 }

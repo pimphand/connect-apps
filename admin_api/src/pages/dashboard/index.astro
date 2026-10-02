@@ -6,7 +6,8 @@ import StatCard from '@/components/dashboard/StatCard.astro';
 import OrderStatusBadge from '@/components/orders/OrderStatusBadge.vue';
 import DashboardLayout from '@/layouts/DashboardLayout.astro';
 import { assertPermission } from '@/lib/auth/rbac';
-import { formatAppDateTime } from '@/lib/datetime';
+import { formatDuration } from '@/lib/datetime';
+import { formatDateTimeInZone } from '@/lib/timezone';
 import { formatRupiah } from '@/lib/money';
 import { orderStatusLabel } from '@/lib/order-status';
 import { getDashboardSummary, getRecentOrders } from '@/server/dashboard.service';
@@ -23,14 +24,16 @@ const [summary, recentOrders] = await Promise.all([getDashboardSummary(), getRec
 const waitLabel =
   summary.average_wait_seconds === null
     ? 'Belum ada data'
-    : `${Math.floor(summary.average_wait_seconds / 60)} menit ${summary.average_wait_seconds % 60} detik`;
+    : formatDuration(summary.average_wait_seconds);
+
+const oldestWaitLabel =
+  summary.oldest_waiting_minutes === null
+    ? 'Tidak ada antrean'
+    : `Antrean tertua ${formatDuration(summary.oldest_waiting_minutes * 60)}`;
 ---
 
 <DashboardLayout title="Ringkasan">
-  <PageHeader
-    title="Ringkasan hari ini"
-    description={`Angka dihitung dari data Postgres untuk tanggal berjalan. Terakhir dimuat ${formatAppDateTime(new Date())}.`}
-  />
+  <PageHeader title="Ringkasan hari ini" />
 
   <FlashMessage />
 
@@ -38,10 +41,10 @@ const waitLabel =
     <StatCard
       label="Order hari ini"
       value={String(summary.orders_today)}
-      hint={`${summary.completed_today} selesai, ${summary.cancelled_today} dibatalkan`}
+      hint={`${summary.completed_today} selesai hari ini`}
       href="/dashboard/orders"
     />
-    <StatCard label="Nilai transaksi selesai (GMV)" value={formatRupiah(summary.gmv_today)} hint="Order berstatus selesai hari ini" />
+    <StatCard label="Nilai transaksi selesai" value={formatRupiah(summary.gmv_today)} hint="Total order selesai hari ini" />
     <StatCard label="Order dibatalkan" value={String(summary.cancelled_today)} hint="Termasuk pembatalan oleh tim ops" />
     <StatCard
       label="Driver online"
@@ -53,11 +56,7 @@ const waitLabel =
     <StatCard
       label="Order menunggu driver"
       value={String(summary.waiting_orders)}
-      hint={
-        summary.oldest_waiting_minutes === null
-          ? 'Tidak ada antrean'
-          : `Antrean tertua ${summary.oldest_waiting_minutes} menit`
-      }
+      hint={oldestWaitLabel}
       href="/dashboard/orders?status=searching_driver"
     />
   </section>
@@ -100,7 +99,7 @@ const waitLabel =
                       <OrderStatusBadge status={order.status} />
                     </td>
                     <td class="px-3 py-2 text-right tabular-nums">{formatRupiah(order.total)}</td>
-                    <td class="px-3 py-2 text-muted-foreground">{formatAppDateTime(new Date(order.created_at))}</td>
+                    <td class="px-3 py-2 text-muted-foreground">{formatDateTimeInZone(new Date(order.created_at), order.timezone)}</td>
                   </tr>
                 ))}
               </tbody>

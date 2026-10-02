@@ -4,8 +4,15 @@ import 'package:flutter/material.dart';
 
 import '../theme/app_theme.dart';
 
-/// Ikon motor yang bergerak di peta — gaya ojol (lingkaran putih + glyph motor
-/// yang berputar mengikuti arah jalan), bukan pin peta biasa.
+/// Ikon driver yang tampil di peta.
+///
+/// Berkas di `assets/images/` adalah salinan `assets/icon-driver.png` di akar repo (192 px,
+/// RGBA, latar transparan) yang didaftarkan sebagai aset Flutter. Ukurannya sudah pas untuk
+/// ditampilkan ±46 px di peta, jadi tidak ada gambar besar yang ikut terkirim ke tiap perangkat.
+const String driverMarkerAsset = 'assets/images/driver_marker.png';
+
+/// Ikon driver yang bergerak di peta: ikonnya sendiri, diputar mengikuti arah jalan — bukan pin
+/// peta biasa, dan **tanpa** lingkaran/latar di belakangnya.
 ///
 /// `bearingDegrees` datang dari server (`progress.bearing_degrees`, 0° = utara),
 /// jadi app tidak perlu menghitung arah sendiri.
@@ -15,17 +22,17 @@ class MotorcycleMarker extends StatefulWidget {
     this.bearingDegrees = 0,
     this.size = 46,
     this.showPulse = false,
-    this.badgeColor = AppColors.primaryDark,
-    this.iconColor = Colors.white,
+    this.pulseColor = AppColors.primaryDark,
   });
 
   final double bearingDegrees;
   final double size;
 
-  /// Denyut halus lingkaran di belakang ikon (tanda posisi hidup).
+  /// Denyut halus di belakang ikon (tanda posisi hidup).
   final bool showPulse;
-  final Color badgeColor;
-  final Color iconColor;
+
+  /// Warna denyutnya — satu-satunya lingkaran yang tersisa, dan hanya muncul saat [showPulse].
+  final Color pulseColor;
 
   @override
   State<MotorcycleMarker> createState() => _MotorcycleMarkerState();
@@ -62,34 +69,19 @@ class _MotorcycleMarkerState extends State<MotorcycleMarker>
 
   @override
   Widget build(BuildContext context) {
-    final badge = Container(
-      width: widget.size,
-      height: widget.size,
-      decoration: BoxDecoration(
-        color: widget.badgeColor,
-        shape: BoxShape.circle,
-        border: Border.all(color: Colors.white, width: 2.5),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.22),
-            blurRadius: 8,
-            offset: const Offset(0, 3),
-          ),
-        ],
-      ),
-      child: Transform.rotate(
-        // Ikon diputar, bukan lingkarannya: badge tetap bulat, hanya arah motor
-        // yang berubah — persis penanda driver di aplikasi ojol.
-        angle: widget.bearingDegrees * math.pi / 180,
-        child: Icon(
-          Icons.two_wheeler,
-          color: widget.iconColor,
-          size: widget.size * 0.52,
-        ),
+    // Tanpa lingkaran, cincin, maupun latar: yang tampil di peta hanya ikonnya sendiri.
+    // Ikonnya yang diputar mengikuti `bearing_degrees` dari server — itulah penanda arahnya.
+    final marker = Transform.rotate(
+      angle: widget.bearingDegrees * math.pi / 180,
+      child: Image.asset(
+        driverMarkerAsset,
+        width: widget.size,
+        height: widget.size,
+        fit: BoxFit.contain,
       ),
     );
 
-    if (!widget.showPulse) return badge;
+    if (!widget.showPulse) return marker;
 
     return SizedBox(
       width: widget.size * 1.7,
@@ -105,7 +97,7 @@ class _MotorcycleMarkerState extends State<MotorcycleMarker>
                 width: widget.size * (1 + progress * 0.7),
                 height: widget.size * (1 + progress * 0.7),
                 decoration: BoxDecoration(
-                  color: widget.badgeColor.withValues(
+                  color: widget.pulseColor.withValues(
                     alpha: 0.18 * (1 - progress),
                   ),
                   shape: BoxShape.circle,
@@ -113,7 +105,7 @@ class _MotorcycleMarkerState extends State<MotorcycleMarker>
               );
             },
           ),
-          badge,
+          marker,
         ],
       ),
     );

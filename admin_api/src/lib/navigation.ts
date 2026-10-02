@@ -40,14 +40,25 @@ export interface NavItem {
   icon: NavIcon;
   group: string;
   active: boolean;
+  /** Jumlah item yang butuh tindakan staf (mis. top up menunggu pembayaran). Kosong = tidak ada. */
+  badge?: number;
 }
 
-export function visibleNavItems(role: StaffRole, currentPath: string): NavItem[] {
-  return NAV_DEFINITIONS.filter((item) => hasPermission(role, item.permission)).map((item) => ({
-    title: item.title,
-    url: item.url,
-    icon: item.icon,
-    group: item.group,
-    active: item.url === '/dashboard' ? currentPath === '/dashboard' : currentPath.startsWith(item.url),
-  }));
+export function visibleNavItems(
+  role: StaffRole,
+  currentPath: string,
+  badges: Record<string, number> = {},
+): NavItem[] {
+  return NAV_DEFINITIONS.filter((item) => hasPermission(role, item.permission)).map((item) => {
+    const badge = badges[item.url];
+
+    return {
+      title: item.title,
+      url: item.url,
+      icon: item.icon,
+      group: item.group,
+      active: item.url === '/dashboard' ? currentPath === '/dashboard' : currentPath.startsWith(item.url),
+      ...(badge && badge > 0 ? { badge } : {}),
+    };
+  });
 }

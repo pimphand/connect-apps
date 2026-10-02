@@ -1153,7 +1153,8 @@ as String?,
 /// @nodoc
 mixin _$ApiDriverSummary {
 
- String get id; String get name; String get phone; String get vehicleType; String get plateNumber; String get status; bool get isOnline;
+ String get id; String get name; String get phone; String get vehicleType; String get plateNumber; String get status; bool get isOnline;/// Rata-rata penilaian; `null` = belum ada penilaian. Diformat lewat `formatRating`.
+ double? get rating; int get ratingCount;
 /// Create a copy of ApiDriverSummary
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -1167,20 +1168,20 @@ $ApiDriverSummaryCopyWith<ApiDriverSummary> get copyWith => _$ApiDriverSummaryCo
 @override
 bool operator ==(Object other) {
   final _this = this as ApiDriverSummary;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is ApiDriverSummary&&(identical(other.id, _this.id) || other.id == _this.id)&&(identical(other.name, _this.name) || other.name == _this.name)&&(identical(other.phone, _this.phone) || other.phone == _this.phone)&&(identical(other.vehicleType, _this.vehicleType) || other.vehicleType == _this.vehicleType)&&(identical(other.plateNumber, _this.plateNumber) || other.plateNumber == _this.plateNumber)&&(identical(other.status, _this.status) || other.status == _this.status)&&(identical(other.isOnline, _this.isOnline) || other.isOnline == _this.isOnline));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is ApiDriverSummary&&(identical(other.id, _this.id) || other.id == _this.id)&&(identical(other.name, _this.name) || other.name == _this.name)&&(identical(other.phone, _this.phone) || other.phone == _this.phone)&&(identical(other.vehicleType, _this.vehicleType) || other.vehicleType == _this.vehicleType)&&(identical(other.plateNumber, _this.plateNumber) || other.plateNumber == _this.plateNumber)&&(identical(other.status, _this.status) || other.status == _this.status)&&(identical(other.isOnline, _this.isOnline) || other.isOnline == _this.isOnline)&&(identical(other.rating, _this.rating) || other.rating == _this.rating)&&(identical(other.ratingCount, _this.ratingCount) || other.ratingCount == _this.ratingCount));
 }
 
 @JsonKey(includeFromJson: false, includeToJson: false)
 @override
 int get hashCode {
   final _this = this as ApiDriverSummary;
-  return Object.hash(runtimeType,_this.id,_this.name,_this.phone,_this.vehicleType,_this.plateNumber,_this.status,_this.isOnline);
+  return Object.hash(runtimeType,_this.id,_this.name,_this.phone,_this.vehicleType,_this.plateNumber,_this.status,_this.isOnline,_this.rating,_this.ratingCount);
 }
 
 @override
 String toString() {
   final _this = this as ApiDriverSummary;
-  return 'ApiDriverSummary(id: ${_this.id}, name: ${_this.name}, phone: ${_this.phone}, vehicleType: ${_this.vehicleType}, plateNumber: ${_this.plateNumber}, status: ${_this.status}, isOnline: ${_this.isOnline})';
+  return 'ApiDriverSummary(id: ${_this.id}, name: ${_this.name}, phone: ${_this.phone}, vehicleType: ${_this.vehicleType}, plateNumber: ${_this.plateNumber}, status: ${_this.status}, isOnline: ${_this.isOnline}, rating: ${_this.rating}, ratingCount: ${_this.ratingCount})';
 }
 
 
@@ -1191,7 +1192,7 @@ abstract mixin class $ApiDriverSummaryCopyWith<$Res>  {
   factory $ApiDriverSummaryCopyWith(ApiDriverSummary value, $Res Function(ApiDriverSummary) _then) = _$ApiDriverSummaryCopyWithImpl;
 @useResult
 $Res call({
- String id, String name, String phone, String vehicleType, String plateNumber, String status, bool isOnline
+ String id, String name, String phone, String vehicleType, String plateNumber, String status, bool isOnline, double? rating, int ratingCount
 });
 
 
@@ -1208,7 +1209,7 @@ class _$ApiDriverSummaryCopyWithImpl<$Res>
 
 /// Create a copy of ApiDriverSummary
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? id = null,Object? name = null,Object? phone = null,Object? vehicleType = null,Object? plateNumber = null,Object? status = null,Object? isOnline = null,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? id = null,Object? name = null,Object? phone = null,Object? vehicleType = null,Object? plateNumber = null,Object? status = null,Object? isOnline = null,Object? rating = freezed,Object? ratingCount = null,}) {
   return _then(ApiDriverSummary(
 id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
 as String,name: null == name ? _self.name : name // ignore: cast_nullable_to_non_nullable
@@ -1217,7 +1218,9 @@ as String,vehicleType: null == vehicleType ? _self.vehicleType : vehicleType // 
 as String,plateNumber: null == plateNumber ? _self.plateNumber : plateNumber // ignore: cast_nullable_to_non_nullable
 as String,status: null == status ? _self.status : status // ignore: cast_nullable_to_non_nullable
 as String,isOnline: null == isOnline ? _self.isOnline : isOnline // ignore: cast_nullable_to_non_nullable
-as bool,
+as bool,rating: freezed == rating ? _self.rating : rating // ignore: cast_nullable_to_non_nullable
+as double?,ratingCount: null == ratingCount ? _self.ratingCount : ratingCount // ignore: cast_nullable_to_non_nullable
+as int,
   ));
 }
 
@@ -1302,10 +1305,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String id,  String name,  String phone,  String vehicleType,  String plateNumber,  String status,  bool isOnline)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String id,  String name,  String phone,  String vehicleType,  String plateNumber,  String status,  bool isOnline,  double? rating,  int ratingCount)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _ApiDriverSummary() when $default != null:
-return $default(_that.id,_that.name,_that.phone,_that.vehicleType,_that.plateNumber,_that.status,_that.isOnline);case _:
+return $default(_that.id,_that.name,_that.phone,_that.vehicleType,_that.plateNumber,_that.status,_that.isOnline,_that.rating,_that.ratingCount);case _:
   return orElse();
 
 }
@@ -1323,10 +1326,10 @@ return $default(_that.id,_that.name,_that.phone,_that.vehicleType,_that.plateNum
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String id,  String name,  String phone,  String vehicleType,  String plateNumber,  String status,  bool isOnline)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String id,  String name,  String phone,  String vehicleType,  String plateNumber,  String status,  bool isOnline,  double? rating,  int ratingCount)  $default,) {final _that = this;
 switch (_that) {
 case _ApiDriverSummary():
-return $default(_that.id,_that.name,_that.phone,_that.vehicleType,_that.plateNumber,_that.status,_that.isOnline);case _:
+return $default(_that.id,_that.name,_that.phone,_that.vehicleType,_that.plateNumber,_that.status,_that.isOnline,_that.rating,_that.ratingCount);case _:
   throw StateError('Unexpected subclass');
 
 }
@@ -1343,10 +1346,10 @@ return $default(_that.id,_that.name,_that.phone,_that.vehicleType,_that.plateNum
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String id,  String name,  String phone,  String vehicleType,  String plateNumber,  String status,  bool isOnline)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String id,  String name,  String phone,  String vehicleType,  String plateNumber,  String status,  bool isOnline,  double? rating,  int ratingCount)?  $default,) {final _that = this;
 switch (_that) {
 case _ApiDriverSummary() when $default != null:
-return $default(_that.id,_that.name,_that.phone,_that.vehicleType,_that.plateNumber,_that.status,_that.isOnline);case _:
+return $default(_that.id,_that.name,_that.phone,_that.vehicleType,_that.plateNumber,_that.status,_that.isOnline,_that.rating,_that.ratingCount);case _:
   return null;
 
 }
@@ -1358,7 +1361,7 @@ return $default(_that.id,_that.name,_that.phone,_that.vehicleType,_that.plateNum
 @JsonSerializable()
 
 class _ApiDriverSummary implements ApiDriverSummary {
-  const _ApiDriverSummary({required this.id, required this.name, this.phone = '', this.vehicleType = '', this.plateNumber = '', this.status = 'offline', this.isOnline = false});
+  const _ApiDriverSummary({required this.id, required this.name, this.phone = '', this.vehicleType = '', this.plateNumber = '', this.status = 'offline', this.isOnline = false, this.rating, this.ratingCount = 0});
   factory _ApiDriverSummary.fromJson(Map<String, dynamic> json) => _$ApiDriverSummaryFromJson(json);
 
 @override final  String id;
@@ -1368,6 +1371,9 @@ class _ApiDriverSummary implements ApiDriverSummary {
 @override@JsonKey() final  String plateNumber;
 @override@JsonKey() final  String status;
 @override@JsonKey() final  bool isOnline;
+/// Rata-rata penilaian; `null` = belum ada penilaian. Diformat lewat `formatRating`.
+@override final  double? rating;
+@override@JsonKey() final  int ratingCount;
 
 /// Create a copy of ApiDriverSummary
 /// with the given fields replaced by the non-null parameter values.
@@ -1382,18 +1388,18 @@ Map<String, dynamic> toJson() {
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _ApiDriverSummary&&(identical(other.id, id) || other.id == id)&&(identical(other.name, name) || other.name == name)&&(identical(other.phone, phone) || other.phone == phone)&&(identical(other.vehicleType, vehicleType) || other.vehicleType == vehicleType)&&(identical(other.plateNumber, plateNumber) || other.plateNumber == plateNumber)&&(identical(other.status, status) || other.status == status)&&(identical(other.isOnline, isOnline) || other.isOnline == isOnline));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _ApiDriverSummary&&(identical(other.id, id) || other.id == id)&&(identical(other.name, name) || other.name == name)&&(identical(other.phone, phone) || other.phone == phone)&&(identical(other.vehicleType, vehicleType) || other.vehicleType == vehicleType)&&(identical(other.plateNumber, plateNumber) || other.plateNumber == plateNumber)&&(identical(other.status, status) || other.status == status)&&(identical(other.isOnline, isOnline) || other.isOnline == isOnline)&&(identical(other.rating, rating) || other.rating == rating)&&(identical(other.ratingCount, ratingCount) || other.ratingCount == ratingCount));
 }
 
 @JsonKey(includeFromJson: false, includeToJson: false)
 @override
 int get hashCode {
-    return Object.hash(runtimeType,id,name,phone,vehicleType,plateNumber,status,isOnline);
+    return Object.hash(runtimeType,id,name,phone,vehicleType,plateNumber,status,isOnline,rating,ratingCount);
 }
 
 @override
 String toString() {
-    return 'ApiDriverSummary(id: $id, name: $name, phone: $phone, vehicleType: $vehicleType, plateNumber: $plateNumber, status: $status, isOnline: $isOnline)';
+    return 'ApiDriverSummary(id: $id, name: $name, phone: $phone, vehicleType: $vehicleType, plateNumber: $plateNumber, status: $status, isOnline: $isOnline, rating: $rating, ratingCount: $ratingCount)';
 }
 
 
@@ -1404,7 +1410,7 @@ abstract mixin class _$ApiDriverSummaryCopyWith<$Res> implements $ApiDriverSumma
   factory _$ApiDriverSummaryCopyWith(_ApiDriverSummary value, $Res Function(_ApiDriverSummary) _then) = __$ApiDriverSummaryCopyWithImpl;
 @override @useResult
 $Res call({
- String id, String name, String phone, String vehicleType, String plateNumber, String status, bool isOnline
+ String id, String name, String phone, String vehicleType, String plateNumber, String status, bool isOnline, double? rating, int ratingCount
 });
 
 
@@ -1421,7 +1427,7 @@ class __$ApiDriverSummaryCopyWithImpl<$Res>
 
 /// Create a copy of ApiDriverSummary
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? id = null,Object? name = null,Object? phone = null,Object? vehicleType = null,Object? plateNumber = null,Object? status = null,Object? isOnline = null,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? id = null,Object? name = null,Object? phone = null,Object? vehicleType = null,Object? plateNumber = null,Object? status = null,Object? isOnline = null,Object? rating = freezed,Object? ratingCount = null,}) {
   return _then(_ApiDriverSummary(
 id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
 as String,name: null == name ? _self.name : name // ignore: cast_nullable_to_non_nullable
@@ -1430,7 +1436,9 @@ as String,vehicleType: null == vehicleType ? _self.vehicleType : vehicleType // 
 as String,plateNumber: null == plateNumber ? _self.plateNumber : plateNumber // ignore: cast_nullable_to_non_nullable
 as String,status: null == status ? _self.status : status // ignore: cast_nullable_to_non_nullable
 as String,isOnline: null == isOnline ? _self.isOnline : isOnline // ignore: cast_nullable_to_non_nullable
-as bool,
+as bool,rating: freezed == rating ? _self.rating : rating // ignore: cast_nullable_to_non_nullable
+as double?,ratingCount: null == ratingCount ? _self.ratingCount : ratingCount // ignore: cast_nullable_to_non_nullable
+as int,
   ));
 }
 
@@ -2006,9 +2014,289 @@ as DateTime,
 
 
 /// @nodoc
+mixin _$ApiOrderRating {
+
+ String get orderId; int get stars; String? get comment; DateTime? get createdAt;
+/// Create a copy of ApiOrderRating
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$ApiOrderRatingCopyWith<ApiOrderRating> get copyWith => _$ApiOrderRatingCopyWithImpl<ApiOrderRating>(this as ApiOrderRating, _$identity);
+
+  /// Serializes this ApiOrderRating to a JSON map.
+  Map<String, dynamic> toJson();
+
+
+@override
+bool operator ==(Object other) {
+  final _this = this as ApiOrderRating;
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is ApiOrderRating&&(identical(other.orderId, _this.orderId) || other.orderId == _this.orderId)&&(identical(other.stars, _this.stars) || other.stars == _this.stars)&&(identical(other.comment, _this.comment) || other.comment == _this.comment)&&(identical(other.createdAt, _this.createdAt) || other.createdAt == _this.createdAt));
+}
+
+@JsonKey(includeFromJson: false, includeToJson: false)
+@override
+int get hashCode {
+  final _this = this as ApiOrderRating;
+  return Object.hash(runtimeType,_this.orderId,_this.stars,_this.comment,_this.createdAt);
+}
+
+@override
+String toString() {
+  final _this = this as ApiOrderRating;
+  return 'ApiOrderRating(orderId: ${_this.orderId}, stars: ${_this.stars}, comment: ${_this.comment}, createdAt: ${_this.createdAt})';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $ApiOrderRatingCopyWith<$Res>  {
+  factory $ApiOrderRatingCopyWith(ApiOrderRating value, $Res Function(ApiOrderRating) _then) = _$ApiOrderRatingCopyWithImpl;
+@useResult
+$Res call({
+ String orderId, int stars, String? comment, DateTime? createdAt
+});
+
+
+
+
+}
+/// @nodoc
+class _$ApiOrderRatingCopyWithImpl<$Res>
+    implements $ApiOrderRatingCopyWith<$Res> {
+  _$ApiOrderRatingCopyWithImpl(this._self, this._then);
+
+  final ApiOrderRating _self;
+  final $Res Function(ApiOrderRating) _then;
+
+/// Create a copy of ApiOrderRating
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') @override $Res call({Object? orderId = null,Object? stars = null,Object? comment = freezed,Object? createdAt = freezed,}) {
+  return _then(ApiOrderRating(
+orderId: null == orderId ? _self.orderId : orderId // ignore: cast_nullable_to_non_nullable
+as String,stars: null == stars ? _self.stars : stars // ignore: cast_nullable_to_non_nullable
+as int,comment: freezed == comment ? _self.comment : comment // ignore: cast_nullable_to_non_nullable
+as String?,createdAt: freezed == createdAt ? _self.createdAt : createdAt // ignore: cast_nullable_to_non_nullable
+as DateTime?,
+  ));
+}
+
+}
+
+
+/// Adds pattern-matching-related methods to [ApiOrderRating].
+extension ApiOrderRatingPatterns on ApiOrderRating {
+/// A variant of `map` that fallback to returning `orElse`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>(TResult Function( _ApiOrderRating value)?  $default,{required TResult orElse(),}){
+final _that = this;
+switch (_that) {
+case _ApiOrderRating() when $default != null:
+return $default(_that);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// Callbacks receives the raw object, upcasted.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case final Subclass2 value:
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult map<TResult extends Object?>(TResult Function( _ApiOrderRating value)  $default,){
+final _that = this;
+switch (_that) {
+case _ApiOrderRating():
+return $default(_that);case _:
+  throw StateError('Unexpected subclass');
+
+}
+}
+/// A variant of `map` that fallback to returning `null`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>(TResult? Function( _ApiOrderRating value)?  $default,){
+final _that = this;
+switch (_that) {
+case _ApiOrderRating() when $default != null:
+return $default(_that);case _:
+  return null;
+
+}
+}
+/// A variant of `when` that fallback to an `orElse` callback.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String orderId,  int stars,  String? comment,  DateTime? createdAt)?  $default,{required TResult orElse(),}) {final _that = this;
+switch (_that) {
+case _ApiOrderRating() when $default != null:
+return $default(_that.orderId,_that.stars,_that.comment,_that.createdAt);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// As opposed to `map`, this offers destructuring.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case Subclass2(:final field2):
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String orderId,  int stars,  String? comment,  DateTime? createdAt)  $default,) {final _that = this;
+switch (_that) {
+case _ApiOrderRating():
+return $default(_that.orderId,_that.stars,_that.comment,_that.createdAt);case _:
+  throw StateError('Unexpected subclass');
+
+}
+}
+/// A variant of `when` that fallback to returning `null`
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String orderId,  int stars,  String? comment,  DateTime? createdAt)?  $default,) {final _that = this;
+switch (_that) {
+case _ApiOrderRating() when $default != null:
+return $default(_that.orderId,_that.stars,_that.comment,_that.createdAt);case _:
+  return null;
+
+}
+}
+
+}
+
+/// @nodoc
+@JsonSerializable()
+
+class _ApiOrderRating implements ApiOrderRating {
+  const _ApiOrderRating({required this.orderId, required this.stars, this.comment, this.createdAt});
+  factory _ApiOrderRating.fromJson(Map<String, dynamic> json) => _$ApiOrderRatingFromJson(json);
+
+@override final  String orderId;
+@override final  int stars;
+@override final  String? comment;
+@override final  DateTime? createdAt;
+
+/// Create a copy of ApiOrderRating
+/// with the given fields replaced by the non-null parameter values.
+@override @JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+_$ApiOrderRatingCopyWith<_ApiOrderRating> get copyWith => __$ApiOrderRatingCopyWithImpl<_ApiOrderRating>(this, _$identity);
+
+@override
+Map<String, dynamic> toJson() {
+  return _$ApiOrderRatingToJson(this, );
+}
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _ApiOrderRating&&(identical(other.orderId, orderId) || other.orderId == orderId)&&(identical(other.stars, stars) || other.stars == stars)&&(identical(other.comment, comment) || other.comment == comment)&&(identical(other.createdAt, createdAt) || other.createdAt == createdAt));
+}
+
+@JsonKey(includeFromJson: false, includeToJson: false)
+@override
+int get hashCode {
+    return Object.hash(runtimeType,orderId,stars,comment,createdAt);
+}
+
+@override
+String toString() {
+    return 'ApiOrderRating(orderId: $orderId, stars: $stars, comment: $comment, createdAt: $createdAt)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class _$ApiOrderRatingCopyWith<$Res> implements $ApiOrderRatingCopyWith<$Res> {
+  factory _$ApiOrderRatingCopyWith(_ApiOrderRating value, $Res Function(_ApiOrderRating) _then) = __$ApiOrderRatingCopyWithImpl;
+@override @useResult
+$Res call({
+ String orderId, int stars, String? comment, DateTime? createdAt
+});
+
+
+
+
+}
+/// @nodoc
+class __$ApiOrderRatingCopyWithImpl<$Res>
+    implements _$ApiOrderRatingCopyWith<$Res> {
+  __$ApiOrderRatingCopyWithImpl(this._self, this._then);
+
+  final _ApiOrderRating _self;
+  final $Res Function(_ApiOrderRating) _then;
+
+/// Create a copy of ApiOrderRating
+/// with the given fields replaced by the non-null parameter values.
+@override @pragma('vm:prefer-inline') $Res call({Object? orderId = null,Object? stars = null,Object? comment = freezed,Object? createdAt = freezed,}) {
+  return _then(_ApiOrderRating(
+orderId: null == orderId ? _self.orderId : orderId // ignore: cast_nullable_to_non_nullable
+as String,stars: null == stars ? _self.stars : stars // ignore: cast_nullable_to_non_nullable
+as int,comment: freezed == comment ? _self.comment : comment // ignore: cast_nullable_to_non_nullable
+as String?,createdAt: freezed == createdAt ? _self.createdAt : createdAt // ignore: cast_nullable_to_non_nullable
+as DateTime?,
+  ));
+}
+
+
+}
+
+
+/// @nodoc
 mixin _$ApiOrder {
 
- String get id; String get code;@OrderStatusConverter() OrderStatus get status; String get serviceType; ApiParty? get customer; ApiDriverSummary? get driver; ApiLocation get pickup; ApiLocation get drop; int get distanceMeters; int get fare; int get discount; int get total; String? get voucherCode; String get paymentMethod; ApiCancelInfo? get cancel;@OrderStatusConverter() List<OrderStatus> get allowedNextStatuses; bool get canCancel; DateTime? get createdAt; DateTime? get updatedAt; List<ApiOrderEvent> get timeline;
+ String get id; String get code;@OrderStatusConverter() OrderStatus get status; String get serviceType; ApiParty? get customer; ApiDriverSummary? get driver; ApiLocation get pickup; ApiLocation get drop; int get distanceMeters; int get fare; int get discount; int get total; String? get voucherCode; String get paymentMethod;/// Penilaian penumpang untuk order ini; `null` = belum dinilai.
+ ApiOrderRating? get rating; ApiCancelInfo? get cancel;@OrderStatusConverter() List<OrderStatus> get allowedNextStatuses; bool get canCancel; DateTime? get createdAt; DateTime? get updatedAt; List<ApiOrderEvent> get timeline;
 /// Create a copy of ApiOrder
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -2022,20 +2310,20 @@ $ApiOrderCopyWith<ApiOrder> get copyWith => _$ApiOrderCopyWithImpl<ApiOrder>(thi
 @override
 bool operator ==(Object other) {
   final _this = this as ApiOrder;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is ApiOrder&&(identical(other.id, _this.id) || other.id == _this.id)&&(identical(other.code, _this.code) || other.code == _this.code)&&(identical(other.status, _this.status) || other.status == _this.status)&&(identical(other.serviceType, _this.serviceType) || other.serviceType == _this.serviceType)&&(identical(other.customer, _this.customer) || other.customer == _this.customer)&&(identical(other.driver, _this.driver) || other.driver == _this.driver)&&(identical(other.pickup, _this.pickup) || other.pickup == _this.pickup)&&(identical(other.drop, _this.drop) || other.drop == _this.drop)&&(identical(other.distanceMeters, _this.distanceMeters) || other.distanceMeters == _this.distanceMeters)&&(identical(other.fare, _this.fare) || other.fare == _this.fare)&&(identical(other.discount, _this.discount) || other.discount == _this.discount)&&(identical(other.total, _this.total) || other.total == _this.total)&&(identical(other.voucherCode, _this.voucherCode) || other.voucherCode == _this.voucherCode)&&(identical(other.paymentMethod, _this.paymentMethod) || other.paymentMethod == _this.paymentMethod)&&(identical(other.cancel, _this.cancel) || other.cancel == _this.cancel)&&const DeepCollectionEquality().equals(other.allowedNextStatuses, _this.allowedNextStatuses)&&(identical(other.canCancel, _this.canCancel) || other.canCancel == _this.canCancel)&&(identical(other.createdAt, _this.createdAt) || other.createdAt == _this.createdAt)&&(identical(other.updatedAt, _this.updatedAt) || other.updatedAt == _this.updatedAt)&&const DeepCollectionEquality().equals(other.timeline, _this.timeline));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is ApiOrder&&(identical(other.id, _this.id) || other.id == _this.id)&&(identical(other.code, _this.code) || other.code == _this.code)&&(identical(other.status, _this.status) || other.status == _this.status)&&(identical(other.serviceType, _this.serviceType) || other.serviceType == _this.serviceType)&&(identical(other.customer, _this.customer) || other.customer == _this.customer)&&(identical(other.driver, _this.driver) || other.driver == _this.driver)&&(identical(other.pickup, _this.pickup) || other.pickup == _this.pickup)&&(identical(other.drop, _this.drop) || other.drop == _this.drop)&&(identical(other.distanceMeters, _this.distanceMeters) || other.distanceMeters == _this.distanceMeters)&&(identical(other.fare, _this.fare) || other.fare == _this.fare)&&(identical(other.discount, _this.discount) || other.discount == _this.discount)&&(identical(other.total, _this.total) || other.total == _this.total)&&(identical(other.voucherCode, _this.voucherCode) || other.voucherCode == _this.voucherCode)&&(identical(other.paymentMethod, _this.paymentMethod) || other.paymentMethod == _this.paymentMethod)&&(identical(other.rating, _this.rating) || other.rating == _this.rating)&&(identical(other.cancel, _this.cancel) || other.cancel == _this.cancel)&&const DeepCollectionEquality().equals(other.allowedNextStatuses, _this.allowedNextStatuses)&&(identical(other.canCancel, _this.canCancel) || other.canCancel == _this.canCancel)&&(identical(other.createdAt, _this.createdAt) || other.createdAt == _this.createdAt)&&(identical(other.updatedAt, _this.updatedAt) || other.updatedAt == _this.updatedAt)&&const DeepCollectionEquality().equals(other.timeline, _this.timeline));
 }
 
 @JsonKey(includeFromJson: false, includeToJson: false)
 @override
 int get hashCode {
   final _this = this as ApiOrder;
-  return Object.hashAll([runtimeType,_this.id,_this.code,_this.status,_this.serviceType,_this.customer,_this.driver,_this.pickup,_this.drop,_this.distanceMeters,_this.fare,_this.discount,_this.total,_this.voucherCode,_this.paymentMethod,_this.cancel,const DeepCollectionEquality().hash(_this.allowedNextStatuses),_this.canCancel,_this.createdAt,_this.updatedAt,const DeepCollectionEquality().hash(_this.timeline)]);
+  return Object.hashAll([runtimeType,_this.id,_this.code,_this.status,_this.serviceType,_this.customer,_this.driver,_this.pickup,_this.drop,_this.distanceMeters,_this.fare,_this.discount,_this.total,_this.voucherCode,_this.paymentMethod,_this.rating,_this.cancel,const DeepCollectionEquality().hash(_this.allowedNextStatuses),_this.canCancel,_this.createdAt,_this.updatedAt,const DeepCollectionEquality().hash(_this.timeline)]);
 }
 
 @override
 String toString() {
   final _this = this as ApiOrder;
-  return 'ApiOrder(id: ${_this.id}, code: ${_this.code}, status: ${_this.status}, serviceType: ${_this.serviceType}, customer: ${_this.customer}, driver: ${_this.driver}, pickup: ${_this.pickup}, drop: ${_this.drop}, distanceMeters: ${_this.distanceMeters}, fare: ${_this.fare}, discount: ${_this.discount}, total: ${_this.total}, voucherCode: ${_this.voucherCode}, paymentMethod: ${_this.paymentMethod}, cancel: ${_this.cancel}, allowedNextStatuses: ${_this.allowedNextStatuses}, canCancel: ${_this.canCancel}, createdAt: ${_this.createdAt}, updatedAt: ${_this.updatedAt}, timeline: ${_this.timeline})';
+  return 'ApiOrder(id: ${_this.id}, code: ${_this.code}, status: ${_this.status}, serviceType: ${_this.serviceType}, customer: ${_this.customer}, driver: ${_this.driver}, pickup: ${_this.pickup}, drop: ${_this.drop}, distanceMeters: ${_this.distanceMeters}, fare: ${_this.fare}, discount: ${_this.discount}, total: ${_this.total}, voucherCode: ${_this.voucherCode}, paymentMethod: ${_this.paymentMethod}, rating: ${_this.rating}, cancel: ${_this.cancel}, allowedNextStatuses: ${_this.allowedNextStatuses}, canCancel: ${_this.canCancel}, createdAt: ${_this.createdAt}, updatedAt: ${_this.updatedAt}, timeline: ${_this.timeline})';
 }
 
 
@@ -2046,11 +2334,11 @@ abstract mixin class $ApiOrderCopyWith<$Res>  {
   factory $ApiOrderCopyWith(ApiOrder value, $Res Function(ApiOrder) _then) = _$ApiOrderCopyWithImpl;
 @useResult
 $Res call({
- String id, String code,@OrderStatusConverter() OrderStatus status, String serviceType, ApiParty? customer, ApiDriverSummary? driver, ApiLocation pickup, ApiLocation drop, int distanceMeters, int fare, int discount, int total, String? voucherCode, String paymentMethod, ApiCancelInfo? cancel,@OrderStatusConverter() List<OrderStatus> allowedNextStatuses, bool canCancel, DateTime? createdAt, DateTime? updatedAt, List<ApiOrderEvent> timeline
+ String id, String code,@OrderStatusConverter() OrderStatus status, String serviceType, ApiParty? customer, ApiDriverSummary? driver, ApiLocation pickup, ApiLocation drop, int distanceMeters, int fare, int discount, int total, String? voucherCode, String paymentMethod, ApiOrderRating? rating, ApiCancelInfo? cancel,@OrderStatusConverter() List<OrderStatus> allowedNextStatuses, bool canCancel, DateTime? createdAt, DateTime? updatedAt, List<ApiOrderEvent> timeline
 });
 
 
-$ApiPartyCopyWith<$Res>? get customer;$ApiDriverSummaryCopyWith<$Res>? get driver;$ApiLocationCopyWith<$Res> get pickup;$ApiLocationCopyWith<$Res> get drop;$ApiCancelInfoCopyWith<$Res>? get cancel;
+$ApiPartyCopyWith<$Res>? get customer;$ApiDriverSummaryCopyWith<$Res>? get driver;$ApiLocationCopyWith<$Res> get pickup;$ApiLocationCopyWith<$Res> get drop;$ApiOrderRatingCopyWith<$Res>? get rating;$ApiCancelInfoCopyWith<$Res>? get cancel;
 
 }
 /// @nodoc
@@ -2063,7 +2351,7 @@ class _$ApiOrderCopyWithImpl<$Res>
 
 /// Create a copy of ApiOrder
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? id = null,Object? code = null,Object? status = null,Object? serviceType = null,Object? customer = freezed,Object? driver = freezed,Object? pickup = null,Object? drop = null,Object? distanceMeters = null,Object? fare = null,Object? discount = null,Object? total = null,Object? voucherCode = freezed,Object? paymentMethod = null,Object? cancel = freezed,Object? allowedNextStatuses = null,Object? canCancel = null,Object? createdAt = freezed,Object? updatedAt = freezed,Object? timeline = null,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? id = null,Object? code = null,Object? status = null,Object? serviceType = null,Object? customer = freezed,Object? driver = freezed,Object? pickup = null,Object? drop = null,Object? distanceMeters = null,Object? fare = null,Object? discount = null,Object? total = null,Object? voucherCode = freezed,Object? paymentMethod = null,Object? rating = freezed,Object? cancel = freezed,Object? allowedNextStatuses = null,Object? canCancel = null,Object? createdAt = freezed,Object? updatedAt = freezed,Object? timeline = null,}) {
   return _then(ApiOrder(
 id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
 as String,code: null == code ? _self.code : code // ignore: cast_nullable_to_non_nullable
@@ -2079,7 +2367,8 @@ as int,discount: null == discount ? _self.discount : discount // ignore: cast_nu
 as int,total: null == total ? _self.total : total // ignore: cast_nullable_to_non_nullable
 as int,voucherCode: freezed == voucherCode ? _self.voucherCode : voucherCode // ignore: cast_nullable_to_non_nullable
 as String?,paymentMethod: null == paymentMethod ? _self.paymentMethod : paymentMethod // ignore: cast_nullable_to_non_nullable
-as String,cancel: freezed == cancel ? _self.cancel : cancel // ignore: cast_nullable_to_non_nullable
+as String,rating: freezed == rating ? _self.rating : rating // ignore: cast_nullable_to_non_nullable
+as ApiOrderRating?,cancel: freezed == cancel ? _self.cancel : cancel // ignore: cast_nullable_to_non_nullable
 as ApiCancelInfo?,allowedNextStatuses: null == allowedNextStatuses ? _self.allowedNextStatuses : allowedNextStatuses // ignore: cast_nullable_to_non_nullable
 as List<OrderStatus>,canCancel: null == canCancel ? _self.canCancel : canCancel // ignore: cast_nullable_to_non_nullable
 as bool,createdAt: freezed == createdAt ? _self.createdAt : createdAt // ignore: cast_nullable_to_non_nullable
@@ -2129,6 +2418,18 @@ $ApiLocationCopyWith<$Res> get drop {
   
   return $ApiLocationCopyWith<$Res>(_self.drop, (value) {
     return _then(_self.copyWith(drop: value));
+  });
+}/// Create a copy of ApiOrder
+/// with the given fields replaced by the non-null parameter values.
+@override
+@pragma('vm:prefer-inline')
+$ApiOrderRatingCopyWith<$Res>? get rating {
+    if (_self.rating == null) {
+    return null;
+  }
+
+  return $ApiOrderRatingCopyWith<$Res>(_self.rating!, (value) {
+    return _then(_self.copyWith(rating: value));
   });
 }/// Create a copy of ApiOrder
 /// with the given fields replaced by the non-null parameter values.
@@ -2224,10 +2525,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String id,  String code, @OrderStatusConverter()  OrderStatus status,  String serviceType,  ApiParty? customer,  ApiDriverSummary? driver,  ApiLocation pickup,  ApiLocation drop,  int distanceMeters,  int fare,  int discount,  int total,  String? voucherCode,  String paymentMethod,  ApiCancelInfo? cancel, @OrderStatusConverter()  List<OrderStatus> allowedNextStatuses,  bool canCancel,  DateTime? createdAt,  DateTime? updatedAt,  List<ApiOrderEvent> timeline)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String id,  String code, @OrderStatusConverter()  OrderStatus status,  String serviceType,  ApiParty? customer,  ApiDriverSummary? driver,  ApiLocation pickup,  ApiLocation drop,  int distanceMeters,  int fare,  int discount,  int total,  String? voucherCode,  String paymentMethod,  ApiOrderRating? rating,  ApiCancelInfo? cancel, @OrderStatusConverter()  List<OrderStatus> allowedNextStatuses,  bool canCancel,  DateTime? createdAt,  DateTime? updatedAt,  List<ApiOrderEvent> timeline)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _ApiOrder() when $default != null:
-return $default(_that.id,_that.code,_that.status,_that.serviceType,_that.customer,_that.driver,_that.pickup,_that.drop,_that.distanceMeters,_that.fare,_that.discount,_that.total,_that.voucherCode,_that.paymentMethod,_that.cancel,_that.allowedNextStatuses,_that.canCancel,_that.createdAt,_that.updatedAt,_that.timeline);case _:
+return $default(_that.id,_that.code,_that.status,_that.serviceType,_that.customer,_that.driver,_that.pickup,_that.drop,_that.distanceMeters,_that.fare,_that.discount,_that.total,_that.voucherCode,_that.paymentMethod,_that.rating,_that.cancel,_that.allowedNextStatuses,_that.canCancel,_that.createdAt,_that.updatedAt,_that.timeline);case _:
   return orElse();
 
 }
@@ -2245,10 +2546,10 @@ return $default(_that.id,_that.code,_that.status,_that.serviceType,_that.custome
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String id,  String code, @OrderStatusConverter()  OrderStatus status,  String serviceType,  ApiParty? customer,  ApiDriverSummary? driver,  ApiLocation pickup,  ApiLocation drop,  int distanceMeters,  int fare,  int discount,  int total,  String? voucherCode,  String paymentMethod,  ApiCancelInfo? cancel, @OrderStatusConverter()  List<OrderStatus> allowedNextStatuses,  bool canCancel,  DateTime? createdAt,  DateTime? updatedAt,  List<ApiOrderEvent> timeline)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String id,  String code, @OrderStatusConverter()  OrderStatus status,  String serviceType,  ApiParty? customer,  ApiDriverSummary? driver,  ApiLocation pickup,  ApiLocation drop,  int distanceMeters,  int fare,  int discount,  int total,  String? voucherCode,  String paymentMethod,  ApiOrderRating? rating,  ApiCancelInfo? cancel, @OrderStatusConverter()  List<OrderStatus> allowedNextStatuses,  bool canCancel,  DateTime? createdAt,  DateTime? updatedAt,  List<ApiOrderEvent> timeline)  $default,) {final _that = this;
 switch (_that) {
 case _ApiOrder():
-return $default(_that.id,_that.code,_that.status,_that.serviceType,_that.customer,_that.driver,_that.pickup,_that.drop,_that.distanceMeters,_that.fare,_that.discount,_that.total,_that.voucherCode,_that.paymentMethod,_that.cancel,_that.allowedNextStatuses,_that.canCancel,_that.createdAt,_that.updatedAt,_that.timeline);case _:
+return $default(_that.id,_that.code,_that.status,_that.serviceType,_that.customer,_that.driver,_that.pickup,_that.drop,_that.distanceMeters,_that.fare,_that.discount,_that.total,_that.voucherCode,_that.paymentMethod,_that.rating,_that.cancel,_that.allowedNextStatuses,_that.canCancel,_that.createdAt,_that.updatedAt,_that.timeline);case _:
   throw StateError('Unexpected subclass');
 
 }
@@ -2265,10 +2566,10 @@ return $default(_that.id,_that.code,_that.status,_that.serviceType,_that.custome
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String id,  String code, @OrderStatusConverter()  OrderStatus status,  String serviceType,  ApiParty? customer,  ApiDriverSummary? driver,  ApiLocation pickup,  ApiLocation drop,  int distanceMeters,  int fare,  int discount,  int total,  String? voucherCode,  String paymentMethod,  ApiCancelInfo? cancel, @OrderStatusConverter()  List<OrderStatus> allowedNextStatuses,  bool canCancel,  DateTime? createdAt,  DateTime? updatedAt,  List<ApiOrderEvent> timeline)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String id,  String code, @OrderStatusConverter()  OrderStatus status,  String serviceType,  ApiParty? customer,  ApiDriverSummary? driver,  ApiLocation pickup,  ApiLocation drop,  int distanceMeters,  int fare,  int discount,  int total,  String? voucherCode,  String paymentMethod,  ApiOrderRating? rating,  ApiCancelInfo? cancel, @OrderStatusConverter()  List<OrderStatus> allowedNextStatuses,  bool canCancel,  DateTime? createdAt,  DateTime? updatedAt,  List<ApiOrderEvent> timeline)?  $default,) {final _that = this;
 switch (_that) {
 case _ApiOrder() when $default != null:
-return $default(_that.id,_that.code,_that.status,_that.serviceType,_that.customer,_that.driver,_that.pickup,_that.drop,_that.distanceMeters,_that.fare,_that.discount,_that.total,_that.voucherCode,_that.paymentMethod,_that.cancel,_that.allowedNextStatuses,_that.canCancel,_that.createdAt,_that.updatedAt,_that.timeline);case _:
+return $default(_that.id,_that.code,_that.status,_that.serviceType,_that.customer,_that.driver,_that.pickup,_that.drop,_that.distanceMeters,_that.fare,_that.discount,_that.total,_that.voucherCode,_that.paymentMethod,_that.rating,_that.cancel,_that.allowedNextStatuses,_that.canCancel,_that.createdAt,_that.updatedAt,_that.timeline);case _:
   return null;
 
 }
@@ -2280,7 +2581,7 @@ return $default(_that.id,_that.code,_that.status,_that.serviceType,_that.custome
 @JsonSerializable()
 
 class _ApiOrder implements ApiOrder {
-  const _ApiOrder({required this.id, required this.code, @OrderStatusConverter() required this.status, required this.serviceType, this.customer, this.driver, required this.pickup, required this.drop, this.distanceMeters = 0, this.fare = 0, this.discount = 0, this.total = 0, this.voucherCode, this.paymentMethod = 'cash', this.cancel, @OrderStatusConverter()  List<OrderStatus> allowedNextStatuses = const [], this.canCancel = false, this.createdAt, this.updatedAt,  List<ApiOrderEvent> timeline = const []}): _allowedNextStatuses = allowedNextStatuses,_timeline = timeline;
+  const _ApiOrder({required this.id, required this.code, @OrderStatusConverter() required this.status, required this.serviceType, this.customer, this.driver, required this.pickup, required this.drop, this.distanceMeters = 0, this.fare = 0, this.discount = 0, this.total = 0, this.voucherCode, this.paymentMethod = 'cash', this.rating, this.cancel, @OrderStatusConverter()  List<OrderStatus> allowedNextStatuses = const [], this.canCancel = false, this.createdAt, this.updatedAt,  List<ApiOrderEvent> timeline = const []}): _allowedNextStatuses = allowedNextStatuses,_timeline = timeline;
   factory _ApiOrder.fromJson(Map<String, dynamic> json) => _$ApiOrderFromJson(json);
 
 @override final  String id;
@@ -2297,6 +2598,8 @@ class _ApiOrder implements ApiOrder {
 @override@JsonKey() final  int total;
 @override final  String? voucherCode;
 @override@JsonKey() final  String paymentMethod;
+/// Penilaian penumpang untuk order ini; `null` = belum dinilai.
+@override final  ApiOrderRating? rating;
 @override final  ApiCancelInfo? cancel;
  final  List<OrderStatus> _allowedNextStatuses;
 @override@JsonKey()@OrderStatusConverter() List<OrderStatus> get allowedNextStatuses {
@@ -2329,18 +2632,18 @@ Map<String, dynamic> toJson() {
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _ApiOrder&&(identical(other.id, id) || other.id == id)&&(identical(other.code, code) || other.code == code)&&(identical(other.status, status) || other.status == status)&&(identical(other.serviceType, serviceType) || other.serviceType == serviceType)&&(identical(other.customer, customer) || other.customer == customer)&&(identical(other.driver, driver) || other.driver == driver)&&(identical(other.pickup, pickup) || other.pickup == pickup)&&(identical(other.drop, drop) || other.drop == drop)&&(identical(other.distanceMeters, distanceMeters) || other.distanceMeters == distanceMeters)&&(identical(other.fare, fare) || other.fare == fare)&&(identical(other.discount, discount) || other.discount == discount)&&(identical(other.total, total) || other.total == total)&&(identical(other.voucherCode, voucherCode) || other.voucherCode == voucherCode)&&(identical(other.paymentMethod, paymentMethod) || other.paymentMethod == paymentMethod)&&(identical(other.cancel, cancel) || other.cancel == cancel)&&const DeepCollectionEquality().equals(other.allowedNextStatuses, _allowedNextStatuses)&&(identical(other.canCancel, canCancel) || other.canCancel == canCancel)&&(identical(other.createdAt, createdAt) || other.createdAt == createdAt)&&(identical(other.updatedAt, updatedAt) || other.updatedAt == updatedAt)&&const DeepCollectionEquality().equals(other.timeline, _timeline));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _ApiOrder&&(identical(other.id, id) || other.id == id)&&(identical(other.code, code) || other.code == code)&&(identical(other.status, status) || other.status == status)&&(identical(other.serviceType, serviceType) || other.serviceType == serviceType)&&(identical(other.customer, customer) || other.customer == customer)&&(identical(other.driver, driver) || other.driver == driver)&&(identical(other.pickup, pickup) || other.pickup == pickup)&&(identical(other.drop, drop) || other.drop == drop)&&(identical(other.distanceMeters, distanceMeters) || other.distanceMeters == distanceMeters)&&(identical(other.fare, fare) || other.fare == fare)&&(identical(other.discount, discount) || other.discount == discount)&&(identical(other.total, total) || other.total == total)&&(identical(other.voucherCode, voucherCode) || other.voucherCode == voucherCode)&&(identical(other.paymentMethod, paymentMethod) || other.paymentMethod == paymentMethod)&&(identical(other.rating, rating) || other.rating == rating)&&(identical(other.cancel, cancel) || other.cancel == cancel)&&const DeepCollectionEquality().equals(other.allowedNextStatuses, _allowedNextStatuses)&&(identical(other.canCancel, canCancel) || other.canCancel == canCancel)&&(identical(other.createdAt, createdAt) || other.createdAt == createdAt)&&(identical(other.updatedAt, updatedAt) || other.updatedAt == updatedAt)&&const DeepCollectionEquality().equals(other.timeline, _timeline));
 }
 
 @JsonKey(includeFromJson: false, includeToJson: false)
 @override
 int get hashCode {
-    return Object.hashAll([runtimeType,id,code,status,serviceType,customer,driver,pickup,drop,distanceMeters,fare,discount,total,voucherCode,paymentMethod,cancel,const DeepCollectionEquality().hash(_allowedNextStatuses),canCancel,createdAt,updatedAt,const DeepCollectionEquality().hash(_timeline)]);
+    return Object.hashAll([runtimeType,id,code,status,serviceType,customer,driver,pickup,drop,distanceMeters,fare,discount,total,voucherCode,paymentMethod,rating,cancel,const DeepCollectionEquality().hash(_allowedNextStatuses),canCancel,createdAt,updatedAt,const DeepCollectionEquality().hash(_timeline)]);
 }
 
 @override
 String toString() {
-    return 'ApiOrder(id: $id, code: $code, status: $status, serviceType: $serviceType, customer: $customer, driver: $driver, pickup: $pickup, drop: $drop, distanceMeters: $distanceMeters, fare: $fare, discount: $discount, total: $total, voucherCode: $voucherCode, paymentMethod: $paymentMethod, cancel: $cancel, allowedNextStatuses: $allowedNextStatuses, canCancel: $canCancel, createdAt: $createdAt, updatedAt: $updatedAt, timeline: $timeline)';
+    return 'ApiOrder(id: $id, code: $code, status: $status, serviceType: $serviceType, customer: $customer, driver: $driver, pickup: $pickup, drop: $drop, distanceMeters: $distanceMeters, fare: $fare, discount: $discount, total: $total, voucherCode: $voucherCode, paymentMethod: $paymentMethod, rating: $rating, cancel: $cancel, allowedNextStatuses: $allowedNextStatuses, canCancel: $canCancel, createdAt: $createdAt, updatedAt: $updatedAt, timeline: $timeline)';
 }
 
 
@@ -2351,11 +2654,11 @@ abstract mixin class _$ApiOrderCopyWith<$Res> implements $ApiOrderCopyWith<$Res>
   factory _$ApiOrderCopyWith(_ApiOrder value, $Res Function(_ApiOrder) _then) = __$ApiOrderCopyWithImpl;
 @override @useResult
 $Res call({
- String id, String code,@OrderStatusConverter() OrderStatus status, String serviceType, ApiParty? customer, ApiDriverSummary? driver, ApiLocation pickup, ApiLocation drop, int distanceMeters, int fare, int discount, int total, String? voucherCode, String paymentMethod, ApiCancelInfo? cancel,@OrderStatusConverter() List<OrderStatus> allowedNextStatuses, bool canCancel, DateTime? createdAt, DateTime? updatedAt, List<ApiOrderEvent> timeline
+ String id, String code,@OrderStatusConverter() OrderStatus status, String serviceType, ApiParty? customer, ApiDriverSummary? driver, ApiLocation pickup, ApiLocation drop, int distanceMeters, int fare, int discount, int total, String? voucherCode, String paymentMethod, ApiOrderRating? rating, ApiCancelInfo? cancel,@OrderStatusConverter() List<OrderStatus> allowedNextStatuses, bool canCancel, DateTime? createdAt, DateTime? updatedAt, List<ApiOrderEvent> timeline
 });
 
 
-@override $ApiPartyCopyWith<$Res>? get customer;@override $ApiDriverSummaryCopyWith<$Res>? get driver;@override $ApiLocationCopyWith<$Res> get pickup;@override $ApiLocationCopyWith<$Res> get drop;@override $ApiCancelInfoCopyWith<$Res>? get cancel;
+@override $ApiPartyCopyWith<$Res>? get customer;@override $ApiDriverSummaryCopyWith<$Res>? get driver;@override $ApiLocationCopyWith<$Res> get pickup;@override $ApiLocationCopyWith<$Res> get drop;@override $ApiOrderRatingCopyWith<$Res>? get rating;@override $ApiCancelInfoCopyWith<$Res>? get cancel;
 
 }
 /// @nodoc
@@ -2368,7 +2671,7 @@ class __$ApiOrderCopyWithImpl<$Res>
 
 /// Create a copy of ApiOrder
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? id = null,Object? code = null,Object? status = null,Object? serviceType = null,Object? customer = freezed,Object? driver = freezed,Object? pickup = null,Object? drop = null,Object? distanceMeters = null,Object? fare = null,Object? discount = null,Object? total = null,Object? voucherCode = freezed,Object? paymentMethod = null,Object? cancel = freezed,Object? allowedNextStatuses = null,Object? canCancel = null,Object? createdAt = freezed,Object? updatedAt = freezed,Object? timeline = null,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? id = null,Object? code = null,Object? status = null,Object? serviceType = null,Object? customer = freezed,Object? driver = freezed,Object? pickup = null,Object? drop = null,Object? distanceMeters = null,Object? fare = null,Object? discount = null,Object? total = null,Object? voucherCode = freezed,Object? paymentMethod = null,Object? rating = freezed,Object? cancel = freezed,Object? allowedNextStatuses = null,Object? canCancel = null,Object? createdAt = freezed,Object? updatedAt = freezed,Object? timeline = null,}) {
   return _then(_ApiOrder(
 id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
 as String,code: null == code ? _self.code : code // ignore: cast_nullable_to_non_nullable
@@ -2384,7 +2687,8 @@ as int,discount: null == discount ? _self.discount : discount // ignore: cast_nu
 as int,total: null == total ? _self.total : total // ignore: cast_nullable_to_non_nullable
 as int,voucherCode: freezed == voucherCode ? _self.voucherCode : voucherCode // ignore: cast_nullable_to_non_nullable
 as String?,paymentMethod: null == paymentMethod ? _self.paymentMethod : paymentMethod // ignore: cast_nullable_to_non_nullable
-as String,cancel: freezed == cancel ? _self.cancel : cancel // ignore: cast_nullable_to_non_nullable
+as String,rating: freezed == rating ? _self.rating : rating // ignore: cast_nullable_to_non_nullable
+as ApiOrderRating?,cancel: freezed == cancel ? _self.cancel : cancel // ignore: cast_nullable_to_non_nullable
 as ApiCancelInfo?,allowedNextStatuses: null == allowedNextStatuses ? _self._allowedNextStatuses : allowedNextStatuses // ignore: cast_nullable_to_non_nullable
 as List<OrderStatus>,canCancel: null == canCancel ? _self.canCancel : canCancel // ignore: cast_nullable_to_non_nullable
 as bool,createdAt: freezed == createdAt ? _self.createdAt : createdAt // ignore: cast_nullable_to_non_nullable
@@ -2435,6 +2739,18 @@ $ApiLocationCopyWith<$Res> get drop {
   
   return $ApiLocationCopyWith<$Res>(_self.drop, (value) {
     return _then(_self.copyWith(drop: value));
+  });
+}/// Create a copy of ApiOrder
+/// with the given fields replaced by the non-null parameter values.
+@override
+@pragma('vm:prefer-inline')
+$ApiOrderRatingCopyWith<$Res>? get rating {
+    if (_self.rating == null) {
+    return null;
+  }
+
+  return $ApiOrderRatingCopyWith<$Res>(_self.rating!, (value) {
+    return _then(_self.copyWith(rating: value));
   });
 }/// Create a copy of ApiOrder
 /// with the given fields replaced by the non-null parameter values.

@@ -94,6 +94,10 @@ class AuthController extends StateNotifier<AuthState> {
   }
 
   Future<void> _persist(ApiAuthSession session) async {
+    // Token lama dihapus **sebelum** yang baru disimpan: sesi sebelumnya tidak boleh
+    // tertinggal di storage (server juga sudah mencabut refresh token lamanya saat login).
+    await _tokens.clear();
+
     await _tokens.save(
       TokenPair(
         accessToken: session.accessToken,

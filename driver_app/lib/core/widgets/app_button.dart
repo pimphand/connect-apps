@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../theme/app_theme.dart';
 
-enum AppButtonVariant { primary, outlined, danger, ghost }
+enum AppButtonVariant { primary, outlined, danger, dangerOutlined, ghost }
 
 class AppButton extends StatelessWidget {
   const AppButton({
@@ -29,6 +29,7 @@ class AppButton extends StatelessWidget {
   Color get _loaderColor => switch (variant) {
     AppButtonVariant.primary || AppButtonVariant.danger => Colors.white,
     AppButtonVariant.outlined => AppColors.primary,
+    AppButtonVariant.dangerOutlined => AppColors.error,
     AppButtonVariant.ghost => AppColors.textSecondary,
   };
 
@@ -50,6 +51,13 @@ class AppButton extends StatelessWidget {
       AppButtonVariant.outlined => OutlinedButton.styleFrom(
         foregroundColor: AppColors.primary,
         side: const BorderSide(color: AppColors.primary, width: 1.5),
+        shape: baseShape,
+      ),
+      // Garis tegas, bukan isian: tindakan merusak/menolak harus terbaca jelas tanpa
+      // merebut peran dari tombol utama di sebelahnya.
+      AppButtonVariant.dangerOutlined => OutlinedButton.styleFrom(
+        foregroundColor: AppColors.error,
+        side: const BorderSide(color: AppColors.error, width: 1.5),
         shape: baseShape,
       ),
       AppButtonVariant.danger => FilledButton.styleFrom(
@@ -108,7 +116,7 @@ class AppButton extends StatelessWidget {
           style: style,
           child: child,
         ),
-        AppButtonVariant.outlined => OutlinedButton(
+        AppButtonVariant.outlined || AppButtonVariant.dangerOutlined => OutlinedButton(
           onPressed: _disabled ? null : onPressed,
           style: style,
           child: child,

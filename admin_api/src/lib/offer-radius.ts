@@ -67,3 +67,23 @@ export function isWithinOfferRadius(distance: number | null, radiusMeters?: numb
 
   return distance <= (radiusMeters ?? DRIVER_OFFER_RADIUS_METERS);
 }
+
+/**
+ * Posisi yang dipakai untuk menyusun daftar tawaran: kiriman klien bila ada, selain itu
+ * posisi yang sudah tersimpan di server.
+ *
+ * Aplikasi driver tidak mengirim koordinat saat meminta snapshot — server sudah punya posisi
+ * dari laporan `/driver/location` dan `/driver/availability`. Tanpa cadangan ini daftarnya
+ * selalu kosong (entri tanpa jarak dianggap di luar radius), dan itulah yang membuat driver
+ * terdekat tidak pernah melihat order. Posisi tersimpan juga yang dipakai saat ACC
+ * (`driverAcceptOrder`), jadi yang dilihat dan yang boleh diambil memakai acuan yang sama.
+ */
+export function resolveOfferPosition(
+  requested: { lat?: number | undefined; lng?: number | undefined },
+  stored: { lat: number | null; lng: number | null },
+): { lat: number | undefined; lng: number | undefined } {
+  return {
+    lat: requested.lat ?? stored.lat ?? undefined,
+    lng: requested.lng ?? stored.lng ?? undefined,
+  };
+}

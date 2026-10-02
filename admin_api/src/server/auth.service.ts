@@ -16,6 +16,7 @@ import {
 import {
   issueRefreshToken,
   resolveRefreshToken,
+  revokeAllRefreshTokens,
   revokeRefreshToken,
   signAccessToken,
 } from '@/lib/auth/jwt';
@@ -51,13 +52,48 @@ export interface DriverSession {
 }
 
 /**
+ * Metadata perangkat yang menemani satu percobaan login. Semua opsional — barisnya tetap
+ * dicatat walau klien tidak mengirim apa pun (mis. permintaan dari luar aplikasi).
+ */
+export interface LoginDevice {
+  platform?: string | undefined;
+  brand?: string | undefined;
+  model?: string | undefined;
+  os_name?: string | undefined;
+  os_version?: string | undefined;
+  app_version?: string | undefined;
+  cpu_cores?: number | undefined;
+}
+
+/**
  * `login_attempts.email` dipakai sebagai identifier umum: email untuk penumpang,
  * nomor telepon untuk driver.
+ *
+ * Metadata perangkat disimpan apa adanya untuk audit "siapa masuk dari mana". `ip` datang
+ * dari header (tidak bisa dipalsukan klien lewat body), `user_agent` diambil dari request.
  */
-async function recordLoginAttempt(email: string, ip: string, success: boolean): Promise<void> {
-  await db
-    .insert(loginAttempts)
-    .values({ id: randomUUID(), email: email.toLowerCase(), ip, success });
+async function recordLoginAttempt(
+  email: string,
+  ip: string,
+  success: boolean,
+  meta: { userAgent?: string | undefined; device?: LoginDevice | undefined } = {},
+): Promise<void> {
+  const device = meta.device ?? {};
+
+  await db.insert(loginAttempts).values({
+    id: randomUUID(),
+    email: email.toLowerCase(),
+    ip,
+    success,
+    userAgent: meta.userAgent?.slice(0, 250) ?? null,
+    platform: device.platform ?? null,
+    deviceBrand: device.brand ?? null,
+    deviceModel: device.model ?? null,
+    osName: device.os_name ?? null,
+    osVersion: device.os_version ?? null,
+    appVersion: device.app_version ?? null,
+    cpuCores: device.cpu_cores ?? null,
+  });
 }
 
 async function recentFailures(email: string): Promise<number> {
@@ -155,6 +191,8 @@ export async function loginCustomer(input: {
   email: string;
   password: string;
   ip: string;
+  userAgent?: string | undefined;
+  device?: LoginDevice | undefined;
 }): Promise<AuthSession> {
   await enforceRateLimit({ bucket: `auth:login:ip:${input.ip}`, limit: 10, windowSeconds: 60 });
   await assertAccountNotLocked(input.email);
@@ -162,18 +200,23 @@ export async function loginCustomer(input: {
   const email = input.email.trim().toLowerCase();
   const [user] = await db.select().from(users).where(eq(users.email, email)).limit(1);
 
+  const meta = { userAgent: input.userAgent, device: input.device };
   const passwordMatches = user ? await verifyPassword(user.passwordHash, input.password) : false;
   if (!user || !passwordMatches || user.deletedAt) {
-    await recordLoginAttempt(email, input.ip, false);
+    await recordLoginAttempt(email, input.ip, false, meta);
     throw new AppError('LOGIN_FAILED', 401, 'Email atau kata sandi tidak sesuai.');
   }
 
   if (user.status === 'blocked') {
-    await recordLoginAttempt(email, input.ip, false);
+    await recordLoginAttempt(email, input.ip, false, meta);
     throw new AppError('ACCOUNT_BLOCKED', 403, 'Akun Anda diblokir. Hubungi dukungan Connect.');
   }
 
-  await recordLoginAttempt(email, input.ip, true);
+  await recordLoginAttempt(email, input.ip, true, meta);
+
+  // Satu akun, satu sesi: refresh token dari perangkat/sesi sebelumnya dicabut supaya
+  // tidak bisa dipakai menukar access token baru setelah login ini.
+  await revokeAllRefreshTokens('customer', user.id);
 
   return buildSession(user);
 }
@@ -276,6 +319,8 @@ export async function loginDriver(input: {
   phone: string;
   password: string;
   ip: string;
+  userAgent?: string | undefined;
+  device?: LoginDevice | undefined;
 }): Promise<DriverSession> {
   await enforceRateLimit({ bucket: `auth:driver-login:ip:${input.ip}`, limit: 10, windowSeconds: 60 });
 
@@ -288,6 +333,8 @@ export async function loginDriver(input: {
     .where(inArray(drivers.phone, candidates))
     .limit(1);
 
+  const meta = { userAgent: input.userAgent, device: input.device };
+
   // Tanpa password_hash (baris lama / dibuat admin tanpa kata sandi) dianggap salah.
   const passwordMatches =
     driver?.passwordHash && !driver.deletedAt
@@ -295,16 +342,19 @@ export async function loginDriver(input: {
       : false;
 
   if (!driver || !passwordMatches || driver.deletedAt) {
-    await recordLoginAttempt(normalizeIndonesianPhone(input.phone), input.ip, false);
+    await recordLoginAttempt(normalizeIndonesianPhone(input.phone), input.ip, false, meta);
     throw new AppError('LOGIN_FAILED', 401, 'Nomor telepon atau kata sandi tidak sesuai.');
   }
 
   if (driver.status === 'suspended') {
-    await recordLoginAttempt(normalizeIndonesianPhone(input.phone), input.ip, false);
+    await recordLoginAttempt(normalizeIndonesianPhone(input.phone), input.ip, false, meta);
     throw new AppError('DRIVER_SUSPENDED', 403, 'Akun driver ditangguhkan. Hubungi admin Connect.');
   }
 
-  await recordLoginAttempt(normalizeIndonesianPhone(input.phone), input.ip, true);
+  await recordLoginAttempt(normalizeIndonesianPhone(input.phone), input.ip, true, meta);
+
+  // Satu akun, satu sesi — sama seperti penumpang: sesi driver lama dicabut di sini.
+  await revokeAllRefreshTokens('driver', driver.id);
 
   const [accessToken, refreshToken] = await Promise.all([
     signAccessToken({ subjectId: driver.id, role: 'driver' }),
@@ -406,7 +456,7 @@ export async function loginStaff(input: {
   const passwordMatches = staff ? await verifyPassword(staff.passwordHash, input.password) : false;
 
   if (!staff || !passwordMatches) {
-    await recordLoginAttempt(email, input.ip, false);
+    await recordLoginAttempt(email, input.ip, false, { userAgent: input.userAgent });
     await recordAudit({
       staffUserId: staff?.id ?? null,
       action: 'staff.login_failed',
@@ -418,11 +468,11 @@ export async function loginStaff(input: {
   }
 
   if (staff.status !== 'active') {
-    await recordLoginAttempt(email, input.ip, false);
+    await recordLoginAttempt(email, input.ip, false, { userAgent: input.userAgent });
     throw new AppError('STAFF_INACTIVE', 403, 'Akun ini tidak bisa dipakai lagi. Hubungi admin.');
   }
 
-  await recordLoginAttempt(email, input.ip, true);
+  await recordLoginAttempt(email, input.ip, true, { userAgent: input.userAgent });
 
   const session = await createDashboardSession(staff.id, {
     ip: input.ip,

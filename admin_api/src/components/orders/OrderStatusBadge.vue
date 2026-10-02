@@ -1,8 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 
-import { Badge } from '@/components/ui/badge';
-import { cn } from '@/lib/utils';
+import StatusBadge from '@/components/dashboard/StatusBadge.vue';
 import { orderStatusPresentation } from '@/lib/order-status';
 import type { OrderStatus } from '@/types/orders';
 
@@ -14,7 +13,5 @@ const presentation = computed(() => orderStatusPresentation(props.status));
 </script>
 
 <template>
-  <Badge :class="cn('border-transparent', presentation.className)">
-    {{ presentation.label }}
-  </Badge>
+  <StatusBadge :label="presentation.label" :tone="presentation.tone" />
 </template>

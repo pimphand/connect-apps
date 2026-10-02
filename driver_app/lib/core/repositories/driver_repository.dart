@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../device/device_info_service.dart';
 import '../models/api_models.dart';
 import '../models/driver_models.dart';
 import '../models/models.dart';
@@ -84,6 +85,10 @@ abstract class DriverRepository {
   /// `pending|searching_driver|driver_assigned` → `driver_assigned`.
   Future<ApiOrder> acceptOrder(String orderId);
 
+  /// Menolak tawaran/daftar order. Server mencatatnya supaya order itu tidak ditawari lagi
+  /// ke driver ini; status order tidak berubah.
+  Future<void> declineOrder(String orderId);
+
   /// `driver_assigned` → `driver_arriving`.
   Future<ApiOrder> markArriving(String orderId);
 
@@ -162,15 +167,19 @@ class ApiOrderRouteResult {
 }
 
 class HttpDriverRepository implements DriverRepository {
-  HttpDriverRepository(this._client);
+  HttpDriverRepository(this._client, this._devices);
 
   final ApiClient _client;
+  final DeviceInfoService _devices;
 
   @override
   Future<DriverAuthSession> login({required String phone, required String password}) async {
+    // Info perangkat menemani login untuk audit; `ip` diisi server dari header.
+    final device = await _devices.collect();
+
     final json = await _client.postJson(
       '/api/v1/driver/auth/login',
-      body: {'phone': phone.trim(), 'password': password},
+      body: {'phone': phone.trim(), 'password': password, 'device': device},
     );
 
     return DriverAuthSession.fromJson(json);
@@ -311,6 +320,11 @@ class HttpDriverRepository implements DriverRepository {
 
   @override
   Future<ApiOrder> acceptOrder(String orderId) => _action('/api/v1/orders/$orderId/accept');
+
+  @override
+  Future<void> declineOrder(String orderId) async {
+    await _client.postVoid('/api/v1/orders/$orderId/decline');
+  }
 
   @override
   Future<ApiOrder> markArriving(String orderId) => _action('/api/v1/orders/$orderId/arriving');
@@ -459,5 +473,8 @@ class HttpDriverRepository implements DriverRepository {
 }
 
 final driverRepositoryProvider = Provider<DriverRepository>(
-  (ref) => HttpDriverRepository(ref.watch(apiClientProvider)),
+  (ref) => HttpDriverRepository(
+    ref.watch(apiClientProvider),
+    ref.watch(deviceInfoServiceProvider),
+  ),
 );

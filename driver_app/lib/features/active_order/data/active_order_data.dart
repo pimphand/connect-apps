@@ -1,7 +1,13 @@
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:geolocator/geolocator.dart';
 
+import '../../../core/location/location_service.dart';
+import '../../../core/maps/http_map_service.dart';
+import '../../../core/maps/map_service.dart';
+import '../../../core/maps/map_types.dart';
+import '../../../core/maps/off_route.dart';
 import '../../../core/models/api_models.dart';
 import '../../../core/models/models.dart';
 import '../../../core/network/api_exception.dart';
@@ -102,17 +108,31 @@ class ActiveOrderState {
     this.errorMessage,
     this.notice,
     this.lastUpdated,
+    this.offRoute = false,
+    this.rawVehicle,
+    this.rawBearing = 0,
   });
 
   final ApiOrder? order;
 
   /// Geometri rute dari server; dipertahankan saat snapshot berikutnya memakai
-  /// `include_route=false` supaya garis tidak hilang.
+  /// `include_route=false` supaya garis tidak hilang. Saat driver keluar jalur, isinya
+  /// adalah garis hasil generate ulang lokal (lihat `_regenerateRoute`).
   final List<ApiRoutePoint> polyline;
   final RouteLeg? leg;
   final ApiRouteProgress? progress;
   final RealtimeConnectionState connection;
   final bool loading;
+
+  /// `true` saat posisi GPS mentah berada jauh dari jalur tetap. Selama itu ikon motor
+  /// mengikuti [rawVehicle], bukan `progress.snapped` yang membeku di garis lama.
+  final bool offRoute;
+
+  /// Pembacaan GPS mentah terakhir; dipakai mendeteksi keluar jalur dan menggerakkan ikon.
+  final ApiRoutePoint? rawVehicle;
+
+  /// Arah gerak dari dua posisi mentah terakhir (derajat, 0 = utara).
+  final double rawBearing;
 
   /// Aksi yang sedang dikirim ke server (`null` = tidak ada tombol yang berjalan).
   final OrderAction? acting;
@@ -129,11 +149,19 @@ class ActiveOrderState {
 
   bool get isBusy => acting != null;
 
-  /// Posisi ikon motor: `progress.snapped` (sudah ditempelkan ke garis), bukan posisi mentah —
-  /// supaya ikon tidak berjalan di luar jalan (§5.5).
-  ApiRoutePoint? get vehicle => progress?.snapped;
+  /// Posisi ikon motor.
+  ///
+  /// Di jalur tetap: `progress.snapped` dari server (sudah ditempelkan ke garis), supaya
+  /// ikon tidak berjalan di luar jalan (§5.5). Saat keluar jalur: posisi GPS **mentah**,
+  /// karena `snapped` membeku di titik terdekat garis lama sehingga ikon tampak diam di
+  /// tempat sementara driver sudah jauh — justru itu yang dilaporkan pengguna.
+  ApiRoutePoint? get vehicle =>
+      offRoute && rawVehicle != null ? rawVehicle : progress?.snapped;
 
-  double get bearing => progress?.bearingDegrees ?? 0;
+  double get bearing {
+    if (offRoute && rawVehicle != null) return rawBearing;
+    return progress?.bearingDegrees ?? 0;
+  }
   int get etaSeconds => progress?.etaSeconds ?? 0;
   int get remainingMeters => progress?.remainingMeters ?? 0;
 
@@ -178,6 +206,9 @@ class ActiveOrderState {
     String? notice,
     bool clearNotice = false,
     DateTime? lastUpdated,
+    bool? offRoute,
+    ApiRoutePoint? rawVehicle,
+    double? rawBearing,
   }) {
     return ActiveOrderState(
       order: order ?? this.order,
@@ -190,6 +221,9 @@ class ActiveOrderState {
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
       notice: clearNotice ? null : (notice ?? this.notice),
       lastUpdated: lastUpdated ?? this.lastUpdated,
+      offRoute: offRoute ?? this.offRoute,
+      rawVehicle: rawVehicle ?? this.rawVehicle,
+      rawBearing: rawBearing ?? this.rawBearing,
     );
   }
 }
@@ -215,6 +249,16 @@ class ActiveOrderController extends StateNotifier<ActiveOrderState> {
 
   StreamSubscription<OrderChannelEvent>? _events;
   StreamSubscription<RealtimeConnectionState>? _connection;
+  StreamSubscription<Position>? _positions;
+
+  /// Deteksi keluar jalur + nilai jalur tetap sebagai pembanding.
+  ///
+  /// `_referencePolyline` sengaja **terpisah** dari `state.polyline`: garis yang tampil
+  /// bisa diganti hasil generate ulang lokal, sementara lama keluar jalur harus diukur
+  /// terhadap jalur yang sudah ditetapkan, bukan terhadap garis penggantinya.
+  final OffRouteTracker _offRoute = OffRouteTracker();
+  List<ApiRoutePoint> _referencePolyline = const [];
+  ApiRoutePoint? _lastRawFix;
   bool _started = false;
 
   Future<void> start() async {
@@ -223,6 +267,17 @@ class ActiveOrderController extends StateNotifier<ActiveOrderState> {
 
     _events = _realtime.events.listen(_onEvent);
     _connection = _realtime.connectionState.listen(_onConnectionChange);
+
+    // Posisi mentah, di luar `progress.snapped`: dipakai mendeteksi keluar jalur dan
+    // menggerakkan ikon begitu jalur tetap tidak lagi mewakili posisi driver.
+    _positions = _ref.read(locationServiceProvider).positionStream().listen(
+      _onPosition,
+      onError: (Object _) {
+        // Izin dicabut / GPS mati: hentikan pantauan; layar tetap hidup dengan data terakhir.
+        _positions?.cancel();
+        _positions = null;
+      },
+    );
 
     await _loadOrder();
     await refresh(includeRoute: true);
@@ -249,8 +304,20 @@ class ActiveOrderController extends StateNotifier<ActiveOrderState> {
 
       final fetched = result.route.polyline;
 
+      if (fetched.isNotEmpty) {
+        // Geometri server adalah "jalur yang ditetapkan" — pembanding deteksi keluar jalur.
+        if (!_samePolyline(fetched, _referencePolyline)) _offRoute.resetStint();
+        _referencePolyline = fetched;
+      }
+
+      // Selama keluar jalur, garis yang tampil adalah hasil generate ulang lokal; snapshot
+      // server tidak menimpanya sampai driver kembali ke jalur tetap.
+      final display = fetched.isEmpty
+          ? state.polyline
+          : (state.offRoute ? state.polyline : fetched);
+
       state = state.copyWith(
-        polyline: fetched.isNotEmpty ? fetched : state.polyline,
+        polyline: display,
         leg: result.route.leg,
         progress: result.progress,
         loading: false,
@@ -279,6 +346,139 @@ class ActiveOrderController extends StateNotifier<ActiveOrderState> {
     }
   }
 
+  /// Satu pembacaan GPS mentah: perbarui posisi ikon dan, bila driver keluar dari jalur
+  /// tetap, minta garis rute digambar ulang.
+  void _onPosition(Position position) {
+    if (!mounted) return;
+
+    final at = DateTime.now();
+    final fix = ApiRoutePoint(lat: position.latitude, lng: position.longitude);
+    final result = _offRoute.update(
+      position: fix,
+      route: _referencePolyline,
+      at: at,
+    );
+
+    final bearing = _rawBearingFor(fix);
+
+    if (!result.offRoute) {
+      // Selama di jalur, ikon sudah memakai `progress.snapped`; menyimpan posisi mentah
+      // setiap detik hanya akan membangun ulang layar tanpa mengubah apa pun.
+      if (state.offRoute) {
+        state = state.copyWith(
+          offRoute: false,
+          rawVehicle: fix,
+          rawBearing: bearing,
+          lastUpdated: at,
+        );
+        // Kembali ke jalur tetap: ambil ulang geometri kanonik dari server supaya garis dan
+        // ETA kembali memakai satu sumber yang sama dengan peta penumpang.
+        unawaited(refresh(includeRoute: true));
+      }
+      return;
+    }
+
+    state = state.copyWith(
+      offRoute: true,
+      rawVehicle: fix,
+      rawBearing: bearing,
+      lastUpdated: at,
+    );
+
+    final anchor = result.anchor;
+    final shouldRegenerate =
+        result.decision == OffRouteDecision.regenerateFromPosition ||
+        result.decision == OffRouteDecision.regenerateFromAnchor;
+    if (shouldRegenerate && anchor != null) {
+      unawaited(
+        _regenerateRoute(anchor, state.leg ?? routeLegForStatus(state.status)),
+      );
+    }
+  }
+
+  /// Arah gerak dari dua posisi mentah terakhir.
+  ///
+  /// Pembacaan yang terlalu dekat (< 5 m) tidak memberi arah yang berarti — pertahankan
+  /// arah sebelumnya supaya ikon tidak berputar liar saat driver berhenti.
+  double _rawBearingFor(ApiRoutePoint fix) {
+    final previous = _lastRawFix;
+    _lastRawFix = fix;
+
+    if (previous == null) return state.rawBearing;
+
+    final distance = haversineMeters(
+      previous.lat,
+      previous.lng,
+      fix.lat,
+      fix.lng,
+    );
+    if (distance < 5) return state.rawBearing;
+
+    return bearingBetween(previous, fix);
+  }
+
+  /// Menggambar ulang rute dari [from] ke titik tujuan leg lewat penyedia peta klien.
+  ///
+  /// Sengaja hanya di sisi driver: geometri server untuk leg `pickup` dibekukan saat ACC
+  /// supaya peta penumpang tidak melompat-lompat, jadi garis pengganti jalur tidak boleh
+  /// menimpa penyimpanan itu. Yang berubah di sini hanya tampilan driver.
+  Future<void> _regenerateRoute(ApiRoutePoint from, RouteLeg leg) async {
+    final target = _targetForLeg(leg);
+    if (target == null) return;
+
+    try {
+      final result = await _ref.read(mapServiceProvider).getRoute(
+        origin: LocationResult(
+          latitude: from.lat,
+          longitude: from.lng,
+          address: '',
+        ),
+        destination: LocationResult(
+          latitude: target.lat,
+          longitude: target.lng,
+          address: target.address,
+        ),
+      );
+      if (!mounted) return;
+
+      final points = result.points
+          .map((point) => ApiRoutePoint(lat: point.latitude, lng: point.longitude))
+          .toList(growable: false);
+      if (points.length < 2) return;
+
+      state = state.copyWith(polyline: points, lastUpdated: DateTime.now());
+    } on MapServiceException {
+      // Penyedia rute gagal secara tak terduga: gambar garis lurus ke tujuan — sama seperti
+      // fallback backend — supaya driver tetap punya arah alih-alih garis lama yang sudah
+      // ditinggalkan. Ikon tetap mengikuti posisi mentah.
+      if (!mounted) return;
+      state = state.copyWith(
+        polyline: [from, ApiRoutePoint(lat: target.lat, lng: target.lng)],
+        lastUpdated: DateTime.now(),
+      );
+    }
+  }
+
+  /// Titik akhir leg yang sedang dijalani: titik jemput saat penjemputan, tujuan saat antar.
+  ApiLocation? _targetForLeg(RouteLeg leg) {
+    final order = state.order;
+    if (order == null) return null;
+
+    return leg == RouteLeg.pickup ? order.pickup : order.drop;
+  }
+
+  static bool _samePolyline(List<ApiRoutePoint> a, List<ApiRoutePoint> b) {
+    if (identical(a, b)) return true;
+    if (a.isEmpty || b.isEmpty || a.length != b.length) return false;
+
+    final first = a.first;
+    final last = a.last;
+    return first.lat == b.first.lat &&
+        first.lng == b.first.lng &&
+        last.lat == b.last.lat &&
+        last.lng == b.last.lng;
+  }
+
   void _onEvent(OrderChannelEvent event) {
     if (!mounted) return;
 
@@ -291,10 +491,14 @@ class ActiveOrderController extends StateNotifier<ActiveOrderState> {
 
         state = state.copyWith(
           order: state.order?.copyWith(status: status),
-          polyline: route != null && route.polyline.isNotEmpty ? route.polyline : state.polyline,
+          // Event kanal biasanya hanya membawa ringkasan rute tanpa geometri; kalau ada
+          // geometri baru pun, garis hasil generate ulang lokal tidak ditimpa selagi
+          // driver masih di luar jalur.
+          polyline: !state.offRoute && route != null && route.polyline.isNotEmpty
+              ? route.polyline
+              : state.polyline,
           leg: route?.leg ?? state.leg,
-          // Progres yang hilang hanya menghilangkan angka sisa jarak sesaat; posisi mentah
-          // tidak dipakai supaya ikon tidak melompat keluar garis.
+          // Progres yang hilang hanya menghilangkan angka sisa jarak sesaat.
           progress: progress ?? state.progress,
           lastUpdated: DateTime.now(),
         );
@@ -409,6 +613,7 @@ class ActiveOrderController extends StateNotifier<ActiveOrderState> {
   void dispose() {
     _events?.cancel();
     _connection?.cancel();
+    _positions?.cancel();
     // Socket milik `orderRealtimeProvider` (dipakai bersama layar chat).
     super.dispose();
   }

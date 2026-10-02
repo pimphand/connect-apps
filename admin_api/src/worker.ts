@@ -1,7 +1,9 @@
 import { handle } from '@astrojs/cloudflare/handler';
 
+import { runWithDatabase } from './db/client';
 import { handleChannelRequest, isChannelRequest } from './realtime/channel-route';
 import { OrderChannel } from './realtime/order-channel';
+import { runOfferScheduler } from './server/offer-scheduler.service';
 
 /**
  * Entry Worker kustom (dirujuk `main` di wrangler.jsonc).
@@ -21,5 +23,18 @@ export default {
     if (isChannelRequest(request)) return handleChannelRequest(request, env);
 
     return handle(request, env, ctx);
+  },
+
+  /**
+   * Cron Trigger: mengevaluasi tawaran yang kedaluwarsa, menawarkan gelombang berikutnya, dan
+   * memulihkan skor driver. Dijalankan lewat `runWithDatabase` supaya punya koneksi sendiri
+   * (Hyperdrive), sama seperti request biasa.
+   */
+  async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+    ctx.waitUntil(
+      runWithDatabase(env, async () => {
+        await runOfferScheduler();
+      }),
+    );
   },
 } satisfies ExportedHandler<Env>;

@@ -106,11 +106,27 @@ export async function revokeRefreshToken(token: string): Promise<void> {
     .where(eq(refreshTokens.tokenHash, hashToken(token)));
 }
 
-export async function revokeAllRefreshTokens(subjectId: string): Promise<void> {
+/**
+ * Mencabut **semua** refresh token milik satu subjek (penumpang/driver).
+ *
+ * Dipakai saat login baru: sesi lama tidak boleh lagi bisa menukar refresh tokennya,
+ * sehingga satu akun hanya punya satu sesi hidup. `subjectType` wajib ikut disaring
+ * karena id penumpang dan driver ada di dua tabel terpisah.
+ */
+export async function revokeAllRefreshTokens(
+  subjectType: 'customer' | 'driver',
+  subjectId: string,
+): Promise<void> {
   await db
     .update(refreshTokens)
     .set({ revokedAt: new Date(), updatedAt: new Date() })
-    .where(and(eq(refreshTokens.subjectId, subjectId), isNull(refreshTokens.revokedAt)));
+    .where(
+      and(
+        eq(refreshTokens.subjectType, subjectType),
+        eq(refreshTokens.subjectId, subjectId),
+        isNull(refreshTokens.revokedAt),
+      ),
+    );
 }
 
 export interface CustomerPrincipal {

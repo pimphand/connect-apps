@@ -157,6 +157,12 @@ export interface ChannelOrderOffer {
   /** Jarak driver → titik jemput saat event dibuat; null kalau posisi driver belum ada. */
   distance_to_pickup_meters: number | null;
   created_at: string;
+  /**
+   * Batas akhir jendela tawaran (ISO, UTC). Klien memakainya untuk menghitung mundur dan
+   * menghilangkan kartu tepat waktu walau event penghapusan terlambat/terlewat.
+   * `null` pada siaran radius cadangan yang tidak punya jendela per driver.
+   */
+  expires_at: string | null;
 }
 
 /** Order baru di sekitar driver. */

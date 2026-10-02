@@ -3,6 +3,7 @@ import EmptyState from '@/components/dashboard/EmptyState.astro';
 import ErrorState from '@/components/dashboard/ErrorState.astro';
 import FlashMessage from '@/components/dashboard/FlashMessage.astro';
 import PageHeader from '@/components/dashboard/PageHeader.astro';
+import StatusBadge from '@/components/dashboard/StatusBadge.vue';
 import DashboardLayout from '@/layouts/DashboardLayout.astro';
 import { assertPermission, hasPermission } from '@/lib/auth/rbac';
 import { formatAppDateTime } from '@/lib/datetime';
@@ -128,7 +129,12 @@ const now = new Date();
                     <span class="block text-xs text-destructive">Sudah kedaluwarsa</span>
                   )}
                 </td>
-                <td class="px-3 py-2">{voucher.is_active ? 'Aktif' : 'Nonaktif'}</td>
+                <td class="px-3 py-2">
+                  <StatusBadge
+                    label={voucher.is_active ? 'Aktif' : 'Nonaktif'}
+                    tone={voucher.is_active ? 'success' : 'muted'}
+                  />
+                </td>
                 {canManage && (
                   <td class="px-3 py-2">
                     <form method="post" action={`/api/dashboard/vouchers/${voucher.id}`}>

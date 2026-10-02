@@ -11,6 +11,7 @@
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:connect_driver/core/maps/map_markers.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -39,6 +40,17 @@ void main() {
     final codec = await ui.instantiateImageCodec(data.buffer.asUint8List());
     final frame = await codec.getNextFrame();
     expect(frame.image.width, greaterThan(0), reason: 'logo tidak bisa didekode');
+  });
+
+  test('ikon driver di peta terdaftar sebagai aset dan bisa didekode', () async {
+    // Jalur aset yang salah ketik tidak muncul sebagai galat kompilasi: `Image.asset` baru
+    // mengeluh saat marker benar-benar digambar, yaitu di perangkat. Uji ini menutup celah itu.
+    final data = await rootBundle.load(driverMarkerAsset);
+    expect(data.lengthInBytes, greaterThan(0), reason: '$driverMarkerAsset kosong');
+
+    final codec = await ui.instantiateImageCodec(data.buffer.asUint8List());
+    final frame = await codec.getNextFrame();
+    expect(frame.image.width, frame.image.height, reason: 'ikon penanda harus persegi');
   });
 
   test('versi simbol tidak ikut dibundel — ia sumber ikon, bukan aset runtime', () async {

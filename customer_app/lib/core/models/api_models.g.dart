@@ -80,6 +80,8 @@ _ApiDriverSummary _$ApiDriverSummaryFromJson(Map<String, dynamic> json) =>
       plateNumber: json['plate_number'] as String? ?? '',
       status: json['status'] as String? ?? 'offline',
       isOnline: json['is_online'] as bool? ?? false,
+      rating: (json['rating'] as num?)?.toDouble(),
+      ratingCount: (json['rating_count'] as num?)?.toInt() ?? 0,
     );
 
 Map<String, dynamic> _$ApiDriverSummaryToJson(_ApiDriverSummary instance) =>
@@ -91,6 +93,8 @@ Map<String, dynamic> _$ApiDriverSummaryToJson(_ApiDriverSummary instance) =>
       'plate_number': instance.plateNumber,
       'status': instance.status,
       'is_online': instance.isOnline,
+      'rating': ?instance.rating,
+      'rating_count': instance.ratingCount,
     };
 
 _ApiCancelInfo _$ApiCancelInfoFromJson(Map<String, dynamic> json) =>
@@ -149,6 +153,24 @@ Json? _$JsonConverterToJson<Json, Value>(
   Json? Function(Value value) toJson,
 ) => value == null ? null : toJson(value);
 
+_ApiOrderRating _$ApiOrderRatingFromJson(Map<String, dynamic> json) =>
+    _ApiOrderRating(
+      orderId: json['order_id'] as String,
+      stars: (json['stars'] as num).toInt(),
+      comment: json['comment'] as String?,
+      createdAt: json['created_at'] == null
+          ? null
+          : DateTime.parse(json['created_at'] as String),
+    );
+
+Map<String, dynamic> _$ApiOrderRatingToJson(_ApiOrderRating instance) =>
+    <String, dynamic>{
+      'order_id': instance.orderId,
+      'stars': instance.stars,
+      'comment': ?instance.comment,
+      'created_at': ?instance.createdAt?.toIso8601String(),
+    };
+
 _ApiOrder _$ApiOrderFromJson(Map<String, dynamic> json) => _ApiOrder(
   id: json['id'] as String,
   code: json['code'] as String,
@@ -168,6 +190,9 @@ _ApiOrder _$ApiOrderFromJson(Map<String, dynamic> json) => _ApiOrder(
   total: (json['total'] as num?)?.toInt() ?? 0,
   voucherCode: json['voucher_code'] as String?,
   paymentMethod: json['payment_method'] as String? ?? 'cash',
+  rating: json['rating'] == null
+      ? null
+      : ApiOrderRating.fromJson(json['rating'] as Map<String, dynamic>),
   cancel: json['cancel'] == null
       ? null
       : ApiCancelInfo.fromJson(json['cancel'] as Map<String, dynamic>),
@@ -205,6 +230,7 @@ Map<String, dynamic> _$ApiOrderToJson(_ApiOrder instance) => <String, dynamic>{
   'total': instance.total,
   'voucher_code': ?instance.voucherCode,
   'payment_method': instance.paymentMethod,
+  'rating': ?instance.rating?.toJson(),
   'cancel': ?instance.cancel?.toJson(),
   'allowed_next_statuses': instance.allowedNextStatuses
       .map(const OrderStatusConverter().toJson)

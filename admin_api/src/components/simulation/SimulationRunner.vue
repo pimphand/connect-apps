@@ -1468,6 +1468,40 @@ onBeforeUnmount(() => {
         </span>
       </div>
 
+      <!-- Progres langkah: satu kartu ringkas tepat di bawah peta. -->
+      <div class="space-y-2 rounded-lg border bg-card p-3">
+        <div class="flex items-center justify-between gap-2">
+          <h2 class="text-sm font-semibold">Langkah simulasi</h2>
+          <span class="text-xs text-muted-foreground">
+            {{
+              activeStep
+                ? `Langkah ${activeStep} dari ${SIMULATION_STEPS.length}`
+                : 'Belum dimulai'
+            }}
+          </span>
+        </div>
+
+        <ol class="space-y-1.5">
+          <li
+            v-for="step in SIMULATION_STEPS"
+            :key="step.id"
+            class="rounded-md border px-3 py-2 text-sm"
+            :class="{
+              'border-primary bg-primary/5': activeStep === step.id,
+              'border-dashed text-muted-foreground': isStepPending(step.id),
+            }"
+          >
+            <p class="font-medium">
+              {{ step.id }}. {{ step.title }}
+              <span v-if="step.id === 6 && stage === 'to_drop'" class="ml-1 text-xs text-primary"
+                >(siap)</span
+              >
+            </p>
+            <p class="text-xs text-muted-foreground">{{ step.description }}</p>
+          </li>
+        </ol>
+      </div>
+
       <!-- Chat penumpang: dikirim atas nama driver yang di-ACC, bukan atas nama staf -->
       <div v-if="order" class="space-y-3 rounded-lg border bg-card p-3">
         <div class="flex items-center justify-between gap-2">
@@ -1620,15 +1654,6 @@ onBeforeUnmount(() => {
             radius {{ ((options?.offer_radius_meters ?? 0) / 1000).toFixed(1) }} km
           </span>
         </div>
-        <p class="text-xs text-muted-foreground">
-          Semua driver aktif tampil di peta beserta lingkaran jangkauannya (radius dari pengaturan
-          dashboard). Klik “Lokasi” lalu klik peta untuk memindahkan driver; “Online”/“Offline”
-          mengubah kesiapannya menerima order. Perubahan ini memakai jalur yang sama dengan aplikasi
-          driver, jadi driver yang dinyalakan di sini benar-benar ikut penawaran order. “Tes notif”
-          mengirim satu notifikasi percobaan ke perangkatnya — cara tercepat memastikan notifikasi
-          tawaran benar-benar sampai sebelum menunggu order sungguhan.
-        </p>
-
         <!-- Begitu ada pesanan masuk, tandai siapa saja yang bisa mengambilnya (dihitung
              server dengan aturan penerimaan order yang sama). -->
         <p
@@ -1745,26 +1770,6 @@ onBeforeUnmount(() => {
         {{ errorMessage }}
       </p>
 
-      <ol class="space-y-1.5">
-        <li
-          v-for="step in SIMULATION_STEPS"
-          :key="step.id"
-          class="rounded-md border px-3 py-2 text-sm"
-          :class="{
-            'border-primary bg-primary/5': activeStep === step.id,
-            'border-dashed text-muted-foreground': isStepPending(step.id),
-          }"
-        >
-          <p class="font-medium">
-            {{ step.id }}. {{ step.title }}
-            <span v-if="step.id === 6 && stage === 'to_drop'" class="ml-1 text-xs text-primary"
-              >(siap)</span
-            >
-          </p>
-          <p class="text-xs text-muted-foreground">{{ step.description }}</p>
-        </li>
-      </ol>
-
       <div class="space-y-3 rounded-lg border bg-card p-3">
         <h2 class="text-sm font-semibold">Langkah berikutnya</h2>
 
@@ -1842,11 +1847,6 @@ onBeforeUnmount(() => {
                 </div>
               </li>
             </ul>
-
-            <p class="text-xs text-muted-foreground">
-              Simulasi mengambil permintaan nyata dari aplikasi penumpang, jadi perjalanannya juga
-              terlihat di ponsel penumpang — termasuk driver yang bergerak di peta mereka.
-            </p>
           </div>
 
           <!-- Langkah 1 (cadangan): buat permintaan tanpa aplikasi penumpang -->

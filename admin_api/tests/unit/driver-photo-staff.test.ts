@@ -64,7 +64,7 @@ function driverRow(overrides: Record<string, unknown> = {}): Record<string, unkn
  *
  * Urutan query di antrean: baca driver → baca driver (di `updateDriverPhoto`/`removeDriverPhoto`)
  * → tulis baris foto → baca driver (untuk balasan detail) → dokumen → statistik order →
- * jumlah perangkat notifikasi.
+ * jumlah perangkat notifikasi → penilaian driver.
  */
 function enqueueStaffPhotoSuccess(photoKey: string | null): void {
   enqueueDbResults(
@@ -75,6 +75,7 @@ function enqueueStaffPhotoSuccess(photoKey: string | null): void {
     [],
     [{ completed: 0, cancelled: 0 }],
     [{ count: 0 }],
+    [],
   );
 }
 
@@ -126,6 +127,7 @@ describe('foto profil driver diatur staf', () => {
       [],
       [{ completed: 0, cancelled: 0 }],
       [{ count: 0 }],
+      [],
     );
 
     const detail = await removeDriverPhotoByStaff({ staff: STAFF, driverId: 'drv_1', ip: null });

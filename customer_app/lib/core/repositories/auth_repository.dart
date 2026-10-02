@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/config/app_config.dart';
 import '../data/mock_auth_repository.dart';
+import '../device/device_info_service.dart';
 import '../models/api_models.dart';
 import '../network/api_client.dart';
 
@@ -22,15 +23,19 @@ abstract class AuthRepository {
 }
 
 class HttpAuthRepository implements AuthRepository {
-  HttpAuthRepository(this._client);
+  HttpAuthRepository(this._client, this._devices);
 
   final ApiClient _client;
+  final DeviceInfoService _devices;
 
   @override
   Future<ApiAuthSession> login({required String email, required String password}) async {
+    // Info perangkat menemani login untuk audit (ip diisi server dari header).
+    final device = await _devices.collect();
+
     final json = await _client.postJson(
       '/api/v1/auth/login',
-      body: {'email': email.trim(), 'password': password},
+      body: {'email': email.trim(), 'password': password, 'device': device},
     );
 
     return ApiAuthSession.fromJson(json);
@@ -76,5 +81,8 @@ class HttpAuthRepository implements AuthRepository {
 
 final authRepositoryProvider = Provider<AuthRepository>((ref) {
   if (AppConfig.useMockRepository) return MockAuthRepository();
-  return HttpAuthRepository(ref.watch(apiClientProvider));
+  return HttpAuthRepository(
+    ref.watch(apiClientProvider),
+    ref.watch(deviceInfoServiceProvider),
+  );
 });

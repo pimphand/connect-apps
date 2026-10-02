@@ -1,6 +1,6 @@
 # Progres — Connect Driver App (Flutter)
 
-> Terakhir diperbarui: 30 Sep 2026
+> Terakhir diperbarui: 2 Okt 2026
 > Sumber spesifikasi: `docs/flutter_driver_app_prompt.md` (backend §9 sudah live)
 > Backend: worker `connect-admin` (`admin_api`, Astro 7 + Cloudflare Workers) —
 > https://connect-admin.faisaldwiki69.workers.dev
@@ -236,6 +236,87 @@
     yang harus tetap terbaca petugas verifikasi, jadi dokumen dikirim dengan mutu tinggi dan
     hanya dibatasi dimensinya (4000 px di klien, batas server 6000 px). Batas ukurannya pun
     terpisah: foto 5 MB, dokumen 8 MB (`admin_api/src/types/drivers.ts`).
+27. **Keluar jalur: garis pengganti digambar di sisi driver, ikon lepas dari `snapped`.**
+    Geometri rute server untuk leg `pickup` sengaja **dibekukan** saat ACC supaya peta penumpang
+    tidak melompat (`docs/route_tracking_flow.md` §2), jadi "generate ulang jalur" tidak boleh
+    mengubah geometri server — hanya tampilan driver. `OffRouteTracker`
+    (`core/maps/off_route.dart`) membandingkan posisi GPS **mentah** (`positionStream`, bukan
+    `progress.snapped`) dengan garis yang ditetapkan; melampaui ambang 60 m berarti keluar jalur.
+    `ActiveOrderController` lalu menggambar ulang rute dari posisi saat ini ke titik tujuan leg
+    lewat OSRM (`MapService.getRoute`). Selama keluar jalur ikon memakai posisi mentah dengan
+    bearing yang dihitung lokal dari dua pembacaan, supaya ikon tidak membeku di titik terdekat
+    garis lama. Setelah keluar jalur satu menit sambil **diam**, titik asal diambil dari titik
+    diam terakhir (mis. berhenti di lampu merah) alih-alih posisi GPS yang masih bergeser;
+    begitu kembali ke jalur, geometri    kanonik diambil ulang dari server. Diuji di `test/off_route_test.dart`.
+28. **Tawaran berjendela: tombol Tolak + hilang sendiri saat 15 detik habis.** Kartu di
+    "order di sekitar" kini punya tombol **Tolak** (`POST /orders/{id}/decline`); menolak tidak
+    mengubah status order, tetapi server mencatatnya supaya order itu tidak ditawari lagi ke
+    driver tersebut (dan penalti skor hanya bila tawarannya sedang aktif). Payload `order.available`
+    ikut membawa `expires_at`, jadi `OffersController` menjadwalkan **satu** timer lokal untuk
+    jendela terdekat dan membuang kartu yang sudah lewat — jaring pengaman tampilan, bukan polling
+    ke server; yang menentukan tetap alarm Durable Object + event `order.removed`. Kartu tanpa
+    `expires_at` (dari daftar/siaran radius) tidak ikut kedaluwarsa. Diuji di
+    `test/offer_decline_test.dart`.
+29. **Hitung mundur tawaran benar-benar berdetak, dan tombol Tolak terbaca sebagai tindakan.**
+    Kartu tawaran sebelumnya memakai `_ticker` sebagai `late final Timer` yang **hanya** dibaca
+    di `dispose()`; karena field `late` baru diinisialisasi saat pertama dibaca, timer-nya
+    dibuat lalu langsung dibatalkan dan angka "15 dtk" membeku sepanjang umur kartu. Sekarang
+    timer dibuat di `initState` (200 ms, lokal, tanpa jaringan). Hitung mundurnya dipindahkan ke
+    **tepat di atas tombol Terima** dan dinyatakan lengkap: kalimat "Tersisa N detik", bilah
+    kemajuan sisa jendela, dan warna/penegas bertingkat — hijau saat longgar, kuning di ≤ 5 detik
+    ("Segera putuskan"), merah di ≤ 3 detik ("Hampir habis"). Ambang, pembulatan (ke atas:
+    14,9 dtk → 15), kalimat, dan bagian bilahnya dihitung `OfferCountdownView` di
+    `features/offers/data/offer_countdown.dart` supaya bisa diuji tanpa layar; panjang jendela
+    diambil dari sisa waktu saat kartu muncul, bukan dipatok 15 detik yang bisa berubah dari
+    dashboard. Tombol **Tolak** tidak lagi `ghost` (abu-abu yang tampak nonaktif saat justru
+    aktif): ia memakai varian baru `dangerOutlined` (garis merah + ikon silang) sehingga terbaca
+    sebagai tindakan yang bisa ditekan tanpa merebut peran tombol Terima. Dikunci
+    `test/offer_countdown_test.dart`.
+30. **Peta driver punya satu aturan isi: order aktif menang, dan perjalanan yang berakhir tidak
+    meninggalkan apa pun.** Peta beranda dulu hanya mengenal pratinjau tawaran (`previewOffer`),
+    yang isinya baru terisi kalau driver menekan "Lihat rute". Begitu order di-ACC, `previewOffer`
+    menjadi `null` — dan pada kasus yang paling penting, driver yang ACC cepat tanpa sempat
+    mempratinjau, peta kembali kosong walau ordernya sudah jadi miliknya. Sekarang beranda juga
+    membaca `activeOrderProvider(orderId)` dan memakai rutenya sendiri (`includeRoute: true`),
+    lengkap dengan ikon motor, lewat `routeMapContent()` di
+    `features/active_order/data/route_map_content.dart` — satu fungsi yang dipakai beranda **dan**
+    layar order aktif. Aturan di dalamnya: (a) order aktif mengalahkan pratinjau tawaran;
+    (b) perjalanan yang sudah `completed`/`cancelled` menghasilkan konten kosong, karena garis
+    terakhir + ikon motor yang berhenti di titik akhir itulah yang tampak "nyangkut" di peta
+    setelah menekan Selesaikan — peta kembali hanya menandai posisi driver (`followVehicle` juga
+    dimatikan saat tidak ada lagi yang diikuti); (c) pratinjau hanya digambar selama kartu
+    tawarannya masih ada, supaya tawaran yang diambil driver lain tidak meninggalkan garisnya di
+    beranda. Pilihan pratinjau direset saat order diambil supaya tidak "hidup kembali" setelah
+    perjalanan selesai. Dikunci `test/route_map_content_test.dart`.
+31. **Ikon di peta memakai ikon driver, tanpa lingkaran di belakangnya.** `MotorcycleMarker`
+    dulu menggambar `Icons.two_wheeler` di dalam lingkaran berwarna brand + cincin putih;
+    sekarang ia menggambar `assets/images/driver_marker.png` — salinan `assets/icon-driver.png`
+    di akar repo (192 px, RGBA, latar transparan). Lingkaran, cincin, dan latarnya
+    dihapus atas permintaan pengguna: yang tampil di peta hanya ikonnya sendiri, diputar
+    mengikuti `bearing_degrees` dari server sebagai penanda arah. Parameter `iconColor` dihapus
+    (tidak ada lagi glyph yang diwarnai), dan `badgeColor` dinamai ulang `pulseColor` —
+    satu-satunya lingkaran yang tersisa adalah denyut penanda "posisi hidup" yang hanya muncul
+    saat `showPulse` (layar order aktif).
+
+    Sumbernya (`assets/icon-driver.png`) sudah berukuran 192 px, jadi tidak ada gambar besar yang
+    ikut terkirim ke tiap perangkat hanya untuk ditampilkan ±46 px di peta. Salinan di
+    `assets/images/` ada karena aset Flutter harus berada di dalam paket aplikasi. Dijaga
+    `brand_assets_test.dart` — jalur aset yang salah ketik tidak muncul sebagai galat kompilasi;
+    `Image.asset` baru mengeluh saat marker digambar, di perangkat.
+32. **Ikon kecil notifikasi Android memakai siluet logo brand.** Sebelumnya
+    `AndroidInitializationSettings` menunjuk `@mipmap/ic_launcher` dan tidak ada
+    `default_notification_icon`, sehingga notifikasi digambar dengan ikon launcher berwarna —
+    yang oleh Android diratakan menjadi bulatan putih kosong. Sekarang ikonnya drawable
+    `res/drawable/ic_notification.png`: siluet putih yang diturunkan dari kanal alpha
+    `brand/logo_mark.png` (simbol logo **tanpa** wordmark — teks "connect" tidak terbaca di
+    ukuran 24 dp, jadi yang dipakai hanya simbolnya). Nama resource yang sama dipakai dua tempat:
+    `androidNotificationIcon` di `push_notifications.dart` dan meta-data
+    `com.google.firebase.messaging.default_notification_icon` di `AndroidManifest.xml`, supaya
+    notifikasi yang digambar FCM sendiri (aplikasi di latar belakang/mati) memakai ikon yang
+    sama alih-alih ikon launcher. Dijaga `push_notifications_test.dart` dan
+    `notification_permission_config_test.dart` (meta-data ada **dan** berkasnya benar-benar ada —
+    resource yang hilang tidak menggagalkan build, hanya membuat ikonnya diam-diam kembali ke
+    launcher).
 
 ## Hasil verifikasi terakhir
 
@@ -248,13 +329,13 @@
 | `bun run lint` (admin_api) | ✅ bersih |
 | `bun run test` (admin_api) | ✅ **26 berkas, 279 uji lulus** — termasuk `tests/unit/driver-assets.test.ts` (skema register, normalisasi plat, alamat aset, `toDriverDocumentDTO` pemilik vs staf) dan `tests/unit/driver-topup.test.ts` (tanda tangan & tamper, pemetaan status notifikasi, nominal, validasi, diagnostik kunci, pembacaan pesan gateway) |
 | Uji langsung ke worker | ✅ `POST /api/v1/driver/wallet/topup` → `PAYMENT_GATEWAY_AUTH_FAILED` dengan `details.diagnostic` = "Kunci yang terpasang adalah CLIENT key…" — penyebab `401` teridentifikasi tanpa menebak |
-| `flutter test` | ✅ **91 lulus**, 1 dilewati (D11 menambah uji `register`/`uploadPhoto`/`deletePhoto`/`uploadDocument`, `photoUrl` + `copyWith`, `AppConfig.absoluteUrl`) — `driver_models_test.dart` (parsing toleran: field hilang, `car` dibuang, payload kanal, sesi bersarang/datar), `driver_repository_test.dart` (path/metode/query/body tiap endpoint, bearer token, `409`/`429` → `ApiException`, logout tetap bersih saat server menolak), `driver_state_logic_test.dart` (mesin fase `nextAction`, leg per status, urutan tawaran, salinan `copyWith`, filter riwayat, konversi jarak), `map_current_location_test.dart` (peta berpusat di posisi yang tiba setelah peta dibangun; posisi tidak diketahui → tampilan netral; ada rute → kamera tidak digeser posisi), `chat_image_request_test.dart` (URL absolut dapat jalur cadangan endpoint Worker tanpa membocorkan token ke CDN; jalur relatif dev langsung ke API; `data:` URI lokal), `brand_assets_test.dart` (logo terdaftar dan bisa didekode; simbolnya **tidak** ikut dibundel — 376 KB yang dulu terkirim ke tiap perangkat tanpa pernah dimuat; simbol berbentuk persegi; ikon Android/iOS/macOS berukuran pas), dompet di `driver_repository_test.dart` (path/metode/body `topup`, kursor ledger, `503 PAYMENT_GATEWAY_UNAVAILABLE` → `ApiException`) dan `driver_state_logic_test.dart` (label mutasi, `DriverWallet` tanpa blok `topup`, `DriverTopUpStatus.fromWire`, `hasPaymentPage`, `WalletState`/`TopUpState`) |
+| `flutter test` | ✅ **160 lulus**, 1 dilewati (D11 menambah uji `register`/`uploadPhoto`/`deletePhoto`/`uploadDocument`, `photoUrl` + `copyWith`, `AppConfig.absoluteUrl`) — `driver_models_test.dart` (parsing toleran: field hilang, `car` dibuang, payload kanal, sesi bersarang/datar), `driver_repository_test.dart` (path/metode/query/body tiap endpoint, bearer token, `409`/`429` → `ApiException`, logout tetap bersih saat server menolak), `driver_state_logic_test.dart` (mesin fase `nextAction`, leg per status, urutan tawaran, salinan `copyWith`, filter riwayat, konversi jarak), `map_current_location_test.dart` (peta berpusat di posisi yang tiba setelah peta dibangun; posisi tidak diketahui → tampilan netral; ada rute → kamera tidak digeser posisi), `chat_image_request_test.dart` (URL absolut dapat jalur cadangan endpoint Worker tanpa membocorkan token ke CDN; jalur relatif dev langsung ke API; `data:` URI lokal), `brand_assets_test.dart` (logo terdaftar dan bisa didekode; simbolnya **tidak** ikut dibundel — 376 KB yang dulu terkirim ke tiap perangkat tanpa pernah dimuat; simbol berbentuk persegi; ikon Android/iOS/macOS berukuran pas), dompet di `driver_repository_test.dart` (path/metode/body `topup`, kursor ledger, `503 PAYMENT_GATEWAY_UNAVAILABLE` → `ApiException`) dan `driver_state_logic_test.dart` (label mutasi, `DriverWallet` tanpa blok `topup`, `DriverTopUpStatus.fromWire`, `hasPaymentPage`, `WalletState`/`TopUpState`), serta `off_route_test.dart` (jarak titik ke segmen rute, bearing mata angin, keputusan keluar-jalur: langsung gambar ulang, jeda, titik diam terakhir setelah satu menit, kembali ke jalur, `resetStint`, dan pemilihan posisi ikon mentah vs `snapped`), serta `offer_countdown_test.dart` (pembulatan sisa detik, ambang tenang/mendesak/kritis, kalimat penegas, dan bagian bilah kemajuan yang tidak pernah melewati batas), serta `route_map_content_test.dart` (order aktif mengalahkan pratinjau, perjalanan selesai/dibatalkan tidak menyisakan rute maupun ikon motor, dan pratinjau yang kartunya sudah hilang tidak meninggalkan garisnya), serta `brand_assets_test.dart` (ditambah uji: ikon driver peta terdaftar sebagai aset dan bisa didekode), serta `push_notifications_test.dart` + `notification_permission_config_test.dart` (ikon notifikasi: nama drawable dikunci dan meta-data `default_notification_icon` menunjuk berkas yang benar-benar ada) |
 | `flutter test test/live_driver_api_smoke_test.dart` | ⏭️ **belum dijalankan** — opt-in (`--dart-define=CONNECT_LIVE_API=true`) karena menulis status Online + laporan posisi ke data dev (celah 1) |
 | `flutter build apk --release` / `flutter build web` | ⏭️ belum dijalankan untuk `driver_app` |
 
 ## Celah / langkah berikutnya
 
-> **SEBELUM D11 DIPAKAI:** migrasi `admin_api/drizzle/0007_wooden_mac_gargan.sql`
+> **SEBELUM D11 DIPAKAI:** migrasi `admin_api/drizzle/0007_drivers_photo_key.sql`
 > (`ALTER TABLE "drivers" ADD COLUMN "photo_key" text`) **belum diterapkan**. Tanpa itu,
 > kolom foto tidak ada dan unggah/penyajian foto profil akan gagal. Jalankan
 > `bun run db:migrate` di `admin_api`, lalu deploy ulang worker (rute baru belum di-deploy).
@@ -271,7 +352,7 @@
    (`ACCESS_BACKGROUND_LOCATION` / *location always* di iOS). Dependensi itu **belum**
    ditambahkan.
 3. **Top up tinggal satu langkah: kunci Midtrans yang benar.** Migrasi
-   `0006_sturdy_firebrand.sql` sudah diterapkan dan `MIDTRANS_SERVER_KEY` sudah terpasang
+   `0006_driver_topup_intents.sql` sudah diterapkan dan `MIDTRANS_SERVER_KEY` sudah terpasang
    (`GET /driver/wallet` balas `topup.available = true`), tetapi isinya **client key** — Snap
    memerlukan **server key** (`SB-Mid-server-…`), sehingga pembuatan tagihan selalu ditolak
    `401`. Sudah diverifikasi langsung ke worker: `details.diagnostic` melaporkannya sendiri.

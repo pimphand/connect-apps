@@ -14,8 +14,10 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/widgets.dart';
 import '../../active_order/data/active_order_data.dart';
+import '../../active_order/data/route_map_content.dart';
 import '../../auth/data/auth_controller.dart';
 import '../../driver/data/driver_data.dart';
+import '../../offers/data/offer_countdown.dart';
 import '../../offers/data/offer_route_preview.dart';
 import '../../offers/data/offers_data.dart';
 import '../../settings/data/settings_data.dart';
@@ -55,6 +57,18 @@ class HomeScreen extends ConsumerWidget {
     final previewOffer = previewOrderId == null ? null : offers.byId(previewOrderId);
     final preview = previewOrderId == null ? null : previews[previewOrderId];
 
+    // Order aktif (kalau ada) memegang rutenya sendiri. Dibaca di sini juga — bukan hanya di
+    // `_ActiveOrderBanner` — karena petanya yang menggambar rute itu, dan provider yang sama
+    // dipakai bersama supaya tidak ada permintaan kedua.
+    final activeOrder = activeOrderId == null
+        ? null
+        : ref.watch(activeOrderProvider(activeOrderId));
+    final mapContent = routeMapContent(
+      activeOrder: activeOrder,
+      previewOffer: previewOffer,
+      preview: preview,
+    );
+
     // Pesan sekali-tampil dari aksi Terima (mis. "Kecepatan, sudah diambil driver lain").
     ref.listen(offersProvider(offersEnabled), (_, next) {
       final notice = next.notice;
@@ -69,6 +83,13 @@ class HomeScreen extends ConsumerWidget {
       if (message == null) return;
 
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+    });
+
+    // Pratinjau tawaran tidak relevan lagi begitu order diambil: peta beralih ke rute order
+    // aktif. Pilihannya direset supaya tidak "hidup kembali" setelah perjalanan selesai dan
+    // driver kembali ke beranda.
+    ref.listen(activeOrderIdProvider, (_, next) {
+      if (next != null) ref.read(offerRoutePreviewOrderProvider.notifier).state = null;
     });
 
     final current = ref.watch(currentLocationProvider).valueOrNull;
@@ -86,11 +107,14 @@ class HomeScreen extends ConsumerWidget {
         children: [
           Positioned.fill(
             child: RideMap(
-              // Saat ada pratinjau, peta menggambar rute penumpang (jemput → tujuan)
-              // sebagai pratinjau — bukan rutenya sendiri, karena ordernya belum diterima.
-              pickup: previewOffer?.pickup,
-              destination: previewOffer?.drop,
-              route: preview?.polyline ?? const [],
+              // Isi peta ditentukan `routeMapContent` (satu aturan untuk beranda & order
+              // aktif): saat ada order aktif yang digambar adalah rute order itu — driver →
+              // titik jemput — sedangkan pratinjau tawaran hanya berlaku sebelum ACC.
+              pickup: mapContent.pickup,
+              destination: mapContent.destination,
+              route: mapContent.route,
+              vehicle: mapContent.vehicle,
+              vehicleBearing: mapContent.vehicleBearing,
               currentLocation: point == null
                   ? null
                   : LatLng(point.latitude, point.longitude),
@@ -139,6 +163,8 @@ class HomeScreen extends ConsumerWidget {
               onRefresh: () => ref.read(offersProvider(offersEnabled).notifier).refresh(),
               onAccept: (offer) =>
                   ref.read(offersProvider(offersEnabled).notifier).accept(offer),
+              onDecline: (offer) =>
+                  ref.read(offersProvider(offersEnabled).notifier).decline(offer),
               onTogglePreview: (orderId) => _togglePreview(ref, orderId),
             ),
           ),
@@ -224,6 +250,7 @@ class _BottomPanel extends StatelessWidget {
     required this.previewOrderId,
     required this.onRefresh,
     required this.onAccept,
+    required this.onDecline,
     required this.onTogglePreview,
   });
 
@@ -244,6 +271,7 @@ class _BottomPanel extends StatelessWidget {
   final String? previewOrderId;
   final VoidCallback onRefresh;
   final ValueChanged<DriverOffer> onAccept;
+  final ValueChanged<DriverOffer> onDecline;
   final ValueChanged<String> onTogglePreview;
 
   @override
@@ -291,6 +319,7 @@ class _BottomPanel extends StatelessWidget {
               previewOrderId: previewOrderId,
               onRefresh: onRefresh,
               onAccept: onAccept,
+              onDecline: onDecline,
               onTogglePreview: onTogglePreview,
             ),
         ],
@@ -463,6 +492,7 @@ class _OffersSection extends StatelessWidget {
     required this.previewOrderId,
     required this.onRefresh,
     required this.onAccept,
+    required this.onDecline,
     required this.onTogglePreview,
   });
 
@@ -472,6 +502,7 @@ class _OffersSection extends StatelessWidget {
   final String? previewOrderId;
   final VoidCallback onRefresh;
   final ValueChanged<DriverOffer> onAccept;
+  final ValueChanged<DriverOffer> onDecline;
   final ValueChanged<String> onTogglePreview;
 
   @override
@@ -538,8 +569,9 @@ class _OffersSection extends StatelessWidget {
         else
           ConstrainedBox(
             // Tinggi dibatasi supaya panel tidak menutupi seluruh peta; kartu di dalamnya
-            // tetap bisa digulir.
-            constraints: const BoxConstraints(maxHeight: 260),
+            // tetap bisa digulir. Batasnya diberi ruang lebih supaya kartu lengkap dengan
+            // baris hitung mundur tetap memuat tombol Terima tanpa tergulir sedikit.
+            constraints: const BoxConstraints(maxHeight: 300),
             child: ListView.separated(
               shrinkWrap: true,
               padding: EdgeInsets.zero,
@@ -553,8 +585,10 @@ class _OffersSection extends StatelessWidget {
                   preview: previews[offer.id],
                   previewing: previewOrderId == offer.id,
                   accepting: offers.isAccepting(offer.id),
-                  locked: offers.isAcceptingAny,
+                  declining: offers.isDeclining(offer.id),
+                  locked: offers.isBusy,
                   onAccept: () => onAccept(offer),
+                  onDecline: () => onDecline(offer),
                   onTogglePreview: () => onTogglePreview(offer.id),
                 );
               },
@@ -607,8 +641,10 @@ class _OfferCard extends StatelessWidget {
     required this.preview,
     required this.previewing,
     required this.accepting,
+    required this.declining,
     required this.locked,
     required this.onAccept,
+    required this.onDecline,
     required this.onTogglePreview,
   });
 
@@ -619,8 +655,10 @@ class _OfferCard extends StatelessWidget {
   final OfferRoutePreview? preview;
   final bool previewing;
   final bool accepting;
+  final bool declining;
   final bool locked;
   final VoidCallback onAccept;
+  final VoidCallback onDecline;
   final VoidCallback onTogglePreview;
 
   @override
@@ -664,6 +702,8 @@ class _OfferCard extends StatelessWidget {
           const SizedBox(height: AppSpacing.xs),
           Text(
             '${offer.code} · ${offer.isCash ? 'Tunai' : 'ConnectPay'}',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
             style: const TextStyle(fontSize: 11, color: AppColors.textSecondary),
           ),
           const SizedBox(height: AppSpacing.sm),
@@ -710,13 +750,32 @@ class _OfferCard extends StatelessWidget {
                 child: SizedBox(
                   height: 42,
                   child: AppButton(
-                    label: 'Terima',
-                    loading: accepting,
-                    onPressed: locked ? null : onAccept,
+                    label: 'Tolak',
+                    // Bukan `ghost`: tombol ini harus terbaca sebagai tindakan yang bisa
+                    // ditekan, bukan teks abu-abu yang tampak nonaktif justru saat aktif.
+                    variant: AppButtonVariant.dangerOutlined,
+                    icon: Icons.close,
+                    loading: declining,
+                    onPressed: locked ? null : onDecline,
                   ),
                 ),
               ),
             ],
+          ),
+          // Hitung mundur tepat di atas tombol Terima: yang dibatasi jendela ini adalah
+          // keputusan menerima, bukan tombol lain di kartu.
+          if (offer.expiresAt != null) ...[
+            const SizedBox(height: AppSpacing.sm),
+            _OfferCountdown(expiresAt: offer.expiresAt!),
+          ],
+          const SizedBox(height: AppSpacing.sm),
+          SizedBox(
+            height: 42,
+            child: AppButton(
+              label: 'Terima',
+              loading: accepting,
+              onPressed: locked ? null : onAccept,
+            ),
           ),
           if (previewing && preview?.status == OfferRoutePreviewStatus.unavailable) ...[
             const SizedBox(height: AppSpacing.xs),
@@ -749,6 +808,135 @@ class _AddressRow extends StatelessWidget {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(fontSize: 12, color: AppColors.textPrimary),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Hitung mundur jendela tawaran (mis. 15 detik) yang tampil tepat di atas tombol Terima.
+///
+/// Jamnya **lokal** dan hanya untuk tampilan: yang menentukan tawaran benar-benar habis adalah
+/// server (alarm + event `order.removed`), bukan widget ini. Denyutnya lokal dan berhenti
+/// sendiri saat kartunya dilepas, jadi tidak ada permintaan ke jaringan.
+///
+/// Panjang jendela diambil sekali saat kartu pertama muncul, lalu dipakai sebagai penyebut
+/// bilah kemajuan. Server tidak mengirim panjangnya, dan mematok 15 detik di klien akan salah
+/// begitu admin mengubahnya di dashboard — jadi yang dipakai adalah sisa waktu yang terlihat di
+/// kartu ini, bukan angka yang disalin.
+class _OfferCountdown extends StatefulWidget {
+  const _OfferCountdown({required this.expiresAt});
+
+  final DateTime expiresAt;
+
+  @override
+  State<_OfferCountdown> createState() => _OfferCountdownState();
+}
+
+class _OfferCountdownState extends State<_OfferCountdown> {
+  /// Lima kali sedetik: cukup membuat bilahnya bergerak mulus tanpa animasi tambahan.
+  static const Duration _tick = Duration(milliseconds: 200);
+
+  Timer? _ticker;
+
+  /// Penyebut bilah kemajuan untuk kartu ini (lihat catatan kelas).
+  late Duration _window;
+
+  @override
+  void initState() {
+    super.initState();
+    _window = _windowOf(widget.expiresAt);
+
+    // Timer dibuat di `initState`, **bukan** lewat `late final` yang hanya disentuh di
+    // `dispose`: field `late` baru diinisialisasi saat pertama dibaca, sehingga timer yang
+    // cuma dibaca saat dibuang tidak pernah berdetak dan angkanya membeku.
+    _ticker = Timer.periodic(_tick, (_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  void didUpdateWidget(covariant _OfferCountdown oldWidget) {
+    super.didUpdateWidget(oldWidget);
+
+    // Tawaran yang sama boleh datang lagi dengan `expires_at` baru; jendelanya harus dihitung
+    // ulang, bukan memakai sisa waktu tawaran sebelumnya.
+    if (oldWidget.expiresAt != widget.expiresAt) {
+      _window = _windowOf(widget.expiresAt);
+    }
+  }
+
+  @override
+  void dispose() {
+    _ticker?.cancel();
+    super.dispose();
+  }
+
+  Duration _windowOf(DateTime expiresAt) {
+    final remaining = expiresAt.difference(DateTime.now());
+
+    return remaining.isNegative ? Duration.zero : remaining;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final now = DateTime.now();
+    if (OfferCountdownView.isExpired(expiresAt: widget.expiresAt, now: now)) {
+      return const SizedBox.shrink();
+    }
+
+    final view = OfferCountdownView.from(
+      expiresAt: widget.expiresAt,
+      now: now,
+      total: _window,
+    );
+
+    // Warna dan ikon ditentukan di sini — satu tempat untuk seluruh pemakaian kartu.
+    final (color, icon) = switch (view.urgency) {
+      OfferCountdownUrgency.calm => (AppColors.primaryDark, Icons.timer_outlined),
+      OfferCountdownUrgency.soon => (AppColors.warning, Icons.timer_outlined),
+      OfferCountdownUrgency.critical => (AppColors.error, Icons.timer),
+    };
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Icon(icon, size: 14, color: color),
+            const SizedBox(width: AppSpacing.xs),
+            Expanded(
+              child: Text(
+                view.label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w800,
+                  color: color,
+                ),
+              ),
+            ),
+            if (view.hint != null)
+              Text(
+                view.hint!,
+                style: TextStyle(
+                  fontSize: 10,
+                  fontWeight: FontWeight.w700,
+                  color: color,
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: AppSpacing.xs),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(2),
+          child: LinearProgressIndicator(
+            value: view.fraction,
+            minHeight: 4,
+            backgroundColor: AppColors.border,
+            valueColor: AlwaysStoppedAnimation<Color>(color),
           ),
         ),
       ],

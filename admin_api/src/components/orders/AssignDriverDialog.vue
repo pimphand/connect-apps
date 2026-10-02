@@ -14,6 +14,7 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
+import { SERVICE_TYPE_LABELS } from '@/lib/order-status';
 
 interface DriverOption {
   id: string;
@@ -156,7 +157,8 @@ onBeforeUnmount(() => {
                 <span class="flex-1">
                   <span class="block font-medium">{{ driver.name }}</span>
                   <span class="block text-xs text-muted-foreground">
-                    {{ driver.vehicle_type }} · {{ driver.plate_number }} · {{ driver.phone }}
+                    {{ SERVICE_TYPE_LABELS[driver.vehicle_type] ?? driver.vehicle_type }} ·
+                    {{ driver.plate_number }} · {{ driver.phone }}
                   </span>
                 </span>
                 <span class="text-xs" :class="driver.is_online ? 'text-success' : 'text-muted-foreground'">

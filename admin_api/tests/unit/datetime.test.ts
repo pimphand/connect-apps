@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   formatAppDateTime,
   formatAppRelative,
+  formatDuration,
   parseAppZoneDateRange,
   parseFromBoundary,
   parseToBoundary,
@@ -47,5 +48,29 @@ describe('waktu aplikasi (Asia/Jakarta)', () => {
     const recent = new Date('2026-09-28T02:00:00.000Z');
 
     expect(formatAppRelative(recent, now)).toContain('lalu');
+  });
+});
+
+describe('formatDuration', () => {
+  it('memilih satuan terbesar yang terbaca', () => {
+    expect(formatDuration(0)).toBe('0 detik');
+    expect(formatDuration(38)).toBe('38 detik');
+    expect(formatDuration(12 * 60)).toBe('12 menit');
+    expect(formatDuration(2 * 60 * 60)).toBe('2 jam');
+    expect(formatDuration(2 * 24 * 60 * 60)).toBe('2 hari');
+  });
+
+  it('menyertakan satuan di bawahnya saat bukan nol', () => {
+    expect(formatDuration(4 * 60 * 60 + 35 * 60)).toBe('4 jam 35 menit');
+    expect(formatDuration(2 * 24 * 60 * 60 + 15 * 60 * 60)).toBe('2 hari 15 jam');
+  });
+
+  it('membaca antrean mentah 3810 menit sebagai hari dan jam', () => {
+    // Regresi: dashboard pernah menampilkan "3810 menit" apa adanya.
+    expect(formatDuration(3810 * 60)).toBe('2 hari 15 jam');
+  });
+
+  it('tidak pernah negatif walau masukan sedikit di bawah nol', () => {
+    expect(formatDuration(-5)).toBe('0 detik');
   });
 });

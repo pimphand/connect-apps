@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import '../models/api_models.dart';
 import '../models/models.dart';
 import '../network/api_client.dart';
+import '../network/api_exception.dart';
 import '../repositories/booking_repository.dart';
 import 'mock_auth_repository.dart';
 
@@ -23,6 +24,7 @@ class MockBookingRepository implements BookingRepository {
   static const _end = ApiRoutePoint(lat: -6.9271, lng: 107.6330);
 
   final _orders = <String, ApiOrder>{};
+  final _ratings = <String, ApiOrderRating>{};
   final _createdAt = <String, DateTime>{};
   final _messages = <String, List<ApiChatMessage>>{};
   int _sequence = 100;
@@ -116,6 +118,41 @@ class MockBookingRepository implements BookingRepository {
   Future<ApiOrder> getOrder(String orderId) async {
     await Future<void>.delayed(const Duration(milliseconds: 250));
     return _orders[orderId] ?? _fallbackOrder(orderId);
+  }
+
+  @override
+  Future<ApiOrderRating> rateOrder({
+    required String orderId,
+    required int stars,
+    String? comment,
+  }) async {
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+
+    final order = _orders[orderId] ?? _fallbackOrder(orderId);
+    // Aturan yang sama dengan server supaya mode offline tidak mengajari perilaku yang salah.
+    if (order.status != OrderStatus.completed) {
+      throw const ApiException(
+        message: 'Penilaian hanya bisa diberikan setelah perjalanan selesai.',
+        code: 'ORDER_NOT_COMPLETED',
+        statusCode: 422,
+      );
+    }
+    if (_ratings.containsKey(orderId)) {
+      throw const ApiException(
+        message: 'Order ini sudah dinilai.',
+        code: 'ORDER_ALREADY_RATED',
+        statusCode: 409,
+      );
+    }
+
+    final rating = ApiOrderRating(
+      orderId: orderId,
+      stars: stars,
+      comment: comment,
+      createdAt: DateTime.now(),
+    );
+    _ratings[orderId] = rating;
+    return rating;
   }
 
   @override

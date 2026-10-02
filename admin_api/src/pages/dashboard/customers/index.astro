@@ -4,12 +4,13 @@ import EmptyState from '@/components/dashboard/EmptyState.astro';
 import ErrorState from '@/components/dashboard/ErrorState.astro';
 import FlashMessage from '@/components/dashboard/FlashMessage.astro';
 import PageHeader from '@/components/dashboard/PageHeader.astro';
+import StatusBadge from '@/components/dashboard/StatusBadge.vue';
 import DashboardLayout from '@/layouts/DashboardLayout.astro';
 import { assertPermission } from '@/lib/auth/rbac';
 import { formatAppDateTime } from '@/lib/datetime';
 import { isAppError } from '@/lib/http/errors';
 import { formatRupiah } from '@/lib/money';
-import { USER_STATUS_LABELS } from '@/lib/order-status';
+import { USER_STATUS_LABELS, USER_STATUS_TONES } from '@/lib/order-status';
 import { customerListQuerySchema } from '@/schemas/customers';
 import { listCustomers } from '@/server/customer.service';
 
@@ -118,7 +119,12 @@ if (parsed.success) {
                   </td>
                   <td class="px-3 py-2">{customer.email}</td>
                   <td class="px-3 py-2">{customer.phone}</td>
-                  <td class="px-3 py-2">{USER_STATUS_LABELS[customer.status] ?? customer.status}</td>
+                  <td class="px-3 py-2">
+                    <StatusBadge
+                      label={USER_STATUS_LABELS[customer.status] ?? customer.status}
+                      tone={USER_STATUS_TONES[customer.status] ?? 'muted'}
+                    />
+                  </td>
                   <td class="px-3 py-2 text-right tabular-nums">{formatRupiah(customer.balance)}</td>
                   <td class="px-3 py-2 text-muted-foreground">{formatAppDateTime(new Date(customer.created_at))}</td>
                   <td class="px-3 py-2">

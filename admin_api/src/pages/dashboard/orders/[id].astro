@@ -12,10 +12,10 @@ import OrderStatusBadge from '@/components/orders/OrderStatusBadge.vue';
 import RouteMap from '@/components/maps/RouteMap.vue';
 import DashboardLayout from '@/layouts/DashboardLayout.astro';
 import { hasPermission, assertPermission } from '@/lib/auth/rbac';
-import { formatAppDateTime } from '@/lib/datetime';
 import { isAppError } from '@/lib/http/errors';
 import { logger } from '@/lib/logging';
 import { formatRupiah } from '@/lib/money';
+import { APP_TIME_ZONE, formatDateTimeInZone, timeZoneForCoordinates } from '@/lib/timezone';
 import {
   ACTOR_TYPE_LABELS,
   PAYMENT_METHOD_LABELS,
@@ -64,7 +64,7 @@ function unwrap<T>(
     error: result.reason instanceof Error ? result.reason.message : String(result.reason),
   });
 
-  return { value: null, error: `Bagian ${section} gagal dimuat. Detailnya tercatat di log server.` };
+  return { value: null, error: `Bagian ${section} gagal dimuat. Muat ulang halaman, kalau masih gagal hubungi admin.` };
 }
 
 if (!parsedParams.success) {
@@ -91,6 +91,15 @@ if (!parsedParams.success) {
     ({ value: chat, error: chatError } = unwrap('percakapan', chatResult));
   }
 }
+
+/**
+ * Zona waktu halaman mengikuti lokasi jemput order: order Mataram tampil WITA, order
+ * Jakarta tampil WIB. Semua waktu di halaman ini — event, chat, catatan — memakai zona
+ * yang sama karena semuanya milik order yang sama.
+ */
+const orderTimeZone = order
+  ? timeZoneForCoordinates(order.pickup.lat, order.pickup.lng)
+  : APP_TIME_ZONE;
 
 const canAssign = hasPermission(staff.role, 'order:assign');
 const canCancel = hasPermission(staff.role, 'order:cancel');
@@ -145,8 +154,8 @@ function routeSummary(snapshot: Awaited<ReturnType<typeof getOrderRouteSnapshot>
         <section class="flex flex-wrap items-center gap-3 rounded-lg border bg-card p-4">
           <OrderStatusBadge status={order.status} />
           <p class="text-sm text-muted-foreground">
-            Dibuat {formatAppDateTime(new Date(order.created_at))} · Diperbarui{' '}
-            {formatAppDateTime(new Date(order.updated_at))}
+            Dibuat {formatDateTimeInZone(new Date(order.created_at), orderTimeZone)} · Diperbarui{' '}
+            {formatDateTimeInZone(new Date(order.updated_at), orderTimeZone)}
           </p>
           <div class="ml-auto flex flex-wrap gap-2">
             {canAssign && (order.status === 'pending' || order.status === 'searching_driver' || order.status === 'driver_assigned') && (
@@ -175,7 +184,7 @@ function routeSummary(snapshot: Awaited<ReturnType<typeof getOrderRouteSnapshot>
                 ? `${route.label} · ${routeSummary(route)}`
                 : `${route?.label ?? 'Rute'} · geometri belum dihitung`}
               {route?.driver?.updated_at &&
-                ` · posisi driver ${formatAppDateTime(new Date(route.driver.updated_at))}`}
+                ` · posisi driver ${formatDateTimeInZone(new Date(route.driver.updated_at), orderTimeZone)}`}
             </p>
           </div>
 
@@ -200,8 +209,8 @@ function routeSummary(snapshot: Awaited<ReturnType<typeof getOrderRouteSnapshot>
             <p class="text-xs text-muted-foreground">
               {
                 route?.driver
-                  ? 'Penanda biru adalah posisi terakhir yang dilaporkan driver. Halaman ini menampilkannya sebagai catatan, bukan siaran langsung — peta realtime ada di halaman Simulasi.'
-                  : 'Posisi driver tidak ditampilkan karena perjalanan ini sudah tidak berjalan; posisi terakhir yang tersimpan bukan lagi posisi yang berhubungan dengan order ini.'
+                  ? 'Penanda biru adalah posisi terakhir driver. Peta realtime ada di halaman Simulasi.'
+                  : 'Posisi driver disembunyikan karena perjalanan ini sudah tidak berjalan.'
               }
             </p>
           )}
@@ -268,7 +277,7 @@ function routeSummary(snapshot: Awaited<ReturnType<typeof getOrderRouteSnapshot>
                   </p>
                   <p class="text-xs text-muted-foreground">
                     Oleh {ACTOR_TYPE_LABELS[order.cancel.by ?? ''] ?? order.cancel.by ?? 'sistem'}
-                    {order.cancel.at ? ` pada ${formatAppDateTime(new Date(order.cancel.at))}` : ''}
+                    {order.cancel.at ? ` pada ${formatDateTimeInZone(new Date(order.cancel.at), orderTimeZone)}` : ''}
                   </p>
                 </div>
               )
@@ -287,7 +296,8 @@ function routeSummary(snapshot: Awaited<ReturnType<typeof getOrderRouteSnapshot>
               <>
                 <p class="text-sm">{order.driver.name}</p>
                 <p class="text-sm text-muted-foreground">
-                  {order.driver.vehicle_type} · {order.driver.plate_number} · {order.driver.phone}
+                  {SERVICE_TYPE_LABELS[order.driver.vehicle_type] ?? order.driver.vehicle_type} ·{' '}
+                  {order.driver.plate_number} · {order.driver.phone}
                 </p>
                 <p class="text-xs text-muted-foreground">
                   {DRIVER_STATUS_LABELS[order.driver.status] ?? order.driver.status} ·{' '}
@@ -310,8 +320,7 @@ function routeSummary(snapshot: Awaited<ReturnType<typeof getOrderRouteSnapshot>
           <div class="flex flex-wrap items-center justify-between gap-2">
             <h2 class="text-sm font-semibold">Percakapan penumpang dan driver</h2>
             <p class="text-xs text-muted-foreground">
-              Hanya bisa dibaca di sini — percakapan tetap ditulis dari aplikasi penumpang dan
-              aplikasi driver.
+              Hanya bisa dibaca; pesan dikirim dari aplikasi penumpang dan driver.
             </p>
           </div>
 
@@ -375,7 +384,7 @@ function routeSummary(snapshot: Awaited<ReturnType<typeof getOrderRouteSnapshot>
                     )}
 
                     <span class="text-[11px] text-muted-foreground">
-                      {message.sender_name} · {formatAppDateTime(new Date(message.created_at))}
+                      {message.sender_name} · {formatDateTimeInZone(new Date(message.created_at), orderTimeZone)}
                       {message.read_at && ' · sudah dibaca'}
                     </span>
                   </li>
@@ -401,7 +410,7 @@ function routeSummary(snapshot: Awaited<ReturnType<typeof getOrderRouteSnapshot>
                   </span>
                 </p>
                 <p class="text-xs text-muted-foreground">
-                  {formatAppDateTime(new Date(event.created_at))}
+                  {formatDateTimeInZone(new Date(event.created_at), orderTimeZone)}
                   {event.note ? ` · ${event.note}` : ''}
                 </p>
               </li>
@@ -423,7 +432,7 @@ function routeSummary(snapshot: Awaited<ReturnType<typeof getOrderRouteSnapshot>
                 <li class="rounded-md border bg-card p-3 text-sm">
                   <p>{note.body}</p>
                   <p class="mt-1 text-xs text-muted-foreground">
-                    {note.staff_name} · {formatAppDateTime(new Date(note.created_at))}
+                    {note.staff_name} · {formatDateTimeInZone(new Date(note.created_at), orderTimeZone)}
                   </p>
                 </li>
               ))}

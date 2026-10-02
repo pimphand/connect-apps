@@ -1,6 +1,7 @@
 import {
   boolean,
   index,
+  integer,
   pgEnum,
   pgTable,
   text,
@@ -96,6 +97,18 @@ export const loginAttempts = pgTable(
     email: text('email').notNull(),
     ip: text('ip').notNull(),
     success: boolean('success').notNull(),
+
+    // Metadata perangkat/login untuk audit. Semua nullable: baris lama (dan kegagalan
+    // login dari klien yang belum mengirim info perangkat) tetap valid.
+    userAgent: text('user_agent'),
+    platform: text('platform'),
+    deviceBrand: text('device_brand'),
+    deviceModel: text('device_model'),
+    osName: text('os_name'),
+    osVersion: text('os_version'),
+    appVersion: text('app_version'),
+    cpuCores: integer('cpu_cores'),
+
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index('login_attempts_email_idx').on(t.email, t.createdAt)],

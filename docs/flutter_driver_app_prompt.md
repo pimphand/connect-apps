@@ -597,14 +597,14 @@ Semua butir wajib (1–7) sudah dikerjakan di `admin_api` dan diverifikasi live 
 
 | # | Tugas | Status | Realisasi |
 | --- | --- | --- | --- |
-| 1 | Migration `drivers.password_hash` | ✅ | `drizzle/0001_swift_shocker.sql`; seed menyetel hash PBKDF2 100.000 iterasi untuk 4 driver |
+| 1 | Migration `drivers.password_hash` | ✅ | `drizzle/0001_drivers_password_hash.sql`; seed menyetel hash PBKDF2 100.000 iterasi untuk 4 driver |
 | 2 | `POST /api/v1/driver/auth/login` | ✅ | `src/pages/api/v1/driver/auth/login.ts` + `loginDriver()`; nomor dinormalisasi (`+62`/`62`/`0`), rate limit 10/menit/IP, kunci 5× gagal, `pending` boleh masuk, `suspended` → `403 DRIVER_SUSPENDED` |
 | 3 | Refresh/logout sadar realm | ✅ | `refreshSession()` melayani customer + driver (rotasi token); endpoint `POST /api/v1/auth/refresh` dipakai bersama; logout driver `POST /api/v1/driver/auth/logout` hanya mencabut token miliknya sendiri |
 | 4 | `GET /api/v1/driver/me` | ✅ | `DriverDetailDTO` — profil, dokumen + status verifikasi, ringkasan order selesai/batal |
 | 5 | `GET /api/v1/driver/orders/available` | ✅ | Radius (default 5 km, maks 20 km) diurut jarak, `service_type IN ('ojek','motor')`, customer hanya `{id, name}`, tambahan `distance_to_pickup_meters` |
 | 6 | `GET /api/v1/driver/orders` + `/driver/orders/{id}` | ✅ | `listOrders({ scopeDriverId })` + `driverCanActOnOrder` (404 untuk order driver lain) |
 | 7 | `POST /api/v1/orders/{id}/arriving` | ✅ | Menutupi bug `arrive` yang melompati `driver_arriving` |
-| 8 | Rute & tracking realtime (`route`, `pickup-complete`, `track` + geometri) | ✅ | Migration `drizzle/0002_modern_lake.sql` (`orders.pickup_route`, `orders.drop_route`); klien OSRM `src/lib/routing.ts`; service `src/server/route.service.ts`; dokumen `docs/route_tracking_flow.md`; verifikasi `scripts/check-route-flow.sh` |
+| 8 | Rute & tracking realtime (`route`, `pickup-complete`, `track` + geometri) | ✅ | Migration `drizzle/0002_orders_route_snapshots.sql` (`orders.pickup_route`, `orders.drop_route`); klien OSRM `src/lib/routing.ts`; service `src/server/route.service.ts`; dokumen `docs/route_tracking_flow.md`; verifikasi `scripts/check-route-flow.sh` |
 | 9 | Opsional: ganti password driver, auto `searching_driver` | ⏳ | Belum dikerjakan |
 
 ### Temuan operasional yang mempengaruhi klien

@@ -11,6 +11,7 @@ import '../../../core/models/api_models.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/widgets.dart';
+import '../../order/data/order_tracking_data.dart';
 import '../data/booking_data.dart';
 import 'location_picker_sheet.dart';
 
@@ -453,6 +454,10 @@ class _BookingBottomSheet extends ConsumerWidget {
     final estimate = state.estimate;
     final busy = state.status == BookingStatus.creatingOrder;
 
+    // Order aktif membuat server menolak order baru (`ACTIVE_ORDER_EXISTS`). Ditawarkan
+    // di sini supaya pengguna tidak mengisi seluruh formulir hanya untuk ditolak.
+    final activeOrder = ref.watch(activeOrderProvider).valueOrNull;
+
     return Container(
       decoration: const BoxDecoration(
         color: AppColors.surface,
@@ -488,6 +493,19 @@ class _BookingBottomSheet extends ConsumerWidget {
               ),
             ),
           ),
+
+          if (activeOrder != null) ...[
+            _ActiveOrderBanner(
+              order: activeOrder,
+              // Setelah kembali dari layar order, muat ulang supaya banner hilang kalau
+              // order itu sudah selesai/dibatalkan di sana.
+              onOpen: () async {
+                await context.push(activeOrderRoute(activeOrder));
+                ref.invalidate(activeOrderProvider);
+              },
+            ),
+            const SizedBox(height: AppSpacing.md),
+          ],
 
           Row(
             children: [
@@ -647,6 +665,70 @@ class _BookingBottomSheet extends ConsumerWidget {
               onPressed: state.canOrder && !busy ? onSubmit : null,
             ),
           ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Penanda bahwa penumpang masih punya order berjalan, dengan tombol menuju order itu.
+class _ActiveOrderBanner extends StatelessWidget {
+  const _ActiveOrderBanner({required this.order, required this.onOpen});
+
+  final ApiOrder order;
+  final VoidCallback onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(AppSpacing.md),
+      decoration: BoxDecoration(
+        color: AppColors.warning.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(AppRadius.md),
+        border: Border.all(color: AppColors.warning.withValues(alpha: 0.5)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.directions_run, size: 20, color: AppColors.warning),
+              const SizedBox(width: AppSpacing.sm),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Masih ada pesanan berjalan',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.textPrimary,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      'Selesaikan dulu sebelum memesan lagi · ${order.code}',
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: AppColors.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.md),
+          AppButton(
+            label: 'Lihat pesanan berjalan',
+            variant: AppButtonVariant.outlined,
+            icon: Icons.navigation,
+            onPressed: onOpen,
+          ),
         ],
       ),
     );

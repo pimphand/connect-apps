@@ -3,6 +3,8 @@ import { z } from 'zod';
 import {
   DRIVER_OFFER_RADIUS_MAX_METERS,
   DRIVER_OFFER_RADIUS_MIN_METERS,
+  DRIVER_OFFER_WINDOW_MAX_SECONDS,
+  DRIVER_OFFER_WINDOW_MIN_SECONDS,
   SERVICE_TYPES,
 } from '@/types/orders';
 
@@ -34,6 +36,19 @@ export const offerRadiusSchema = z.object({
     .transform((km) => Math.round(km * 1000)),
 });
 
+/**
+ * Form pengaturan lama waktu driver menerima order (detik). Disimpan apa adanya — satuannya
+ * sudah detik, sama dengan `offer_settings.offer_window_seconds`.
+ */
+export const offerWindowSchema = z.object({
+  window_seconds: z.coerce
+    .number()
+    .int('Lama waktu harus bilangan bulat detik.')
+    .min(DRIVER_OFFER_WINDOW_MIN_SECONDS, `Lama waktu minimal ${DRIVER_OFFER_WINDOW_MIN_SECONDS} detik.`)
+    .max(DRIVER_OFFER_WINDOW_MAX_SECONDS, `Lama waktu maksimal ${DRIVER_OFFER_WINDOW_MAX_SECONDS} detik.`),
+});
+
 export type AuditLogQuery = z.infer<typeof auditLogQuerySchema>;
 export type FareConfigBody = z.infer<typeof fareConfigSchema>;
 export type OfferRadiusBody = z.infer<typeof offerRadiusSchema>;
+export type OfferWindowBody = z.infer<typeof offerWindowSchema>;

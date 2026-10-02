@@ -1,10 +1,14 @@
 import { and, desc, eq, inArray, isNull } from 'drizzle-orm';
 
 import { db } from '@/db/client';
-import { drivers, orders, users } from '@/db/schema';
+import { drivers, orderOffers, orders, users } from '@/db/schema';
 import { distanceMeters } from '@/lib/geo';
 import { logger } from '@/lib/logging';
-import { publishDriverOffersEvent, publishStaffRequestsEvent } from '@/realtime/publish';
+import {
+  publishDriverOffersEvent,
+  publishStaffRequestsEvent,
+  scheduleOrderOfferDeadline,
+} from '@/realtime/publish';
 import {
   AVAILABLE_ORDER_STATUSES,
   OFFERABLE_SERVICE_TYPES,
@@ -13,6 +17,7 @@ import {
 import type { ChannelOrderOffer } from '@/types/realtime';
 import type { SimulationRequestDTO, SimulationRequestRemovalReason } from '@/types/simulation';
 
+import { recordOfferWave, selectOfferRecipients, type ExpiredOffer } from './offer.service';
 import { notifyDriversOfferAvailable } from './push.service';
 import { getOfferRadiusMeters } from './settings.service';
 
@@ -169,6 +174,7 @@ async function driversWithPosition(): Promise<{ id: string; lat: number; lng: nu
 function toOffer(
   row: { order: typeof orders.$inferSelect; customerName: string },
   distanceToPickup: number | null,
+  expiresAt: Date | null = null,
 ): ChannelOrderOffer {
   const order = row.order;
 
@@ -185,6 +191,7 @@ function toOffer(
     customer_name: row.customerName,
     distance_to_pickup_meters: distanceToPickup,
     created_at: order.createdAt.toISOString(),
+    expires_at: expiresAt?.toISOString() ?? null,
   };
 }
 
@@ -200,62 +207,200 @@ async function loadOfferRow(orderId: string) {
 }
 
 /**
- * Order baru ditawarkan ke setiap driver online yang berada dalam radius titik jemput.
+ * Menawarkan **satu gelombang** order ke driver teratas menurut peringkat
+ * `jarak → rating → skor` (docs/phase3_rating.md §15). Gelombang dicatat di `order_offers`,
+ * jadi driver yang sama tidak ditawari dua kali untuk order yang sama.
  *
  * Pengirimannya **per driver** (kanal `driver:{id}:offers`), bukan satu kanal bersama, karena
- * jarak ke titik jemput berbeda-beda tiap driver dan order di luar radius tidak boleh
- * terlihat sama sekali.
+ * jarak ke titik jemput berbeda-beda tiap driver.
+ */
+export async function startOrderOfferWave(
+  orderId: string,
+  wave: number,
+): Promise<{ offered: number; expiresAt: Date | null }> {
+  const row = await loadOfferRow(orderId);
+  if (!row) return { offered: 0, expiresAt: null };
+  if (!isAvailableOrder(row.order.status, row.order.driverId)) {
+    return { offered: 0, expiresAt: null };
+  }
+  if (!(OFFERABLE_SERVICE_TYPES as readonly string[]).includes(row.order.serviceType)) {
+    return { offered: 0, expiresAt: null };
+  }
+
+  const recipients = await selectOfferRecipients(orderId);
+  if (recipients.length === 0) return { offered: 0, expiresAt: null };
+
+  const { expiresAt } = await recordOfferWave({ orderId, wave, recipients });
+
+  const at = new Date().toISOString();
+  await Promise.all(
+    recipients.map((entry) =>
+      publishDriverOffersEvent(entry.driverId, {
+        type: 'order.available',
+        offer: toOffer(row, entry.distanceMeters, expiresAt),
+        at,
+      }),
+    ),
+  );
+
+  // Notifikasi push menempel di titik yang sudah menentukan penerima tawaran. Best-effort:
+  // `notifyDriversOfferAvailable` gagal-diam (mis. tanpa kredensial FCM), dan kegagalannya
+  // tidak boleh menggagalkan order — kanal tetap jalur utamanya.
+  await notifyDriversOfferAvailable({
+    driverIds: recipients.map((entry) => entry.driverId),
+    orderId: row.order.id,
+    code: row.order.code,
+    pickupAddress: row.order.pickupAddress,
+    total: row.order.total,
+  });
+
+  return { offered: recipients.length, expiresAt };
+}
+
+/**
+ * Fallback: siarkan order ke **semua** driver online di dalam radius. Dipakai hanya bila
+ * tawaran terarah tidak menemukan kandidat (mis. semua kandidat sudah pernah ditawari).
+ */
+export async function broadcastOrderOfferAvailable(orderId: string): Promise<void> {
+  const row = await loadOfferRow(orderId);
+  if (!row) return;
+  if (!isAvailableOrder(row.order.status, row.order.driverId)) return;
+  if (!(OFFERABLE_SERVICE_TYPES as readonly string[]).includes(row.order.serviceType)) return;
+
+  const candidates = await driversWithPosition();
+  const pickup = { lat: row.order.pickupLat, lng: row.order.pickupLng };
+  const at = new Date().toISOString();
+  // Radius dibaca sekali per order (bukan per driver) dan memakai sumber yang sama dengan
+  // penegakan di `driverAcceptOrder` — pengaturan dashboard, fallback konstanta.
+  const radiusMeters = await getOfferRadiusMeters();
+
+  // Driver yang sudah pernah ditawari order ini (diam atau menolak) **tidak** ditawari lagi —
+  // aturan yang sama dengan gelombang terarah. Tanpa ini, fallback siaran justru mengembalikan
+  // tawaran ke driver yang jelas-jelas tidak mengambilnya, dan "jangan tawarkan lagi" gagal
+  // justru di jalur cadangan.
+  const alreadyOffered = new Set(
+    (
+      await db
+        .select({ driverId: orderOffers.driverId })
+        .from(orderOffers)
+        .where(eq(orderOffers.orderId, orderId))
+    ).map((row) => row.driverId),
+  );
+
+  // Jarak dihitung sekali per kandidat, lalu daftar penerima yang sama dipakai untuk kanal
+  // **dan** notifikasi push — supaya tidak ada dua perhitungan radius yang bisa berbeda.
+  const recipients = candidates
+    .map((driver) => ({
+      driver,
+      distance: distanceMeters({ lat: driver.lat, lng: driver.lng }, pickup),
+    }))
+    .filter((entry) => entry.distance <= radiusMeters && !alreadyOffered.has(entry.driver.id));
+
+  await Promise.all(
+    recipients.map((entry) =>
+      publishDriverOffersEvent(entry.driver.id, {
+        type: 'order.available',
+        // Siaran radius tidak punya baris tawaran ber-jendela per driver: tanpa batas waktu.
+        offer: toOffer(row, entry.distance, null),
+        at,
+      }),
+    ),
+  );
+
+  await notifyDriversOfferAvailable({
+    driverIds: recipients.map((entry) => entry.driver.id),
+    orderId: row.order.id,
+    code: row.order.code,
+    pickupAddress: row.order.pickupAddress,
+    total: row.order.total,
+  });
+}
+
+/**
+ * Titik masuk saat order baru dibuat: gelombang pertama; bila tidak ada kandidat terarah,
+ * jatuh ke siaran radius supaya order tidak "yatim" hanya karena semua driver sudah pernah
+ * ditawari.
  */
 export async function publishOrderOfferAvailable(orderId: string): Promise<void> {
+  let waveFailed = false;
+
   try {
-    const row = await loadOfferRow(orderId);
-    if (!row) return;
-    if (!isAvailableOrder(row.order.status, row.order.driverId)) return;
-    if (!(OFFERABLE_SERVICE_TYPES as readonly string[]).includes(row.order.serviceType)) return;
-
-    const candidates = await driversWithPosition();
-    const pickup = { lat: row.order.pickupLat, lng: row.order.pickupLng };
-    const at = new Date().toISOString();
-    // Radius dibaca sekali per order (bukan per driver) dan memakai sumber yang sama dengan
-    // penegakan di `driverAcceptOrder` — pengaturan dashboard, fallback konstanta.
-    const radiusMeters = await getOfferRadiusMeters();
-
-    // Jarak dihitung sekali per kandidat, lalu daftar penerima yang sama dipakai untuk kanal
-    // **dan** notifikasi push — supaya tidak ada dua perhitungan radius yang bisa berbeda.
-    const recipients = candidates
-      .map((driver) => ({
-        driver,
-        distance: distanceMeters({ lat: driver.lat, lng: driver.lng }, pickup),
-      }))
-      .filter((entry) => entry.distance <= radiusMeters);
-
-    await Promise.all(
-      recipients.map((entry) =>
-        publishDriverOffersEvent(entry.driver.id, {
-          type: 'order.available',
-          offer: toOffer(row, entry.distance),
-          at,
-        }),
-      ),
-    );
-
-    // Notifikasi push menempel di titik yang sudah menentukan penerima tawaran. Best-effort:
-    // `notifyDriversOfferAvailable` gagal-diam (mis. tanpa kredensial FCM), dan kegagalannya
-    // tidak boleh menggagalkan order — kanal tetap jalur utamanya.
-    await notifyDriversOfferAvailable({
-      driverIds: recipients.map((entry) => entry.driver.id),
-      orderId: row.order.id,
-      code: row.order.code,
-      pickupAddress: row.order.pickupAddress,
-      total: row.order.total,
-    });
+    const result = await startOrderOfferWave(orderId, 1);
+    if (result.offered > 0) {
+      // Alarm per order: tepat saat jendela 15 detik habis, gelombang berikutnya ditawarkan
+      // tanpa menunggu cron (yang minimumnya satu menit di Cloudflare).
+      if (result.expiresAt) await scheduleOrderOfferDeadline(orderId, result.expiresAt.getTime());
+      return;
+    }
   } catch (error) {
-    logger.warn('driver_feed_publish_failed', {
+    // Tawaran terarah gagal (mis. tabel `order_offers` belum termigrasi): jangan biarkan order
+    // tanpa tawaran sama sekali — jatuh ke siaran radius, perilaku sebelum fase 3.1.
+    waveFailed = true;
+    logger.warn('driver_feed_wave_failed', {
       order_id: orderId,
       event: 'order.available',
       error: error instanceof Error ? error.message : String(error),
     });
   }
+
+  try {
+    await broadcastOrderOfferAvailable(orderId);
+  } catch (error) {
+    logger.warn('driver_feed_publish_failed', {
+      order_id: orderId,
+      event: 'order.available',
+      fallback: waveFailed,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+}
+
+/**
+ * Memberi tahu **satu** driver bahwa satu order tidak lagi bisa diambilnya (menolak, atau
+ * tawarannya dialihkan). Dipakai oleh alur "Tolak" di aplikasi driver supaya kartunya langsung
+ * hilang tanpa menunggu event radius berikutnya.
+ */
+export async function publishOrderOfferRemovedForDriver(
+  orderId: string,
+  driverId: string,
+): Promise<void> {
+  try {
+    await publishDriverOffersEvent(driverId, {
+      type: 'order.removed',
+      order_id: orderId,
+      at: new Date().toISOString(),
+    });
+  } catch (error) {
+    logger.warn('driver_feed_publish_failed', {
+      order_id: orderId,
+      driver_id: driverId,
+      event: 'order.removed',
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+}
+
+/**
+ * Memberi tahu driver yang tawarannya melewati jendela supaya kartunya hilang dari aplikasi.
+ *
+ * Tanpa ini, driver yang tidak merespons tetap melihat tawaran yang sudah dialihkan ke driver
+ * lain dan menekan tombol yang tidak akan pernah berhasil. Best-effort: kegagalan kanal tidak
+ * boleh menghentikan pengalihan order itu sendiri.
+ */
+export async function notifyExpiredOffers(offers: readonly ExpiredOffer[]): Promise<void> {
+  if (offers.length === 0) return;
+
+  const at = new Date().toISOString();
+
+  await Promise.all(
+    offers.map((offer) =>
+      publishDriverOffersEvent(offer.driverId, {
+        type: 'order.removed',
+        order_id: offer.orderId,
+        at,
+      }),
+    ),
+  );
 }
 
 /**

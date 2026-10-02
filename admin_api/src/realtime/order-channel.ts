@@ -1,5 +1,7 @@
 import { DurableObject } from 'cloudflare:workers';
 
+import { runWithDatabase } from '@/db/client';
+import { advanceOrderOfferFromAlarm } from '@/server/offer-scheduler.service';
 import {
   CHANNEL_HEARTBEAT_SECONDS,
   CHANNEL_PROTOCOL_VERSION,
@@ -108,6 +110,41 @@ export class OrderChannel extends DurableObject<Env> {
     }
 
     return { sockets: this.ctx.getWebSockets().length, roles: [...roles] };
+  }
+
+  /**
+   * Menyetel alarm tawaran order ini pada `atMs` (epoch milidetik).
+   *
+   * Alarm inilah yang membuat jendela 15 detik benar-benar 15 detik: Cron Trigger Cloudflare
+   * minimumnya satu menit, jadi tanpa alarm, gelombang berikutnya baru ditawarkan hingga satu
+   * menit setelah tawaran sebelumnya habis. DO order sudah ada satu per order, jadi tidak ada
+   * instance baru yang perlu dibuat.
+   */
+  async scheduleOfferDeadline(atMs: number): Promise<void> {
+    await this.ctx.storage.setAlarm(atMs);
+  }
+
+  /** Membatalkan alarm tawaran; dipanggil begitu order punya driver atau dibatalkan. */
+  async clearOfferDeadline(): Promise<void> {
+    await this.ctx.storage.deleteAlarm();
+  }
+
+  /**
+   * Alarm: saatnya mengevaluasi gelombang tawaran order ini — tandai tawaran yang lewat
+   * jendela, beri tahu driver yang tidak merespons, lalu tawarkan gelombang berikutnya.
+   *
+   * Handler menyetel ulang alarm untuk gelombang baru; pada order yang sudah tidak layak
+   * (sudah punya driver / dibatalkan) ia berhenti tanpa alarm. Nama DO adalah id order —
+   * itulah yang menghubungkan alarm dengan order yang dimaksud.
+   */
+  override async alarm(): Promise<void> {
+    const orderId = this.ctx.id.name;
+    if (!orderId) return;
+
+    const nextAlarmAt = await runWithDatabase(this.env, () =>
+      advanceOrderOfferFromAlarm(orderId),
+    );
+    if (nextAlarmAt !== null) await this.ctx.storage.setAlarm(nextAlarmAt);
   }
 
   override async webSocketMessage(socket: WebSocket, message: string | ArrayBuffer): Promise<void> {

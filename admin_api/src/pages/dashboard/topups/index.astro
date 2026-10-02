@@ -3,6 +3,7 @@ import EmptyState from '@/components/dashboard/EmptyState.astro';
 import ErrorState from '@/components/dashboard/ErrorState.astro';
 import FlashMessage from '@/components/dashboard/FlashMessage.astro';
 import PageHeader from '@/components/dashboard/PageHeader.astro';
+import StatusBadge from '@/components/dashboard/StatusBadge.vue';
 import DashboardLayout from '@/layouts/DashboardLayout.astro';
 import { hasPermission, assertPermission } from '@/lib/auth/rbac';
 import { formatAppDateTime } from '@/lib/datetime';
@@ -57,11 +58,9 @@ const driverId = parsed.success ? parsed.data.driver_id : undefined;
   <FlashMessage />
 
   <p class="rounded-lg border bg-card p-3 text-sm text-muted-foreground">
-    <span class="font-medium text-foreground">Sinkronkan</span> memeriksa pembayaran ke penyedia, lalu
-    — kalau penyedia bilang sudah lunas — langsung menambah saldo driver dan mengabarkannya
-    lewat notifikasi ke aplikasinya. Pakai kalau driver bilang sudah bayar tapi saldo belum masuk.
-    Kolom <span class="font-medium text-foreground">Saldo driver</span> menunjukkan saldo terkini, jadi
-    hasilnya bisa dilihat tanpa membuka halaman lain; muat ulang halaman ini setelah menyinkronkan.
+    <span class="font-medium text-foreground">Sinkronkan</span> mengecek pembayaran ke penyedia; kalau
+    lunas, saldo driver langsung bertambah dan notifikasinya dikirim. Pakai saat driver bilang sudah
+    bayar tapi saldo belum masuk, lalu muat ulang halaman ini.
   </p>
 
   <form method="get" class="grid gap-3 rounded-lg border bg-card p-3 sm:grid-cols-3">
@@ -145,11 +144,7 @@ const driverId = parsed.success ? parsed.data.driver_id : undefined;
                       {formatRupiah(topup.driver_balance)}
                     </td>
                     <td class="px-3 py-2">
-                      <span
-                        class={`inline-flex items-center rounded-md px-2 py-0.5 text-xs font-medium ${presentation.className}`}
-                      >
-                        {presentation.label}
-                      </span>
+                      <StatusBadge label={presentation.label} tone={presentation.tone} />
                     </td>
                     <td class="px-3 py-2 text-muted-foreground">
                       {topup.expires_at ? formatAppDateTime(new Date(topup.expires_at)) : '—'}

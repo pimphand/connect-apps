@@ -78,13 +78,35 @@ String formatEta(int seconds) {
 
 String _two(int value) => value.toString().padLeft(2, '0');
 
-/// Waktu lokal singkat untuk riwayat: `12 Sep, 14:05`.
+/// Label zona dari offset: `WIB` (+7), `WITA` (+8), `WIT` (+9), selain itu `GMT+7`.
+///
+/// Indonesia punya tiga zona, dan offset perangkat adalah satu-satunya sumber yang
+/// tersedia di klien — jam ponsel yang disetel di Mataram otomatis jadi WITA.
+String timeZoneLabelForOffset(Duration offset) {
+  if (offset == const Duration(hours: 7)) return 'WIB';
+  if (offset == const Duration(hours: 8)) return 'WITA';
+  if (offset == const Duration(hours: 9)) return 'WIT';
+
+  final totalMinutes = offset.inMinutes;
+  final sign = totalMinutes < 0 ? '-' : '+';
+  final hours = totalMinutes.abs() ~/ 60;
+  final minutes = totalMinutes.abs() % 60;
+
+  return minutes == 0
+      ? 'GMT$sign$hours'
+      : 'GMT$sign$hours:${_two(minutes)}';
+}
+
+/// Label zona waktu perangkat untuk sebuah instan.
+String timeZoneLabel(DateTime value) => timeZoneLabelForOffset(value.timeZoneOffset);
+
+/// Waktu lokal singkat untuk riwayat: `12 Sep, 14:05 WIB`.
 String formatDateTime(DateTime? value) {
   if (value == null) return '-';
 
   final local = value.toLocal();
   return '${local.day} ${_monthsShort[local.month - 1]}, '
-      '${_two(local.hour)}:${_two(local.minute)}';
+      '${_two(local.hour)}:${_two(local.minute)} ${timeZoneLabel(local)}';
 }
 
 /// Tanggal panjang: `12 September 2026`.

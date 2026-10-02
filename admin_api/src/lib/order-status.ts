@@ -1,35 +1,49 @@
 import type { DriverTopupStatus } from '@/types/driver-money';
 import type { OrderStatus } from '@/types/orders';
 
+/**
+ * Makna warna badge di seluruh dashboard. Satu nada = satu arti, jadi warna yang sama
+ * tidak pernah berarti dua hal berbeda:
+ * - `success`  : selesai / aktif / lunas (aman)
+ * - `warning`  : menunggu / butuh perhatian staf
+ * - `info`     : sedang berjalan / proses di tangan pihak lain
+ * - `destructive`: dibatalkan / gagal / diblokir
+ * - `primary`  : perjalanan penumpang sedang berlangsung
+ * - `muted`    : tidak aktif / netral
+ */
+export type StatusTone = 'success' | 'warning' | 'info' | 'destructive' | 'muted' | 'primary';
+
+/** Kelas token Tailwind per nada — dipakai satu komponen badge, bukan ditulis ulang per halaman. */
+export const STATUS_TONE_CLASSES: Record<StatusTone, string> = {
+  success: 'bg-success text-success-foreground',
+  warning: 'bg-warning text-warning-foreground',
+  info: 'bg-info text-info-foreground',
+  destructive: 'bg-destructive text-destructive-foreground',
+  primary: 'bg-primary text-primary-foreground',
+  muted: 'bg-muted text-muted-foreground',
+};
+
 export interface OrderStatusPresentation {
   label: string;
-  /** Warna token Tailwind, bukan hex. */
-  className: string;
+  /** Nada warna semantik, bukan kelas mentah. */
+  tone: StatusTone;
   /** Dipakai legenda/timeline untuk menunjukkan status akhir. */
   terminal: boolean;
 }
 
 /**
- * Satu-satunya pemetaan status order -> label/warna. Komponen badge dan halaman
+ * Satu-satunya pemetaan status order -> label/tona. Komponen badge dan halaman
  * dashboard mengimpor dari sini, tidak menulis ulang map-nya.
  */
 const PRESENTATION: Record<OrderStatus, OrderStatusPresentation> = {
-  pending: { label: 'Menunggu', className: 'bg-muted text-muted-foreground', terminal: false },
-  searching_driver: {
-    label: 'Mencari driver',
-    className: 'bg-warning text-warning-foreground',
-    terminal: false,
-  },
-  driver_assigned: { label: 'Driver ditugaskan', className: 'bg-info text-info-foreground', terminal: false },
-  driver_arriving: {
-    label: 'Driver menuju lokasi',
-    className: 'bg-info text-info-foreground',
-    terminal: false,
-  },
-  driver_arrived: { label: 'Driver tiba', className: 'bg-info text-info-foreground', terminal: false },
-  trip_started: { label: 'Dalam perjalanan', className: 'bg-primary text-primary-foreground', terminal: false },
-  completed: { label: 'Selesai', className: 'bg-success text-success-foreground', terminal: true },
-  cancelled: { label: 'Dibatalkan', className: 'bg-destructive text-destructive-foreground', terminal: true },
+  pending: { label: 'Menunggu', tone: 'muted', terminal: false },
+  searching_driver: { label: 'Mencari driver', tone: 'warning', terminal: false },
+  driver_assigned: { label: 'Driver ditugaskan', tone: 'info', terminal: false },
+  driver_arriving: { label: 'Driver menuju lokasi', tone: 'info', terminal: false },
+  driver_arrived: { label: 'Driver tiba', tone: 'info', terminal: false },
+  trip_started: { label: 'Dalam perjalanan', tone: 'primary', terminal: false },
+  completed: { label: 'Selesai', tone: 'success', terminal: true },
+  cancelled: { label: 'Dibatalkan', tone: 'destructive', terminal: true },
 };
 
 export function orderStatusPresentation(status: OrderStatus): OrderStatusPresentation {
@@ -82,6 +96,89 @@ export const USER_STATUS_LABELS: Record<string, string> = {
   blocked: 'Diblokir',
 };
 
+/** Nada warna status driver: menunggu verifikasi = butuh perhatian, aktif = aman. */
+export const DRIVER_STATUS_TONES: Record<string, StatusTone> = {
+  pending: 'warning',
+  active: 'success',
+  suspended: 'destructive',
+};
+
+export const USER_STATUS_TONES: Record<string, StatusTone> = {
+  active: 'success',
+  blocked: 'destructive',
+};
+
+export const PAYMENT_STATUS_TONES: Record<string, StatusTone> = {
+  pending: 'warning',
+  paid: 'success',
+  failed: 'destructive',
+  refunded: 'info',
+};
+
+/** Online/offline di tabel driver memakai arti yang sama dengan status lain. */
+export const ONLINE_TONES: Record<'online' | 'offline', StatusTone> = {
+  online: 'success',
+  offline: 'muted',
+};
+
+/** Alasan mutasi saldo ConnectPay penumpang (kode DB -> teks Indonesia). */
+export const WALLET_REASON_LABELS: Record<string, string> = {
+  topup: 'Top up saldo',
+  order_payment: 'Pembayaran order',
+  refund: 'Refund',
+  adjustment: 'Penyesuaian',
+};
+
+/** Label aksi audit log; kode teknis tetap ditampilkan sebagai baris kecil di tabel. */
+export const AUDIT_ACTION_LABELS: Record<string, string> = {
+  'order.assign': 'Tugaskan driver',
+  'order.cancel': 'Batalkan order',
+  'order.note': 'Tambah catatan',
+  'order.status_change': 'Ubah status order',
+  'order.simulate_attach': 'Simulasi: ambil permintaan',
+  'order.simulate_create': 'Simulasi: buat order',
+  'order.simulate_pickup': 'Simulasi: konfirmasi jemput',
+  'order.simulate_complete': 'Simulasi: selesaikan order',
+  'order.simulate_message': 'Simulasi: kirim pesan penumpang',
+  'driver.simulate_state': 'Simulasi: ubah status driver',
+  'driver.push_test': 'Uji notifikasi driver',
+  'driver.wallet_topup': 'Tambah saldo driver',
+  'driver.topup_sync': 'Sinkronkan top up driver',
+  'customer.wallet_topup': 'Tambah saldo penumpang',
+  'driver.verify_document': 'Verifikasi dokumen driver',
+  'driver.reject_document': 'Tolak dokumen driver',
+  'driver.suspend': 'Suspend driver',
+  'driver.activate': 'Aktifkan driver',
+  'driver.update_photo': 'Perbarui foto driver',
+  'driver.remove_photo': 'Hapus foto driver',
+  'customer.block': 'Blokir penumpang',
+  'customer.unblock': 'Buka blokir penumpang',
+  'payment.refund': 'Refund pembayaran',
+  'voucher.create': 'Buat voucher',
+  'voucher.update': 'Ubah voucher',
+  'fare.update': 'Ubah tarif',
+  'settings.update': 'Ubah pengaturan',
+  'staff.create': 'Buat akun staff',
+  'staff.revoke': 'Cabut akun staff',
+  'staff.login': 'Staff masuk',
+  'staff.login_failed': 'Gagal masuk staff',
+  'permission.denied': 'Izin ditolak',
+};
+
+/** Jenis entitas yang muncul di audit log. */
+export const AUDIT_ENTITY_TYPE_LABELS: Record<string, string> = {
+  order: 'Order',
+  driver: 'Driver',
+  user: 'Penumpang',
+  payment: 'Pembayaran',
+  voucher: 'Voucher',
+  fare_config: 'Konfigurasi tarif',
+  offer_settings: 'Pengaturan radius',
+  driver_topup_intent: 'Top up driver',
+  staff_user: 'Akun staff',
+  session: 'Sesi',
+};
+
 /**
  * Label & warna status niat top up, satu tempat seperti status order.
  *
@@ -89,10 +186,10 @@ export const USER_STATUS_LABELS: Record<string, string> = {
  */
 export const DRIVER_TOPUP_STATUS_PRESENTATION: Record<
   DriverTopupStatus,
-  { label: string; className: string }
+  { label: string; tone: StatusTone }
 > = {
-  pending: { label: 'Menunggu pembayaran', className: 'bg-warning text-warning-foreground' },
-  paid: { label: 'Lunas', className: 'bg-success text-success-foreground' },
-  expired: { label: 'Kedaluwarsa', className: 'bg-muted text-muted-foreground' },
-  failed: { label: 'Gagal', className: 'bg-destructive text-destructive-foreground' },
+  pending: { label: 'Menunggu pembayaran', tone: 'warning' },
+  paid: { label: 'Lunas', tone: 'success' },
+  expired: { label: 'Kedaluwarsa', tone: 'muted' },
+  failed: { label: 'Gagal', tone: 'destructive' },
 };

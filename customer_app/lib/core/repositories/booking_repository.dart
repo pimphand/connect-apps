@@ -84,6 +84,17 @@ abstract class BookingRepository {
     required String idempotencyKey,
   });
 
+  /// Menilai driver setelah perjalanan selesai (bintang 1–5, `docs/phase3_rating.md`).
+  ///
+  /// Server menolak dengan `ORDER_NOT_COMPLETED` bila perjalanan belum selesai, dan
+  /// `ORDER_ALREADY_RATED` bila order ini sudah dinilai; keduanya ditampilkan layar sebagai
+  /// keadaan, bukan masalah jaringan.
+  Future<ApiOrderRating> rateOrder({
+    required String orderId,
+    required int stars,
+    String? comment,
+  });
+
   Future<List<ApiPaymentMethod>> getPaymentMethods();
 
   Future<List<ApiVoucher>> getAvailableVouchers({int? fare});
@@ -245,6 +256,22 @@ class HttpBookingRepository implements BookingRepository {
     );
 
     return ApiOrder.fromJson(json);
+  }
+
+  @override
+  Future<ApiOrderRating> rateOrder({
+    required String orderId,
+    required int stars,
+    String? comment,
+  }) async {
+    final json = await _client.postJson(
+      '/api/v1/orders/$orderId/rating',
+      body: {'stars': stars, 'comment': ?_nonEmpty(comment)},
+    );
+
+    // Responsnya `{ rating, driver }`; yang dibutuhkan layar hanya penilaiannya (rata-rata
+    // driver sudah tampil dari snapshot pelacakan).
+    return ApiOrderRating.fromJson(Map<String, dynamic>.from(json['rating'] as Map));
   }
 
   @override

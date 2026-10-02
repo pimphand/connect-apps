@@ -215,6 +215,7 @@ class DriverOffer {
     this.customerName,
     this.distanceToPickupMeters,
     this.createdAt,
+    this.expiresAt,
   });
 
   /// Id order yang ditawarkan (field `order_id` di payload kanal).
@@ -232,6 +233,18 @@ class DriverOffer {
   /// Jarak driver → titik jemput saat data dibuat; `null` kalau posisi driver belum ada.
   final int? distanceToPickupMeters;
   final DateTime? createdAt;
+
+  /// Batas akhir jendela tawaran (UTC). Kartu yang melewatinya harus hilang walau event
+  /// penghapusan dari server terlambat — jam server tetap yang menentukan, ini hanya jaring
+  /// pengaman tampilan. `null` = tawaran tanpa jendela (mis. siaran radius / daftar biasa).
+  final DateTime? expiresAt;
+
+  /// Sisa detik jendela tawaran; `null` kalau tidak ada batas waktu.
+  int? secondsUntilExpiry(DateTime now) {
+    final at = expiresAt;
+    if (at == null) return null;
+    return at.difference(now).inSeconds;
+  }
 
   /// Versi ini hanya melayani motor (`ojek`/`motor`) — order `car` tidak pernah ditampilkan
   /// maupun diterima (§2 dan §18 poin 6).
@@ -258,6 +271,7 @@ class DriverOffer {
       paymentMethod: '${json['payment_method'] ?? 'cash'}',
       distanceToPickupMeters: (json['distance_to_pickup_meters'] as num?)?.toInt(),
       createdAt: parseIsoDate(json['created_at']),
+      expiresAt: parseIsoDate(json['expires_at']),
     );
 
     // Menyaring di sini — bukan di layar — supaya tidak ada layar yang bisa lupa
@@ -282,6 +296,7 @@ class DriverOffer {
       paymentMethod: '${json['payment_method'] ?? 'cash'}',
       distanceToPickupMeters: (json['distance_to_pickup_meters'] as num?)?.toInt(),
       createdAt: parseIsoDate(json['created_at']),
+      expiresAt: parseIsoDate(json['expires_at']),
     );
   }
 }
