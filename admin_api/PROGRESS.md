@@ -2611,3 +2611,99 @@ server tetap penentu akhir).
 | `bun run check` | ✅ 0 errors / 0 warnings (312 berkas) |
 | `bun run lint` | ✅ bersih |
 | `bun run test` | ✅ 53 berkas / **467 uji** (uji baru: `vehicle-matching.test.ts` 5, dua uji pencocokan kendaraan di `driver-accept-order.test.ts`; `driver-assets.test.ts` diperbarui — `car` kini diterima) |
+
+## Docker: seluruh runtime kecuali database (5 Okt 2026)
+
+Permintaan: satu perintah `docker compose up` yang menjalankan **semua** komponen
+admin_api di container — HTTP + aset, WebSocket realtime (Durable Object), R2 gambar
+chat, dan cron — **tanpa database di container**; Postgres tetap di Supabase dan diakses
+lewat `DATABASE_URL` / binding Hyperdrive.
+
+### Berkas yang ditambahkan
+
+| Berkas | Peran |
+| --- | --- |
+| `Dockerfile` | Multi-stage: `bun install --frozen-lockfile` → `astro build` → image runtime (user non-root `bun`, port 8787, healthcheck `/api/health`) |
+| `.dockerignore` | Menjaga `.env`, `.dev.vars`, dan kunci `*firebase-adminsdk*.json` tidak pernah masuk konteks build |
+| `docker/entrypoint.sh` | Menulis `.env` dari environment container, menurunkan koneksi Hyperdrive dari `DATABASE_URL`, **migrasi otomatis** (`AUTO_MIGRATE`, bawaan `true`), loop cron opsional (`AUTO_CRON`), lalu menjalankan runtime |
+| `docker/serve.mjs` | Runtime container berbasis **Miniflare** (mesin lokal yang sama dengan `wrangler dev`) membaca binding dari `dist/server/wrangler.json` |
+| `docker-compose.yml` | Service tunggal (tanpa service db), `env_file: .env`, healthcheck, volume `wrangler-state` untuk state R2 + SQLite DO |
+
+### Temuan: `wrangler dev` menggantung di dalam Docker (dan solusinya)
+
+Jalur awal memakai `wrangler dev` persis seperti di host, tapi di container semua
+request menggantung tanpa log sama sekali. Diagnosisnya:
+
+- Core-workerd **menerima** koneksi TCP (socket `CLOSE_WAIT` menumpuk) tetapi tidak
+  pernah memprosesnya — event loop lapisan proxy macet; instance user-worker yang
+  menyajikan aplikasi justru sehat (langsung `200` jika dijelajahi).
+- Murni masalah environment, bukan konfigurasi: **worker polos** (`export default
+  {fetch() …}`) dengan wrangler versi proyek pun ikut hang. Ini mereproduksi issue
+  upstream [cloudflare/workers-sdk#6280](https://github.com/cloudflare/workers-sdk/issues/6280)
+  (`wrangler dev` hangs when run in docker).
+
+Karena itu container menjalankan **Miniflare langsung** (`docker/serve.mjs`) — engine
+lokal resmi milik wrangler, hanya lapisan ProxyWorker-nya yang dilewati. Detail yang
+harus diperhatikan saat menulisnya (semuanya teruji):
+
+1. **Daftar modul eksplisit** — workerd tidak bisa me-resolve import relatif antar
+   file build; semua `.mjs` di `dist/server` didaftarkan dan **`entry.mjs` harus
+   pertama** (modul utama tempat `fetch`/`scheduled`/class DO diekspor).
+2. **`assets.routerConfig.has_user_worker: true`** — tanpa ini workerd menganggap
+   konfigurasi aset-saja dan semua request non-aset dibalas `404` polos (wrangler
+   selalu mengisi `routerConfig` sendiri).
+3. **`_enableControlEndpoints()` + `unsafeTriggerHandlers: true`** — keduanya yang
+   membuat `GET /cdn-cgi/local/scheduled` (pemicu Cron Trigger lokal) berfungsi;
+   wrangler juga selalu mengirim `unsafeTriggerHandlers`.
+4. **`convertV4MiniflareOptions()`** — konverter resmi dari bentuk opsi V4 (yang
+   dipakai wrangler) ke skema internal Miniflare (`workers: [{ config: … }]`).
+5. **`astro build` menulis `dist/server/.dev.vars` berisi rahasia** dari `.env` —
+   langsung dihapus di Dockerfile (`RUN bun run build && rm -f …`), runtime mengambil
+   rahasia dari environment container. Diverifikasi: image final tidak punya
+   `.env` maupun `.dev.vars`.
+6. **Ownership volume** — direktori `.wrangler` dibuat di Dockerfile milik `bun`
+   supaya named volume warisi ownership (kalau tidak, state tertulis root:root).
+
+### Cara pakai
+
+```bash
+cd admin_api
+docker compose up -d --build      # build + migrasi + jalankan
+docker compose logs -f            # pantau
+curl localhost:8787/api/health    # cek kesehatan
+
+docker compose run --rm admin_api bun run db:seed     # seed (sekali, reset data dev)
+docker compose run --rm admin_api bun run db:migrate   # migrasi manual
+docker compose down                # matikan (state R2/DO tetap di volume)
+docker compose down -v             # matikan + hapus state lokal
+```
+
+| Variabel | Bawaan | Fungsi |
+| --- | --- | --- |
+| `HOST_PORT` | `8787` | Port di host (compose `${HOST_PORT:-8787}:8787`) |
+| `AUTO_MIGRATE` | `true` | Jalankan `drizzle-kit migrate` (ke Supabase) sebelum server mulai |
+| `AUTO_CRON` | `false` | Picu Cron Trigger (`offer-scheduler`) tiap 60 detik lewat `/cdn-cgi/local/scheduled`. Sengaja **mati** — kalau Worker produksi juga masih menjalankan cron terhadap database yang sama, scheduler bisa jalan dua kali (tawaran/notifikasi dobel). Nyalakan hanya kalau container ini pengganti deploy Worker |
+| `PORT` | `8787` | Port di dalam container |
+
+### Verifikasi live (5 Okt 2026, terhadap container hasil `docker compose up`)
+
+| Pemeriksaan | Hasil |
+| --- | --- |
+| `GET /api/health` | ✅ `200` — `database: up` (latensi ke Supabase ±0,5 dtk) |
+| Migrasi otomatis saat start | ✅ `migrations applied successfully` ke Supabase (tanpa perubahan — semua sudah terpakai) |
+| `GET /login` | ✅ `200` + HTML utuh (form, `<title>Masuk — Connect Admin</title>`) |
+| Login E2E (`POST /api/auth/login`, `admin@connect.id`) | ✅ `303 → /dashboard` + cookie sesi `HttpOnly` |
+| `GET /dashboard` (dengan sesi) | ✅ `200`, 16.985 byte, data order `ORD-2026-*` dari Supabase |
+| Aset statis `/_astro/*.css` | ✅ `200` + `Cache-Control: immutable` |
+| Guard sesi `/dashboard/orders` | ✅ `302 → /login?next=…` |
+| Durable Object (`GET /api/v1/admin/orders/{id}/channel-stats`) | ✅ `200`, `realtime_active: true` |
+| **WebSocket realtime** (tiket staf → `ws://…/channel`) | ✅ terhubung, menerima event `ready` `protocol_version: 1` dari DO |
+| Cron lokal `GET /cdn-cgi/local/scheduled` | ✅ `200 ok` (dan loop `AUTO_CRON=true` aktif tiap 60 detik) |
+| Rahasia di image | ✅ tidak ada `.env` / `.dev.vars` di image final |
+| `bun run lint` / `bun run check` / `bun run test` | ✅ bersih / 0-0-0 (312 berkas) / **467/467** |
+
+Catatan: `docker/serve.mjs` ditambahkan ke blok `files` baru di `eslint.config.js`
+(global Node + `no-console` off, mengikuti aturan `scripts/`). Perilaku cron lewat
+endpoint `/cdn-cgi/local/scheduled` diverifikasi manual; pengamatan jangka panjang
+(efek `offer-scheduler` di database) tidak diuji di sini karena cron bawaan sengaja
+mati.

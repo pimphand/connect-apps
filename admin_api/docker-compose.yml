@@ -1,0 +1,46 @@
+# Connect Admin API — container penuh kecuali database.
+#
+#   docker compose up -d --build
+#
+# Semua rahasia diambil dari ./.env di direktori ini (tidak di-build ke image).
+# Database tetap di Supabase: tidak ada service db di sini, semua koneksi keluar
+# lewat DATABASE_URL / binding Hyperdrive lokal.
+name: connect-admin
+
+services:
+  admin_api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: connect-admin:latest
+    init: true
+    ports:
+      # Ubah lewat HOST_PORT di .env / shell, mis. HOST_PORT=8080.
+      - "${HOST_PORT:-8787}:8787"
+    env_file:
+      - .env
+    environment:
+      # Migrasi drizzle dijalankan otomatis sebelum server mulai (ke Supabase).
+      AUTO_MIGRATE: "${AUTO_MIGRATE:-true}"
+      # Cron lokal wrangler: matikan selama Worker produksi masih menjalankan
+      # cron yang sama terhadap database yang sama (risiko tawaran/notice dobel).
+      AUTO_CRON: "${AUTO_CRON:-false}"
+    restart: unless-stopped
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "bun",
+          "-e",
+          "fetch('http://127.0.0.1:8787/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 45s
+    volumes:
+      # State lokal wrangler: objek R2 (gambar chat) + SQLite Durable Object.
+      - wrangler-state:/app/.wrangler
+
+volumes:
+  wrangler-state:

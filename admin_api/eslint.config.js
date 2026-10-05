@@ -54,4 +54,13 @@ export default defineConfig(
     files: ['src/lib/logging.ts', 'src/db/seed.ts', 'scripts/**/*.ts'],
     rules: { 'no-console': 'off' },
   },
+  {
+    // Runtime container (docker/serve.mjs) dijalankan di Node/Bun: pakai global
+    // Node dan menulis log ke stdout, seperti skrip scripts/ di atas.
+    files: ['docker/**/*.{mjs,js,cjs}'],
+    languageOptions: {
+      globals: { process: 'readonly', console: 'readonly' },
+    },
+    rules: { 'no-console': 'off' },
+  },
 );
