@@ -73,11 +73,44 @@ export const SERVICE_TYPES = ['ojek', 'motor', 'car'] as const;
 export type ServiceType = (typeof SERVICE_TYPES)[number];
 
 /**
- * Layanan yang dilayani aplikasi driver versi ini hanya motor — order `car` tidak pernah
- * ditawarkan ke driver motor. Dipakai dua jalur yang harus sepakat: snapshot
- * `GET /driver/orders/available` dan feed tawaran (`publishOrderOfferAvailable`).
+ * Jenis kendaraan yang dikenali sistem. Nilainya sama dengan yang disimpan di
+ * `drivers.vehicle_type` (kolom teks bebas) dan yang dipilih di formulir pendaftaran driver.
  */
-export const OFFERABLE_SERVICE_TYPES = ['ojek', 'motor'] as const;
+export const VEHICLE_TYPES = ['motor', 'car'] as const;
+export type VehicleType = (typeof VEHICLE_TYPES)[number];
+
+/**
+ * Kendaraan yang melayani tiap jenis layanan — satu-satunya sumber kebenaran pencocokan
+ * layanan↔kendaraan. Dipakai jalur penawaran (gelombang, siaran radius, snapshot) **dan**
+ * penegakan saat pengambilan order, supaya order mobil tidak pernah sampai ke driver motor
+ * (dan sebaliknya). Jangan menyalin peta ini di tempat lain.
+ */
+export const SERVICE_VEHICLE_TYPE: Record<ServiceType, VehicleType> = {
+  ojek: 'motor',
+  motor: 'motor',
+  car: 'car',
+};
+
+/** Kendaraan yang dibutuhkan layanan ini; `null` untuk layanan yang tidak dikenal. */
+export function vehicleTypeForService(serviceType: string): VehicleType | null {
+  return (SERVICE_VEHICLE_TYPE as Record<string, VehicleType>)[serviceType] ?? null;
+}
+
+/** Semua layanan yang boleh dilayani satu jenis kendaraan (kebalikan peta di atas). */
+export function serviceTypesForVehicle(vehicleType: string): ServiceType[] {
+  return SERVICE_TYPES.filter((service) => SERVICE_VEHICLE_TYPE[service] === vehicleType);
+}
+
+/** Apakah layanan ini dilayani sistem — punya pasangan kendaraan yang dikenal. */
+export function isOfferableServiceType(serviceType: string): boolean {
+  return vehicleTypeForService(serviceType) !== null;
+}
+
+/** Apakah driver dengan kendaraan `vehicleType` boleh melayani order layanan `serviceType`. */
+export function canVehicleServeService(vehicleType: string, serviceType: string): boolean {
+  const required = vehicleTypeForService(serviceType);
+  return required !== null && required === vehicleType;
+}
 
 /**
  * Status yang berarti "menunggu diambil driver". Dipakai sebagai satu-satunya definisi

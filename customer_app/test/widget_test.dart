@@ -119,10 +119,13 @@ void main() {
     // Header memakai nama penumpang dari profil.
     expect(find.textContaining('Ayu Lestari'), findsOneWidget);
 
-    // Layanan yang bisa dipesan dan yang belum tersedia.
+    // Kedua layanan kini bisa dipesan: motor dan mobil.
     expect(find.text('Motor'), findsOneWidget);
     expect(find.text('Motor, tarif lebih lega'), findsOneWidget);
-    expect(find.text('SEGERA'), findsOneWidget);
+    expect(find.text('Mobil'), findsOneWidget);
+    expect(find.text('Sampai 4 orang'), findsOneWidget);
+    // Tidak ada lagi badge "segera" karena mobil sudah tersedia.
+    expect(find.text('SEGERA'), findsNothing);
     // Kartu Ojek sudah dihapus dari beranda.
     expect(find.text('Ojek'), findsNothing);
 

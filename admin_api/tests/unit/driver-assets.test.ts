@@ -63,8 +63,9 @@ describe('registerDriverSchema', () => {
     expect(registerDriverSchema.safeParse({ ...base, plate_number: '' }).success).toBe(false);
   });
 
-  it('hanya menerima kendaraan yang dilayani aplikasi', () => {
-    expect(registerDriverSchema.safeParse({ ...base, vehicle_type: 'car' }).success).toBe(false);
+  it('menerima kendaraan yang dilayani aplikasi dan menolak yang lain', () => {
+    expect(registerDriverSchema.safeParse({ ...base, vehicle_type: 'motor' }).success).toBe(true);
+    expect(registerDriverSchema.safeParse({ ...base, vehicle_type: 'car' }).success).toBe(true);
     expect(registerDriverSchema.safeParse({ ...base, vehicle_type: 'sepeda' }).success).toBe(false);
   });
 

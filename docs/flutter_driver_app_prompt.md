@@ -452,7 +452,7 @@ Authorization: Bearer <driver token>
 Filter wajib di server (dasar: `listAvailableOrdersForDrivers` yang sudah ada):
 
 - `status IN ('pending', 'searching_driver')` dan `driver_id IS NULL`.
-- `service_type IN ('ojek', 'motor')` — **hanya motor** untuk versi ini.
+- `service_type` harus sesuai jenis kendaraan driver (`drivers.vehicle_type`): driver motor melihat `ojek`/`motor`, driver mobil melihat `car`. Peta layanan↔kendaraan ada di `src/types/orders.ts` (`SERVICE_VEHICLE_TYPE`), dan penawaran gelombang/siaran memakai aturan yang sama supaya tidak ada dua definisi.
 - Driver `status = 'active'`, kalau tidak → `409 DRIVER_NOT_ACTIVE`.
 - Urutkan jarak titik jemput ke posisi driver, batasi `radius_meters` (default 5000, maks 20000),
   `limit` default 20, maks 50.
@@ -549,7 +549,7 @@ enum OrderStatus {
   driverArrived, tripStarted, completed, cancelled,
 }
 
-enum VehicleScope { motor } // v1 hanya motor
+enum VehicleScope { motor, car } // server yang mencocokkan, bukan klien
 
 class DriverProfile {
   final String id, name, phone, vehicleType, plateNumber;

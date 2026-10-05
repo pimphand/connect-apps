@@ -2565,3 +2565,49 @@ staf). Aplikasi driver tidak punya daftar niat top up sendiri.
 | `bun run check` | ✅ 0 errors / 0 warnings (311 berkas) |
 | `bun run lint` | ✅ bersih |
 | `bun run test` | ✅ 52 berkas / **460 uji** (uji baru: `driver-topup-history.test.ts` 3, pemetaan ledger penumpang 1) |
+
+
+## P43. Layanan mobil diaktifkan dengan pencocokan kendaraan (2 Okt 2026)
+
+Sampai sekarang `car` adalah layanan "setengah jadi": schemanya menerima, tarifnya diseed, dan
+driver mobil (`Wahyu Hidayat`) ada di data dev — tetapi order mobil tidak pernah sampai ke driver
+karena jalur penawaran masih dikunci motor. Sekarang jalurnya dibuka, dan yang lebih penting:
+penawaran **dicocokkan ke jenis kendaraan** supaya order mobil tidak jatuh ke driver motor.
+
+### 1. Satu sumber kebenaran layanan ↔ kendaraan
+
+`types/orders.ts` kini memuat `VEHICLE_TYPES`, `SERVICE_VEHICLE_TYPE` (`ojek`/`motor` → motor,
+`car` → mobil), dan fungsi murni `vehicleTypeForService`, `serviceTypesForVehicle`,
+`isOfferableServiceType`, `canVehicleServeService`. Konstanta lama `OFFERABLE_SERVICE_TYPES`
+dihapus — digantikan pencocokan per kendaraan, bukan daftar layanan yang dilayani.
+
+### 2. Tiga jalur penawaran menyaring kandidat per kendaraan
+
+- `offer.service.ts` → `selectOfferRecipients` membaca `orders.service_type`, menolak layanan tak
+dikenal, dan menambahkan `eq(drivers.vehicle_type, required)` pada kueri kandidat. Ini juga
+menutup celah lama: **sebelumnya tidak ada filter kendaraan sama sekali**, jadi kalau `car` dibuka
+begitu saja order mobil akan ditawarkan ke semua driver.
+- `request-feed.service.ts` → siaran radius (`broadcastOrderOfferAvailable`) memakai
+`driversWithPosition(requiredVehicle)`; gelombang terarah dan `isOrderOfferable` memakai
+`isOfferableServiceType`.
+- `order.service.ts` → `listAvailableOrdersForDriver` membaca kendaraan driver pemanggil lalu
+membatasi `inArray(orders.serviceType, serviceTypesForVehicle(vehicle))`.
+
+### 3. Penegakan saat pengambilan dan penugasan
+
+- `driverAcceptOrder` menolak `ORDER_VEHICLE_MISMATCH` bila kendaraan driver tidak melayani
+`order.service_type` — pertahanan berlapis bila id order diketahui langsung.
+- `assignDriverToOrder` (staf) memakai aturan yang sama supaya dashboard tidak bisa menugaskan
+driver motor ke order mobil.
+- `orderForRouteViewer` hanya membolehkan pratinjau rute untuk order yang sesuai kendaraan.
+- Dasbor `AssignDriverDialog.vue` ikut menyaring daftar driver per kendaraan (salinan kecil peta;
+server tetap penentu akhir).
+- `registerDriverSchema.vehicle_type` kini `z.enum(VEHICLE_TYPES)` — pendaftar boleh memilih mobil.
+
+### Verifikasi
+
+| Pemeriksaan | Hasil |
+| --- | --- |
+| `bun run check` | ✅ 0 errors / 0 warnings (312 berkas) |
+| `bun run lint` | ✅ bersih |
+| `bun run test` | ✅ 53 berkas / **467 uji** (uji baru: `vehicle-matching.test.ts` 5, dua uji pencocokan kendaraan di `driver-accept-order.test.ts`; `driver-assets.test.ts` diperbarui — `car` kini diterima) |

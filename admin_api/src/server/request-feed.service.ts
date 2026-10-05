@@ -11,8 +11,9 @@ import {
 } from '@/realtime/publish';
 import {
   AVAILABLE_ORDER_STATUSES,
-  OFFERABLE_SERVICE_TYPES,
   isAvailableOrder,
+  isOfferableServiceType,
+  vehicleTypeForService,
 } from '@/types/orders';
 import type { ChannelOrderOffer } from '@/types/realtime';
 import type { SimulationRequestDTO, SimulationRequestRemovalReason } from '@/types/simulation';
@@ -154,13 +155,27 @@ export async function publishRequestRemoved(
   });
 }
 
-/** Driver online yang posisinya diketahui — kandidat penerima tawaran. */
-async function driversWithPosition(): Promise<{ id: string; lat: number; lng: number }[]> {
+/**
+ * Driver online yang posisinya diketahui — kandidat penerima tawaran.
+ *
+ * `vehicleType` (opsional) menyaring ke kendaraan tertentu supaya siaran radius tidak pernah
+ * mengirim order mobil ke driver motor. Pemanggil yang hanya ingin **mencabut** tawaran
+ * (order.removed) memanggilnya tanpa filter: lebih aman memberi tahu semua orang yang mungkin
+ * memegang kartunya daripada ada satu yang tertinggal.
+ */
+async function driversWithPosition(
+  vehicleType?: string,
+): Promise<{ id: string; lat: number; lng: number }[]> {
   const rows = await db
     .select({ id: drivers.id, lat: drivers.lastLat, lng: drivers.lastLng })
     .from(drivers)
     .where(
-      and(eq(drivers.isOnline, true), eq(drivers.status, 'active'), isNull(drivers.deletedAt)),
+      and(
+        eq(drivers.isOnline, true),
+        eq(drivers.status, 'active'),
+        vehicleType ? eq(drivers.vehicleType, vehicleType) : undefined,
+        isNull(drivers.deletedAt),
+      ),
     );
 
   return rows
@@ -223,7 +238,7 @@ export async function startOrderOfferWave(
   if (!isAvailableOrder(row.order.status, row.order.driverId)) {
     return { offered: 0, expiresAt: null };
   }
-  if (!(OFFERABLE_SERVICE_TYPES as readonly string[]).includes(row.order.serviceType)) {
+  if (!isOfferableServiceType(row.order.serviceType)) {
     return { offered: 0, expiresAt: null };
   }
 
@@ -265,9 +280,13 @@ export async function broadcastOrderOfferAvailable(orderId: string): Promise<voi
   const row = await loadOfferRow(orderId);
   if (!row) return;
   if (!isAvailableOrder(row.order.status, row.order.driverId)) return;
-  if (!(OFFERABLE_SERVICE_TYPES as readonly string[]).includes(row.order.serviceType)) return;
 
-  const candidates = await driversWithPosition();
+  // Order yang layanannya tidak dikenal tidak disiarkan ke siapa pun; kalau dikenal, siaran
+  // dibatasi ke kendaraan yang cocok dengan order itu.
+  const requiredVehicle = vehicleTypeForService(row.order.serviceType);
+  if (!requiredVehicle) return;
+
+  const candidates = await driversWithPosition(requiredVehicle);
   const pickup = { lat: row.order.pickupLat, lng: row.order.pickupLng };
   const at = new Date().toISOString();
   // Radius dibaca sekali per order (bukan per driver) dan memakai sumber yang sama dengan

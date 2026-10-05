@@ -278,6 +278,14 @@
     aksi yang benar-benar berjalan, "Isi saldo", menuju `/topup`. Dikunci di
     `home_current_location_test.dart` dan `wallet_test.dart`.
 
+29. **Kartu "Mobil" di beranda akhirnya bisa dipesan.** Sebelumnya `car` sengaja ditandai
+    `available: false` dengan badge "SEGERA" karena tidak pernah ditawarkan ke driver. Setelah
+    backend mencocokkan order ke jenis kendaraan, syarat itu hilang: `homeServicesProvider`
+    menandai mobil tersedia, jadi kartunya bisa ditap dan membuka alur pemesanan biasa.
+    Label layanan yang tadinya hanya membedakan motor/ojek (`activity_screen`, `booking_screen`)
+    kini mengenal `car` juga — "Connect Mobil" di riwayat dan "MOBIL" di lencana pemesanan.
+    Dikunci di `widget_test.dart` (mobil tampil, tidak ada badge "SEGERA").
+
 ## Hasil verifikasi terakhir
 
 | Perintah | Hasil |

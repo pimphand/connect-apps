@@ -14,10 +14,10 @@ import '../data/auth_controller.dart';
 /// verifikasi yang lengkap dengan tombol unggah KTP/SIM/STNK. Tidak ada langkah perantara
 /// "masuk lagi".
 ///
-/// Kendaraannya tidak dipilih: aplikasi ini hanya melayani motor (§2 dokumen driver), jadi
-/// pilihan yang tidak ada gunanya justru akan menyesatkan. Plat dinormalkan server (huruf
-/// besar, tanpa spasi), tetapi di sini huruf besar sudah dipaksakan supaya yang tampil sama
-/// dengan yang tersimpan.
+/// Jenis kendaraan dipilih (motor atau mobil) karena ia menentukan layanan yang bisa diterima
+/// driver — server mencocokkan order ke kendaraan sebelum menawarkannya. Plat dinormalkan
+/// server (huruf besar, tanpa spasi), tetapi di sini huruf besar sudah dipaksakan supaya yang
+/// tampil sama dengan yang tersimpan.
 class RegisterScreen extends ConsumerStatefulWidget {
   const RegisterScreen({super.key});
 
@@ -36,6 +36,10 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
   bool _obscurePassword = true;
   bool _submitting = false;
   String? _errorMessage;
+
+  /// Jenis kendaraan yang dipilih: `motor` (bawaan) atau `car`. Nilainya masuk apa adanya ke
+  /// `vehicle_type` di server, yang divalidasi terhadap `VEHICLE_TYPES`.
+  String _vehicleType = 'motor';
 
   /// Sisa waktu tunggu dari `RATE_LIMITED` (detik); selama > 0 tombol Daftar dimatikan.
   int _retryAfterSeconds = 0;
@@ -92,6 +96,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
             phone: _phoneController.text,
             password: _passwordController.text,
             plateNumber: _plateController.text,
+            vehicleType: _vehicleType,
           );
       // Navigasi ditangani `redirect` router begitu state auth berubah (ke layar menunggu
       // verifikasi, karena akun baru berstatus `pending`).
@@ -188,6 +193,28 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
 
                 const SizedBox(height: AppSpacing.lg),
 
+                const Text('Jenis kendaraan', style: AppTypography.sectionTitle),
+                const SizedBox(height: AppSpacing.sm),
+                Row(
+                  children: [
+                    ChoiceChip(
+                      label: const Text('Motor'),
+                      avatar: const Icon(Icons.two_wheeler, size: 18),
+                      selected: _vehicleType == 'motor',
+                      onSelected: (_) => setState(() => _vehicleType = 'motor'),
+                    ),
+                    const SizedBox(width: AppSpacing.sm),
+                    ChoiceChip(
+                      label: const Text('Mobil'),
+                      avatar: const Icon(Icons.directions_car, size: 18),
+                      selected: _vehicleType == 'car',
+                      onSelected: (_) => setState(() => _vehicleType = 'car'),
+                    ),
+                  ],
+                ),
+
+                const SizedBox(height: AppSpacing.lg),
+
                 TextFormField(
                   controller: _plateController,
                   textInputAction: TextInputAction.next,
@@ -199,10 +226,12 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                           newValue.copyWith(text: newValue.text.toUpperCase()),
                     ),
                   ],
-                  decoration: const InputDecoration(
+                  decoration: InputDecoration(
                     labelText: 'Nomor polisi',
                     hintText: 'D 1234 ABC',
-                    prefixIcon: Icon(Icons.two_wheeler),
+                    prefixIcon: Icon(
+                      _vehicleType == 'car' ? Icons.directions_car : Icons.two_wheeler,
+                    ),
                   ),
                   validator: (value) {
                     final plate = (value ?? '').replaceAll(RegExp(r'\s+'), '');

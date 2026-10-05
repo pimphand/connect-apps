@@ -127,12 +127,14 @@ class AuthController extends StateNotifier<AuthState> {
     required String phone,
     required String password,
     required String plateNumber,
+    String vehicleType = 'motor',
   }) async {
     final session = await _repository.register(
       name: name,
       phone: phone,
       password: password,
       plateNumber: plateNumber,
+      vehicleType: vehicleType,
     );
 
     await _tokens.clear();

@@ -157,7 +157,11 @@ class _OrderCard extends StatelessWidget {
             Row(
               children: [
                 Text(
-                  order.serviceType == 'motor' ? 'Connect Motor' : 'Connect Ojek',
+                  switch (order.serviceType) {
+                    'motor' => 'Connect Motor',
+                    'car' => 'Connect Mobil',
+                    _ => 'Connect Ojek',
+                  },
                   style: const TextStyle(
                     fontSize: 14,
                     fontWeight: FontWeight.w600,

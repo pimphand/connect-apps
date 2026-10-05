@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { VEHICLE_TYPES } from '@/types/orders';
+
 const passwordSchema = z
   .string()
   .min(8, 'Kata sandi minimal 8 karakter.')
@@ -68,9 +70,9 @@ export const driverLoginSchema = z.object({
  * Pendaftaran mandiri driver dari aplikasi.
  *
  * Berbeda dari penumpang, driver tidak memakai email — masuknya dengan nomor telepon, jadi
- * hanya nomor itu yang unik. Kendaraannya dipatok `motor`: aplikasi ini memang hanya melayani
- * motor (§2 dokumen driver), jadi membiarkan pendaftar memilih mobil akan membuat akun yang
- * tidak pernah bisa menerima satu order pun.
+ * hanya nomor itu yang unik. Kendaraannya dipilih di antara jenis yang dilayani sistem
+ * (`VEHICLE_TYPES`): motor atau mobil. Jenis itu yang menentukan layanan yang bisa ia terima,
+ * jadi daftar ini harus sejalan dengan peta layanan↔kendaraan di `types/orders.ts`.
  *
  * Plat dinormalkan di klien (huruf besar, tanpa spasi) sebelum divalidasi, dan polanya
  * longgar — yang penting bentuknya masuk akal, bukan plat mana pun yang valid di Samsat.
@@ -82,7 +84,7 @@ export const registerDriverSchema = z.object({
     .trim()
     .regex(/^(\+62|62|0)8[1-9][0-9]{6,11}$/, 'Nomor telepon Indonesia tidak valid.'),
   password: passwordSchema,
-  vehicle_type: z.enum(['motor']),
+  vehicle_type: z.enum(VEHICLE_TYPES),
   plate_number: z
     .string()
     .trim()

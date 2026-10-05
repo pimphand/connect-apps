@@ -45,6 +45,7 @@ function driverRow(overrides: Record<string, unknown> = {}): Record<string, unkn
     phone: '081298765401',
     status: 'active',
     isOnline: true,
+    vehicleType: 'motor',
     lastLat: BANDUNG.lat,
     lastLng: BANDUNG.lng,
     lastSeenAt: new Date(),
@@ -209,5 +210,51 @@ describe('driverAcceptOrder — penegakan radius', () => {
     expect(isAppError(error)).toBe(true);
     if (!isAppError(error)) throw new Error('seharusnya AppError');
     expect(error.code).toBe('ORDER_TAKEN');
+  });
+});
+
+describe('driverAcceptOrder — pencocokan kendaraan', () => {
+  beforeEach(() => {
+    resetFakeDb();
+  });
+
+  it('menolak driver motor yang mencoba mengambil order mobil', async () => {
+    enqueueDbResults(
+      [driverRow({ vehicleType: 'motor' })],
+      [orderRow({ serviceType: 'car' })],
+    );
+
+    const error = await driverAcceptOrder({ driverId: 'drv_1', orderId: 'ord_1' }).catch((e) => e);
+
+    expect(isAppError(error)).toBe(true);
+    if (!isAppError(error)) throw new Error('seharusnya AppError');
+    expect(error.code).toBe('ORDER_VEHICLE_MISMATCH');
+    expect(error.details).toMatchObject({ vehicle_type: 'motor', service_type: 'car' });
+  });
+
+  it('menerima order mobil untuk driver mobil', async () => {
+    const joined = joinedRow();
+    (joined.order as Record<string, unknown>).serviceType = 'car';
+
+    enqueueDbResults(
+      [driverRow({ vehicleType: 'car' })],
+      [orderRow({ serviceType: 'car' })],
+      [{ radiusMeters: 5_000 }],
+      [{ id: 'ord_1' }],
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      [joined],
+      [],
+      [],
+      [],
+      [],
+    );
+
+    const detail = await driverAcceptOrder({ driverId: 'drv_1', orderId: 'ord_1' });
+
+    expect(detail.status).toBe('driver_assigned');
   });
 });

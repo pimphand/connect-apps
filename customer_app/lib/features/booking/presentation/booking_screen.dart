@@ -519,7 +519,11 @@ class _BookingBottomSheet extends ConsumerWidget {
                   borderRadius: BorderRadius.circular(AppRadius.sm),
                 ),
                 child: Text(
-                  state.serviceType == 'motor' ? 'MOTOR' : 'OJEK',
+                  switch (state.serviceType) {
+                    'motor' => 'MOTOR',
+                    'car' => 'MOBIL',
+                    _ => 'OJEK',
+                  },
                   style: const TextStyle(
                     fontSize: 11,
                     fontWeight: FontWeight.w700,

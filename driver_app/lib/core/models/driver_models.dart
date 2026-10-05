@@ -246,11 +246,14 @@ class DriverOffer {
     return at.difference(now).inSeconds;
   }
 
-  /// Versi ini hanya melayani motor (`ojek`/`motor`) — order `car` tidak pernah ditampilkan
-  /// maupun diterima (§2 dan §18 poin 6).
-  static const motorServiceTypes = {'ojek', 'motor'};
+  /// Layanan yang dikenali aplikasi driver (`ojek`, `motor`, `car`).
+  ///
+  /// Server sudah menyaring penawaran per jenis kendaraan driver (`SERVICE_VEHICLE_TYPE`),
+  /// jadi klien tidak menebak kendaraannya sendiri — cukup membuang layanan yang tidak dikenal
+  /// supaya versi aplikasi lama tetap aman ketika server menambah layanan baru.
+  static const supportedServiceTypes = {'ojek', 'motor', 'car'};
 
-  bool get isMotorService => motorServiceTypes.contains(serviceType);
+  bool get isSupportedService => supportedServiceTypes.contains(serviceType);
 
   bool get isCash => paymentMethod == 'cash';
 
@@ -275,8 +278,8 @@ class DriverOffer {
     );
 
     // Menyaring di sini — bukan di layar — supaya tidak ada layar yang bisa lupa
-    // menyembunyikan order mobil.
-    return offer.isMotorService ? offer : null;
+    // membuang layanan yang tidak dikenal.
+    return offer.isSupportedService ? offer : null;
   }
 
   /// Kartu dari event `order.available` di kanal feed tawaran.

@@ -133,7 +133,11 @@ class HomeScreen extends ConsumerWidget {
                 if (profile != null && profile.plateNumber.isNotEmpty) profile.plateNumber,
                 current?.label ?? 'Lokasi belum diketahui',
               ].join(' · '),
-              leading: const Icon(Icons.two_wheeler, color: Colors.white, size: 18),
+              leading: Icon(
+                profile?.vehicleType == 'car' ? Icons.directions_car : Icons.two_wheeler,
+                color: Colors.white,
+                size: 18,
+              ),
               trailing: _OnlineToggle(
                 online: online,
                 busy: availability.busy,

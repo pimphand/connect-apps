@@ -17,8 +17,9 @@ import '../network/api_client.dart';
 /// * **Snapshot vs kanal**: `availableOrders` dipanggil sekali per sambungan kanal,
 ///   `reportLocation` adalah aliran data posisi (bukan pembacaan berkala). Tidak ada metode
 ///   di sini yang dimaksudkan dipanggil dengan `Timer.periodic` (§5.3).
-/// * Tawaran yang bukan motor dibuang **di repository** juga (bukan hanya di model), supaya
-///   tidak ada jalur yang bisa menampilkannya.
+/// * Tawaran dengan layanan yang tidak dikenal dibuang **di repository** juga (bukan hanya di
+///   model), supaya tidak ada jalur yang bisa menampilkannya. Pencocokan kendaraan adalah
+///   urusan server.
 abstract class DriverRepository {
   /// Masuk dengan nomor telepon + kata sandi.
   Future<DriverAuthSession> login({required String phone, required String password});
@@ -301,8 +302,8 @@ class HttpDriverRepository implements DriverRepository {
       parse: DriverOffer.tryFromJson,
     );
 
-    // Order yang bukan motor sudah punya `null` dari parser — buang di sini juga supaya
-    // lapisan layar tidak perlu tahu aturan itu.
+    // Order yang layanannya tidak dikenal sudah punya `null` dari parser — buang di sini juga
+    // supaya lapisan layar tidak perlu tahu aturan itu.
     return page.items.whereType<DriverOffer>().toList(growable: false);
   }
 

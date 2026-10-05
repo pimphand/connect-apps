@@ -132,8 +132,9 @@ final class ForcedOfflineEvent extends DriverFeedEvent {
 
 /// Payload kanal feed → event; `null` = tipe yang tidak dikenal (diabaikan, bukan crash).
 ///
-/// Order yang bukan motor juga mengembalikan `null`: versi ini tidak melayaninya, jadi
-/// kartunya tidak pernah sampai ke layar.
+/// Order dengan layanan yang tidak dikenal mengembalikan `null`. Server sudah menyaring
+/// penawaran per jenis kendaraan driver, jadi apa pun yang sampai ke kanal ini layak
+/// ditampilkan.
 DriverFeedEvent? parseDriverFeedEvent(Map<String, dynamic> json) {
   switch (json['type']) {
     case 'order.available':
@@ -141,7 +142,7 @@ DriverFeedEvent? parseDriverFeedEvent(Map<String, dynamic> json) {
       if (offer is! Map) return null;
 
       final parsed = DriverOffer.fromChannelJson(Map<String, dynamic>.from(offer));
-      return parsed.isMotorService ? OfferAvailableEvent(parsed) : null;
+      return parsed.isSupportedService ? OfferAvailableEvent(parsed) : null;
 
     case 'order.removed':
       return OfferRemovedEvent('${json['order_id'] ?? ''}');

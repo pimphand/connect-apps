@@ -223,13 +223,22 @@ class _VehicleCard extends StatelessWidget {
           const SizedBox(height: AppSpacing.md),
           Row(
             children: [
-              const Icon(Icons.two_wheeler, size: 18, color: AppColors.primaryDark),
+              Icon(
+                profile.vehicleType == 'car' ? Icons.directions_car : Icons.two_wheeler,
+                size: 18,
+                color: AppColors.primaryDark,
+              ),
               const SizedBox(width: AppSpacing.sm),
               Expanded(
                 child: Text(
-                  // Versi ini hanya melayani motor (§18 poin 6), jadi jenisnya ditampilkan
-                  // apa adanya dari server — bukan ditebak dari platnya.
-                  profile.vehicleType.isEmpty ? 'Motor' : profile.vehicleType,
+                  // Jenisnya ditampilkan dari server — bukan ditebak dari platnya. Nilai tak
+                  // dikenal ditampilkan apa adanya supaya tidak menyembunyikan salah data.
+                  switch (profile.vehicleType) {
+                    '' => 'Motor',
+                    'motor' => 'Motor',
+                    'car' => 'Mobil',
+                    _ => profile.vehicleType,
+                  },
                   style: const TextStyle(
                     fontSize: 14,
                     fontWeight: FontWeight.w600,

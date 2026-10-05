@@ -120,7 +120,7 @@ void main() {
     expect(adapter.lastRequest.method, 'POST');
   });
 
-  test('availableOrders mengirim radius + limit dan membuang order mobil', () async {
+  test('availableOrders mengirim radius + limit dan membuang layanan tak dikenal', () async {
     final repository = build(
       (_) async => envelopeBody([
         {
@@ -138,6 +138,13 @@ void main() {
           'service_type': 'car',
           'total': 30000,
         },
+        {
+          'id': 'ord_3',
+          'code': 'ORD-3',
+          'status': 'searching_driver',
+          'service_type': 'pesawat',
+          'total': 90000,
+        },
       ]),
     );
 
@@ -150,8 +157,8 @@ void main() {
     expect(adapter.lastRequest.queryParameters.containsKey('radius_meters'), isFalse);
     expect(adapter.lastRequest.queryParameters['limit'], 20);
 
-    expect(offers, hasLength(1));
-    expect(offers.single.id, 'ord_1');
+    // Motor dan mobil diterima; layanan yang tidak dikenal dibuang.
+    expect(offers.map((offer) => offer.id), ['ord_1', 'ord_2']);
   });
 
   test('listOrders memetakan status ke kabel dan membaca kursor', () async {
@@ -471,13 +478,37 @@ void main() {
       'name': 'Budi',
       'phone': '081234567890',
       'password': 'rahasia123',
-      // Kendaraan dipatok motor (v1 hanya motor) dan plat dikirim apa adanya;
+      // Tanpa pilihan eksplisit, kendaraan bawaan motor; plat dikirim apa adanya dan
       // server yang menormalkannya.
       'vehicle_type': 'motor',
       'plate_number': 'd 1234 abc',
     });
     expect(session.driver.status, DriverAccountStatus.pending);
     expect(session.accessToken, 'access');
+  });
+
+  test('register meneruskan jenis kendaraan mobil bila dipilih', () async {
+    final repository = build(
+      (_) async => jsonBody(201, {
+        'data': {
+          'driver': {'id': 'drv_10', 'name': 'Sari', 'status': 'pending'},
+          'access_token': 'access',
+          'refresh_token': 'refresh',
+          'expires_in': 900,
+        },
+        'meta': {'request_id': 'req_2'},
+      }),
+    );
+
+    await repository.register(
+      name: 'Sari',
+      phone: '081234567891',
+      password: 'rahasia123',
+      plateNumber: 'D 5678 DEF',
+      vehicleType: 'car',
+    );
+
+    expect(adapter.lastRequest.data['vehicle_type'], 'car');
   });
 
   test('register meneruskan PHONE_TAKEN sebagai ApiException berkode', () async {

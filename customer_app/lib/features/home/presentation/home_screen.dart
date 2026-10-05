@@ -38,95 +38,96 @@ class HomeScreen extends ConsumerWidget {
           child: CustomScrollView(
             physics: const AlwaysScrollableScrollPhysics(),
             slivers: [
-            // Header with dark green background
-            SliverToBoxAdapter(
-              child: _HomeHeader(
-                greeting: greetingFor(DateTime.now()),
-                name: profile.valueOrNull?.name,
-                location: currentLocation.isLoading
-                    ? 'Mencari lokasi…'
-                    : (currentLocation.valueOrNull?.label ?? 'Lokasi saat ini'),
-                onProfileTap: () => context.go(AppRoutes.settings),
-              ),
-            ),
-
-            // Promo banner
-            const SliverToBoxAdapter(child: _PromoBanner()),
-
-            // ConnectPay wallet card (saldo dari GET /api/v1/me)
-            SliverToBoxAdapter(
-              child: _WalletCard(
-                balance: profile.valueOrNull?.balance,
-                loading: profile.isLoading,
-                errorMessage: profile.hasError ? 'Gagal memuat saldo' : null,
-                onRetry: () => ref.invalidate(homeProfileProvider),
-                onTopUp: () => context.push(AppRoutes.topUp),
-              ),
-            ),
-
-            // Section title: Layanan
-            const SliverToBoxAdapter(
-              child: Padding(
-                padding: EdgeInsets.fromLTRB(
-                  AppSpacing.lg,
-                  AppSpacing.xl,
-                  AppSpacing.lg,
-                  AppSpacing.md,
-                ),
-                child: Text('Layanan', style: AppTypography.sectionTitle),
-              ),
-            ),
-
-            // Service grid
-            SliverToBoxAdapter(
-              child: _ServiceGrid(
-                services: services,
-                selectedServiceId: null,
-                onServiceSelected: (service) {
-                  if (!service.available) return;
-                  context.push(
-                    AppRoutes.booking,
-                    extra: BookingArguments(serviceId: service.id),
-                  );
-                },
-              ),
-            ),
-
-            // Section title: Lokasi Tersimpan
-            const SliverToBoxAdapter(
-              child: Padding(
-                padding: EdgeInsets.fromLTRB(
-                  AppSpacing.lg,
-                  AppSpacing.xl,
-                  AppSpacing.lg,
-                  AppSpacing.md,
-                ),
-                child: Text(
-                  'Lokasi Tersimpan',
-                  style: AppTypography.sectionTitle,
+              // Header with dark green background
+              SliverToBoxAdapter(
+                child: _HomeHeader(
+                  greeting: greetingFor(DateTime.now()),
+                  name: profile.valueOrNull?.name,
+                  location: currentLocation.isLoading
+                      ? 'Mencari lokasi…'
+                      : (currentLocation.valueOrNull?.label ??
+                            'Lokasi saat ini'),
+                  onProfileTap: () => context.go(AppRoutes.settings),
                 ),
               ),
-            ),
 
-            // Alamat tersimpan (disimpan di perangkat; lihat `features/profile`)
-            SliverToBoxAdapter(
-              child: _SavedLocations(
-                addresses: savedAddresses,
-                // Pintasan lokasi memakai layanan yang benar-benar ada di beranda —
-                // kalau tidak, halaman ini memesan layanan yang tidak ia tawarkan.
-                onTap: (address) => context.push(
-                  AppRoutes.booking,
-                  extra: BookingArguments(
-                    serviceId: 'motor',
-                    destination: address.toApiLocation(),
+              // Promo banner
+              const SliverToBoxAdapter(child: _PromoBanner()),
+
+              // ConnectPay wallet card (saldo dari GET /api/v1/me)
+              SliverToBoxAdapter(
+                child: _WalletCard(
+                  balance: profile.valueOrNull?.balance,
+                  loading: profile.isLoading,
+                  errorMessage: profile.hasError ? 'Gagal memuat saldo' : null,
+                  onRetry: () => ref.invalidate(homeProfileProvider),
+                  onTopUp: () => context.push(AppRoutes.topUp),
+                ),
+              ),
+
+              // Section title: Layanan
+              const SliverToBoxAdapter(
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    AppSpacing.lg,
+                    AppSpacing.xl,
+                    AppSpacing.lg,
+                    AppSpacing.md,
+                  ),
+                  child: Text('Layanan', style: AppTypography.sectionTitle),
+                ),
+              ),
+
+              // Service grid
+              SliverToBoxAdapter(
+                child: _ServiceGrid(
+                  services: services,
+                  selectedServiceId: null,
+                  onServiceSelected: (service) {
+                    if (!service.available) return;
+                    context.push(
+                      AppRoutes.booking,
+                      extra: BookingArguments(serviceId: service.id),
+                    );
+                  },
+                ),
+              ),
+
+              // Section title: Lokasi Tersimpan
+              const SliverToBoxAdapter(
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    AppSpacing.lg,
+                    AppSpacing.xl,
+                    AppSpacing.lg,
+                    AppSpacing.md,
+                  ),
+                  child: Text(
+                    'Lokasi Tersimpan',
+                    style: AppTypography.sectionTitle,
                   ),
                 ),
-                onManage: () => context.push(AppRoutes.savedAddresses),
               ),
-            ),
 
-            // Bottom padding
-            const SliverToBoxAdapter(child: SizedBox(height: 100)),
+              // Alamat tersimpan (disimpan di perangkat; lihat `features/profile`)
+              SliverToBoxAdapter(
+                child: _SavedLocations(
+                  addresses: savedAddresses,
+                  // Pintasan lokasi memakai layanan yang benar-benar ada di beranda —
+                  // kalau tidak, halaman ini memesan layanan yang tidak ia tawarkan.
+                  onTap: (address) => context.push(
+                    AppRoutes.booking,
+                    extra: BookingArguments(
+                      serviceId: 'motor',
+                      destination: address.toApiLocation(),
+                    ),
+                  ),
+                  onManage: () => context.push(AppRoutes.savedAddresses),
+                ),
+              ),
+
+              // Bottom padding
+              const SliverToBoxAdapter(child: SizedBox(height: 100)),
             ],
           ),
         ),
@@ -228,7 +229,11 @@ class _HomeHeader extends StatelessWidget {
                     color: Colors.white.withValues(alpha: 0.2),
                     shape: BoxShape.circle,
                   ),
-                  child: const Icon(Icons.person, color: Colors.white, size: 24),
+                  child: const Icon(
+                    Icons.person,
+                    color: Colors.white,
+                    size: 24,
+                  ),
                 ),
               ),
             ],
@@ -251,59 +256,6 @@ class _PromoBanner extends StatelessWidget {
         AppSpacing.lg,
         AppSpacing.lg,
         0,
-      ),
-      child: Container(
-        width: double.infinity,
-        decoration: BoxDecoration(
-          color: AppColors.primary,
-          borderRadius: BorderRadius.circular(AppRadius.lg),
-        ),
-        padding: const EdgeInsets.all(AppSpacing.lg),
-        child: Row(
-          children: [
-            // Text content
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'CONNECT',
-                    style: TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.w800,
-                      color: Colors.white,
-                      letterSpacing: 1.5,
-                    ),
-                  ),
-                  const SizedBox(height: AppSpacing.xs),
-                  const Text(
-                    'Pesan ojek, tarif tampil\nsebelum kamu memesan.',
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w400,
-                      color: Colors.white,
-                      height: 1.4,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            // Motorcycle icon
-            Container(
-              width: 80,
-              height: 80,
-              decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.2),
-                borderRadius: BorderRadius.circular(AppRadius.lg),
-              ),
-              child: const Icon(
-                Icons.two_wheeler,
-                color: Colors.white,
-                size: 48,
-              ),
-            ),
-          ],
-        ),
       ),
     );
   }
@@ -441,7 +393,10 @@ class ConnectPayCard extends StatelessWidget {
                       errorMessage!,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 11, color: AppColors.error),
+                      style: const TextStyle(
+                        fontSize: 11,
+                        color: AppColors.error,
+                      ),
                     ),
                   ),
               ],
@@ -496,10 +451,7 @@ class ActionButton extends StatelessWidget {
           Container(
             width: 36,
             height: 36,
-            decoration: BoxDecoration(
-              color: bgColor,
-              shape: BoxShape.circle,
-            ),
+            decoration: BoxDecoration(color: bgColor, shape: BoxShape.circle),
             child: Icon(icon, color: iconColor, size: 18),
           ),
           const SizedBox(height: 4),
@@ -738,7 +690,11 @@ class _SavedLocations extends StatelessWidget {
             children: [
               const Row(
                 children: [
-                  Icon(Icons.bookmark_add_outlined, color: AppColors.primary, size: 22),
+                  Icon(
+                    Icons.bookmark_add_outlined,
+                    color: AppColors.primary,
+                    size: 22,
+                  ),
                   SizedBox(width: AppSpacing.sm),
                   Expanded(
                     child: Text(

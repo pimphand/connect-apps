@@ -30,7 +30,14 @@ type LoadState = 'idle' | 'loading' | 'ready' | 'error';
 const props = defineProps<{
   actionUrl: string;
   currentDriverId: string | null;
+  serviceType: string;
 }>();
+
+// Kendaraan yang melayani tiap layanan — salinan kecil dari `SERVICE_VEHICLE_TYPE` di
+// `types/orders.ts`. Disalin karena komponen ini berjalan di browser dan tidak boleh
+// mengimpor modul server; satu-satunya tempat kebenarannya tetap ada di server, dan server
+// menolak penugasan yang tidak cocok (`ORDER_VEHICLE_MISMATCH`).
+const REQUIRED_VEHICLE: Record<string, string> = { ojek: 'motor', motor: 'motor', car: 'car' };
 
 const open = ref(false);
 const search = ref('');
@@ -41,11 +48,18 @@ const selectedDriverId = ref<string | null>(props.currentDriverId);
 
 let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 
+// Hanya driver dengan kendaraan yang cocok supaya staf tidak memilih penugasan yang pasti
+// ditolak server. Layanan tak dikenal tidak disaring (biar server yang memutuskan).
+const eligibleDrivers = computed(() => {
+  const required = REQUIRED_VEHICLE[props.serviceType];
+  return required ? drivers.value.filter((driver) => driver.vehicle_type === required) : drivers.value;
+});
+
 const canSubmit = computed(() => selectedDriverId.value !== null && loadState.value !== 'loading');
 const emptyMessage = computed(() =>
   search.value.trim().length > 0
-    ? 'Tidak ada driver aktif yang cocok dengan pencarian ini.'
-    : 'Belum ada driver aktif. Verifikasi dokumen driver lebih dulu.',
+    ? 'Tidak ada driver kendaraan yang cocok dengan pencarian ini.'
+    : 'Belum ada driver dengan kendaraan yang sesuai. Verifikasi dokumen driver lebih dulu.',
 );
 
 async function loadDrivers() {
@@ -133,7 +147,7 @@ onBeforeUnmount(() => {
           <button type="button" class="ml-1 font-medium underline" @click="loadDrivers">Coba lagi</button>
         </p>
 
-        <p v-else-if="drivers.length === 0" class="rounded-md border border-dashed px-3 py-6 text-center text-sm text-muted-foreground">
+        <p v-else-if="eligibleDrivers.length === 0" class="rounded-md border border-dashed px-3 py-6 text-center text-sm text-muted-foreground">
           {{ emptyMessage }}
         </p>
 
@@ -142,7 +156,7 @@ onBeforeUnmount(() => {
           <input type="hidden" name="driver_id" :value="selectedDriverId ?? ''" />
 
           <ul role="radiogroup" aria-label="Pilih driver" class="max-h-72 space-y-1 overflow-y-auto pr-1">
-            <li v-for="driver in drivers" :key="driver.id">
+            <li v-for="driver in eligibleDrivers" :key="driver.id">
               <label
                 class="flex cursor-pointer items-center gap-3 rounded-md border px-3 py-2 text-sm hover:bg-accent"
                 :class="selectedDriverId === driver.id ? 'border-primary bg-accent/60' : ''"

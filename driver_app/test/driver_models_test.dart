@@ -141,11 +141,17 @@ void main() {
       expect(offer.total, 18000);
       expect(offer.isCash, isTrue);
       expect(offer.distanceToPickupMeters, 900);
-      expect(offer.isMotorService, isTrue);
+      expect(offer.isSupportedService, isTrue);
     });
 
-    test('order mobil dibuang di model (v1 hanya motor)', () {
-      expect(DriverOffer.tryFromJson(offerJson(serviceType: 'car')), isNull);
+    test('order mobil tetap terbaca (layanan didukung; server yang menyaring kendaraan)', () {
+      final offer = DriverOffer.tryFromJson(offerJson(serviceType: 'car'));
+      expect(offer, isNotNull);
+      expect(offer!.isSupportedService, isTrue);
+    });
+
+    test('layanan tak dikenal dibuang di model', () {
+      expect(DriverOffer.tryFromJson(offerJson(serviceType: 'pesawat')), isNull);
     });
 
     test('tanpa customer atau titik jemput tetap terbaca', () {
@@ -182,7 +188,7 @@ void main() {
       // `order_id` di payload kanal, bukan `id`.
       expect(offer.id, 'ord_3');
       expect(offer.customerName, 'Rina');
-      expect(offer.isMotorService, isTrue);
+      expect(offer.isSupportedService, isTrue);
     });
   });
 

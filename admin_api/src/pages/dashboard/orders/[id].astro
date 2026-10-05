@@ -171,6 +171,7 @@ function routeSummary(snapshot: Awaited<ReturnType<typeof getOrderRouteSnapshot>
                 client:load
                 actionUrl={actionUrl}
                 currentDriverId={order.driver?.id ?? null}
+                serviceType={order.service_type}
               />
             )}
             {canCancel && order.can_cancel_staff && (

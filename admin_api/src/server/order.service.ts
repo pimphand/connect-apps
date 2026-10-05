@@ -25,9 +25,11 @@ import { enforceRateLimit } from '@/lib/http/rate-limit';
 import { buildPage, clampLimit, decodeCursor } from '@/lib/pagination';
 import {
   CANCELLABLE_STATUSES,
-  OFFERABLE_SERVICE_TYPES,
+  SERVICE_TYPES,
   canTransition,
+  canVehicleServeService,
   isAvailableOrder,
+  serviceTypesForVehicle,
   type ActorType,
   type OrderStatus,
   type PaymentMethodValue,
@@ -483,9 +485,9 @@ export async function getTrackedOrderForCustomer(
 /**
  * Order yang boleh dilihat rutenya oleh pemanggil:
  * - penumpang: hanya order miliknya;
- * - driver: order yang sudah ditugaskan padanya, atau order motor yang masih
- *   terbuka (belum punya driver) supaya rute penumpang bisa dipratinjau sebelum ACC.
- * Order di luar itu balas 404 supaya keberadaannya tidak bocor.
+ * - driver: order yang sudah ditugaskan padanya, atau order yang masih terbuka (belum punya
+ *   driver) **dan sesuai jenis kendaraannya** supaya rute penumpang bisa dipratinjau sebelum
+ *   ACC. Order di luar itu balas 404 supaya keberadaannya tidak bocor.
  */
 export type ChannelViewer = { role: 'customer' | 'driver' | 'staff'; subjectId: string };
 
@@ -542,9 +544,18 @@ export async function orderForRouteViewer(input: {
 
   if (order.driverId === input.viewer.driverId) return order;
 
+  // Kendaraan driver dibaca dari barisnya: hanya order yang cocok yang boleh dipratinjau —
+  // order mobil tidak muncul ke driver motor walau id-nya diketahui.
+  const [driver] = await db
+    .select({ vehicleType: drivers.vehicleType })
+    .from(drivers)
+    .where(eq(drivers.id, input.viewer.driverId))
+    .limit(1);
+
   const stillOfferable =
     order.driverId === null &&
-    (OFFERABLE_SERVICE_TYPES as readonly string[]).includes(order.serviceType) &&
+    driver !== undefined &&
+    canVehicleServeService(driver.vehicleType, order.serviceType) &&
     (order.status === 'pending' || order.status === 'searching_driver');
 
   if (!stillOfferable) throw notFound('Order tidak ditemukan.');
@@ -756,6 +767,16 @@ export async function assignDriverToOrder(input: {
     throw businessError('DRIVER_NOT_ACTIVE', 'Driver ini belum aktif atau sedang disuspend.');
   }
 
+  // Staf tidak boleh menugaskan kendaraan yang tidak melayani layanan order ini: order mobil
+  // dengan driver motor akan macet tanpa mungkin diselesaikan.
+  if (!canVehicleServeService(driver.vehicleType, order.serviceType)) {
+    throw businessError(
+      'ORDER_VEHICLE_MISMATCH',
+      'Jenis kendaraan driver tidak sesuai dengan layanan order ini.',
+      { vehicle_type: driver.vehicleType, service_type: order.serviceType },
+    );
+  }
+
   const now = new Date();
   const updated = await db
     .update(orders)
@@ -920,6 +941,16 @@ export async function driverAcceptOrder(input: {
   if (!order) throw notFound('Order tidak ditemukan.');
   if (order.driverId && order.driverId !== driver.id) {
     throw conflict('ORDER_TAKEN', 'Order ini sudah diambil driver lain.');
+  }
+
+  // Pertahanan berlapis: penawaran sudah disaring per kendaraan, tapi driver yang tahu id order
+  // tetap tidak boleh mengambil order yang tidak dilayani kendaraannya.
+  if (!canVehicleServeService(driver.vehicleType, order.serviceType)) {
+    throw businessError(
+      'ORDER_VEHICLE_MISMATCH',
+      'Order ini tidak sesuai dengan jenis kendaraan Anda.',
+      { vehicle_type: driver.vehicleType, service_type: order.serviceType },
+    );
   }
 
   const now = new Date();
@@ -1137,12 +1168,29 @@ export async function listAvailableOrdersForDriver(input: {
   radiusMeters: number;
   limit: number;
 }): Promise<{ items: DriverOfferDTO[]; hasMore: boolean }> {
+  // Jenis kendaraan driver menentukan layanan yang boleh ia lihat: order mobil tidak pernah
+  // muncul di daftar driver motor (dan sebaliknya). Tanpa `driverId` (pemanggil internal),
+  // semua layanan yang dikenal tetap dipertimbangkan.
+  let offerableServices: ServiceType[] = [...SERVICE_TYPES];
+
+  if (input.driverId) {
+    const [driver] = await db
+      .select({ vehicleType: drivers.vehicleType })
+      .from(drivers)
+      .where(eq(drivers.id, input.driverId))
+      .limit(1);
+
+    offerableServices = driver ? serviceTypesForVehicle(driver.vehicleType) : [];
+  }
+
+  if (offerableServices.length === 0) return { items: [], hasMore: false };
+
   const rows = await orderListQuery()
     .where(
       and(
         or(eq(orders.status, 'pending'), eq(orders.status, 'searching_driver')),
         isNull(orders.driverId),
-        inArray(orders.serviceType, [...OFFERABLE_SERVICE_TYPES]),
+        inArray(orders.serviceType, offerableServices),
         // Driver yang sudah pernah ditawari order ini (diam atau menolak) tidak melihatnya
         // lagi di snapshot — satunya dengan aturan gelombang/fallback yang tidak menawarinya
         // ulang. Tanpa ini, "jangan tawarkan lagi" bocor lewat jalur daftar saat kanal

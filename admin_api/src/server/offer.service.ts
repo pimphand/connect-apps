@@ -5,7 +5,7 @@ import { drivers, orderOffers, orders } from '@/db/schema';
 import { distanceMeters } from '@/lib/geo';
 import { logger } from '@/lib/logging';
 import { DEFAULT_OFFER_RANKING, rankOfferCandidates } from '@/lib/offer-ranking';
-import { OFFERABLE_SERVICE_TYPES, isAvailableOrder } from '@/types/orders';
+import { isAvailableOrder, isOfferableServiceType, vehicleTypeForService } from '@/types/orders';
 
 import { getDriverRatingSummaries } from './rating.service';
 import { getOfferAllocationSettings, getOfferRadiusMeters, type OfferAllocationSettings } from './settings.service';
@@ -76,12 +76,22 @@ export async function selectOfferRecipients(
   options: SelectOfferRecipientsOptions = {},
 ): Promise<OfferRecipient[]> {
   const [order] = await db
-    .select({ id: orders.id, pickupLat: orders.pickupLat, pickupLng: orders.pickupLng })
+    .select({
+      id: orders.id,
+      serviceType: orders.serviceType,
+      pickupLat: orders.pickupLat,
+      pickupLng: orders.pickupLng,
+    })
     .from(orders)
     .where(eq(orders.id, orderId))
     .limit(1);
 
   if (!order) return [];
+
+  // Hanya driver berkendara yang cocok yang boleh ditawari: order mobil tidak pernah sampai
+  // ke driver motor. Layanan yang tidak dikenal tidak ditawarkan ke siapa pun.
+  const requiredVehicle = vehicleTypeForService(order.serviceType);
+  if (!requiredVehicle) return [];
 
   const [radiusMeters, settings] = await Promise.all([
     getOfferRadiusMeters(),
@@ -97,7 +107,14 @@ export async function selectOfferRecipients(
       lastOfferedAt: drivers.lastOfferedAt,
     })
     .from(drivers)
-    .where(and(eq(drivers.isOnline, true), eq(drivers.status, 'active'), isNull(drivers.deletedAt)));
+    .where(
+      and(
+        eq(drivers.isOnline, true),
+        eq(drivers.status, 'active'),
+        eq(drivers.vehicleType, requiredVehicle),
+        isNull(drivers.deletedAt),
+      ),
+    );
 
   const positioned = rows.filter(
     (row): row is typeof row & { lat: number; lng: number } => row.lat !== null && row.lng !== null,
@@ -412,10 +429,7 @@ export async function isOrderOfferable(orderId: string): Promise<boolean> {
 
   if (!row) return false;
 
-  return (
-    isAvailableOrder(row.status, row.driverId) &&
-    (OFFERABLE_SERVICE_TYPES as readonly string[]).includes(row.serviceType)
-  );
+  return isAvailableOrder(row.status, row.driverId) && isOfferableServiceType(row.serviceType);
 }
 
 /** Pemulihan skor berkala: driver online yang skornya di bawah maksimum naik perlahan. */
