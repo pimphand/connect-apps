@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../app/router/app_router.dart';
+import '../../../core/auth/google_sign_in_service.dart';
 import '../../../core/network/api_exception.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/widgets.dart';
@@ -31,6 +32,11 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
   bool _obscurePassword = true;
   bool _submitting = false;
+
+  /// Progres tombol Google — sengaja terpisah dari [_submitting] supaya spinner yang muncul
+  /// selalu menunjuk tombol yang ditekan, sementara keduanya tetap saling mengunci.
+  bool _googleSubmitting = false;
+
   String? _errorMessage;
   String? _errorCode;
 
@@ -83,6 +89,62 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     });
   }
 
+  /// Alur masuk lewat Google (`POST /api/v1/driver/auth/google`).
+  ///
+  /// Bercabang pada keadaan, bukan teks pesan (§7.1):
+  ///
+  /// * pengguna membatalkan pemilihan akun → diam, tidak ada pesan;
+  /// * `GOOGLE_PROFILE_REQUIRED` → akun Google belum punya baris driver, jadi formulir
+  ///   pendaftaran dibuka (isi awalnya nama/email Google) lalu permintaannya diulang di sana;
+  /// * kode lain → pesan server dipasang di panel galat yang sama dengan login telepon.
+  Future<void> _submitWithGoogle() async {
+    if (_submitting || _googleSubmitting || _retryAfterSeconds > 0) return;
+
+    setState(() {
+      _googleSubmitting = true;
+      _errorMessage = null;
+      _errorCode = null;
+    });
+
+    try {
+      final result = await ref.read(googleSignInServiceProvider).signIn();
+
+      try {
+        await ref
+            .read(authControllerProvider.notifier)
+            .signInWithGoogle(idToken: result.idToken);
+        // Navigasi ditangani `redirect` router begitu state auth berubah.
+      } on ApiException catch (error) {
+        if (!mounted) return;
+
+        if (error.code == 'GOOGLE_PROFILE_REQUIRED') {
+          await context.push(AppRoutes.registerGoogle, extra: result);
+          return;
+        }
+
+        setState(() {
+          _errorMessage = _messageFor(error);
+          _errorCode = error.code;
+          _retryAfterSeconds = _retryAfterFrom(error);
+        });
+        if (_retryAfterSeconds > 0) _startCountdown();
+      }
+    } on GoogleSignInCanceledException {
+      // Dibataskan pengguna: bukan galat, jadi tidak ada yang perlu ditampilkan.
+    } on GoogleSignInNotConfiguredException {
+      if (mounted) {
+        setState(
+          () => _errorMessage =
+              'Login Google belum aktif di aplikasi ini. Gunakan nomor telepon.',
+        );
+      }
+    } catch (_) {
+      if (mounted) setState(() => _errorMessage = 'Tidak bisa masuk dengan Google. Coba lagi.');
+    } finally {
+      if (mounted) setState(() => _googleSubmitting = false);
+    }
+  }
+
   /// Pesan server dipakai apa adanya (sudah bahasa Indonesia dan lebih spesifik), kecuali
   /// untuk keadaan yang butuh arahan tambahan bagi driver.
   String _messageFor(ApiException error) => switch (error.code) {
@@ -91,6 +153,10 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     'RATE_LIMITED' => 'Terlalu banyak percobaan dari jaringan ini. Tunggu sebentar.',
     'DRIVER_SUSPENDED' => 'Akunmu ditangguhkan. Hubungi admin untuk keterangan.',
     'DRIVER_NOT_ACTIVE' => 'Akunmu belum aktif. Hubungi admin untuk verifikasi.',
+    // Nomor sudah dipakai akun lain — muncul saat mendaftar lewat Google dengan nomor
+    // yang terdaftar (server sengaja tidak menautkan keduanya, lihat `auth.service.ts`).
+    'PHONE_TAKEN' => 'Nomor ini sudah terdaftar. Masuk dengan nomor tersebut.',
+    'GOOGLE_SIGNIN_UNAVAILABLE' => 'Login Google belum aktif. Gunakan nomor telepon.',
     _ => error.message,
   };
 
@@ -216,7 +282,41 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                       ? 'Tunggu ${_retryAfterSeconds}s'
                       : 'Masuk',
                   loading: _submitting,
-                  onPressed: _submitting || _retryAfterSeconds > 0 ? null : _submit,
+                  onPressed: _submitting ||
+                          _googleSubmitting ||
+                          _retryAfterSeconds > 0
+                      ? null
+                      : _submit,
+                ),
+
+                const SizedBox(height: AppSpacing.lg),
+
+                Row(
+                  children: [
+                    const Expanded(child: Divider(color: AppColors.border)),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
+                      child: Text(
+                        'atau',
+                        style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                      ),
+                    ),
+                    const Expanded(child: Divider(color: AppColors.border)),
+                  ],
+                ),
+
+                const SizedBox(height: AppSpacing.lg),
+
+                // Pilihan kedua: masuk dengan akun Google. Akun yang sudah terdaftar langsung
+                // masuk; yang belum diminta melengkapi data kendaraan sekali di layar berikut.
+                AppButton(
+                  label: 'Masuk dengan Google',
+                  variant: AppButtonVariant.outlined,
+                  icon: Icons.g_mobiledata,
+                  loading: _googleSubmitting,
+                  onPressed: _submitting || _googleSubmitting || _retryAfterSeconds > 0
+                      ? null
+                      : _submitWithGoogle,
                 ),
 
                 const SizedBox(height: AppSpacing.lg),

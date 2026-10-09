@@ -261,6 +261,13 @@ class ActiveOrderController extends StateNotifier<ActiveOrderState> {
   ApiRoutePoint? _lastRawFix;
   bool _started = false;
 
+  /// Posisi perangkat sudah diminta ulang untuk perjalanan ini (satu kali per order).
+  ///
+  /// Pembacaan ulang boleh dimulai lebih awal (saat tombol Selesaikan ditekan) supaya
+  /// posisinya siap tepat saat status berubah. Tiap pembacaan juga memanggil reverse
+  /// geocode, jadi pembacaan kedua di [_endTrip] hanya akan membuang hasil yang pertama.
+  bool _deviceLocationRefreshed = false;
+
   Future<void> start() async {
     if (_started) return;
     _started = true;
@@ -527,9 +534,33 @@ class ActiveOrderController extends StateNotifier<ActiveOrderState> {
 
     if (legChanged) unawaited(refresh(includeRoute: true));
     if (status == OrderStatus.completed || status == OrderStatus.cancelled) {
-      _ref.read(activeOrderIdProvider.notifier).clear();
-      _refreshProfileAfterTrip(status);
+      _endTrip(status);
     }
+  }
+
+  /// Perjalanan dianggap berakhir: order aktif dilepas, posisi perangkat dibaca ulang, dan
+  /// profil disegarkan.
+  ///
+  /// Pembacaan ulang posisi inilah yang membuat titik di peta **langsung kembali ke lokasi
+  /// asli perangkat** setelah order selesai. Tanpanya, peta memakai lokasi terakhir yang
+  /// pernah diminta (bisa berjam-jam lama, dari saat aplikasi dibuka), sehingga titiknya
+  /// terasa "nyangkut" di perjalanan yang baru saja diselesaikan.
+  ///
+  /// Nilai lama sengaja tidak dikosongkan lebih dulu: provider yang sedang dibaca ulang
+  /// tetap membawa nilai sebelumnya (`isLoading` + nilai lama), jadi peta tidak berkedip ke
+  /// tampilan netral selama GPS membaca posisi terbaru.
+  void _endTrip(OrderStatus status) {
+    _ref.read(activeOrderIdProvider.notifier).clear();
+    _refreshDeviceLocation();
+    _refreshProfileAfterTrip(status);
+  }
+
+  /// Membaca ulang posisi perangkat supaya titik di peta kembali ke lokasi aslinya.
+  void _refreshDeviceLocation() {
+    if (_deviceLocationRefreshed) return;
+    _deviceLocationRefreshed = true;
+
+    _ref.invalidate(currentLocationProvider);
   }
 
   /// Membaca ulang profil begitu perjalanan berakhir.
@@ -550,6 +581,12 @@ class ActiveOrderController extends StateNotifier<ActiveOrderState> {
   Future<bool> act(OrderAction action) async {
     if (state.acting != null) return false;
     state = state.copyWith(acting: action, clearError: true, clearNotice: true);
+
+    // Begitu tombol Selesaikan ditekan, posisi perangkat mulai dibaca ulang. GPS hampir
+    // selalu lebih cepat daripada respons server, jadi saat status berubah menjadi
+    // `completed` titik "Anda di sini" sudah menunjuk lokasi asli — peta tidak sempat
+    // menampilkan titik lama dari order yang diselesaikan.
+    if (action == OrderAction.complete) _refreshDeviceLocation();
 
     try {
       final order = await switch (action) {
@@ -577,8 +614,7 @@ class ActiveOrderController extends StateNotifier<ActiveOrderState> {
       await refresh(includeRoute: true);
 
       if (order.status == OrderStatus.completed || order.status == OrderStatus.cancelled) {
-        _ref.read(activeOrderIdProvider.notifier).clear();
-        _refreshProfileAfterTrip(order.status);
+        _endTrip(order.status);
       }
 
       return true;
@@ -595,7 +631,7 @@ class ActiveOrderController extends StateNotifier<ActiveOrderState> {
           await refresh(includeRoute: true);
         case 'NOT_FOUND':
           state = state.copyWith(notice: 'Order ini tidak lagi tersedia untukmu.');
-          _ref.read(activeOrderIdProvider.notifier).clear();
+          _endTrip(state.status);
         default:
           state = state.copyWith(errorMessage: error.message);
       }

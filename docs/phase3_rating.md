@@ -15,8 +15,13 @@
 >   menyetel alarm di `expires_at` (`scheduleOfferDeadline`/`alarm`), sehingga gelombang berikutnya
 >   ditawarkan tepat saat jendela habis, bukan menunggu cron (minimum satu menit). Saat kedaluwarsa,
 >   driver yang tidak merespons diberi `order.removed` (kartunya hilang). Driver yang sudah pernah
->   ditawari (diam/menolak) tidak ditawari lagi — di gelombang terarah, di siaran radius cadangan,
->   **dan** di snapshot `GET /driver/orders/available`.
+>   ditawari tidak ditawari lagi — di gelombang terarah dan di siaran radius cadangan (baik yang
+>   diam maupun yang menolak); di snapshot `GET /driver/orders/available` hanya yang **pernah
+>   menolak** yang disembunyikan (8 Okt 2026). Tawaran yang belum dijawab tetap tampil selama
+>   ordernya masih terbuka — ordernya memang terlihat di daftar itu oleh semua driver lain di
+>   radius, jadi menyembunyikannya hanya dari penerima tawaran membuat ketukan notifikasi
+>   menunjuk daftar kosong. Snapshot kini ikut menyertakan `expires_at` selama jendelanya
+>   berlaku (lihat P45 di `admin_api/PROGRESS.md`).
 > - **Fase 3.1 (tombol Tolak + jendela di klien):** ✅ **`POST /api/v1/orders/{id}/decline`**
 >   (`driverDeclineOrder` → `recordOfferDeclinedOrExcluded`, `recordOfferDeclined`), `expires_at`
 >   ikut di payload `order.available`, dan aplikasi driver menghitung mundur + menghilangkan

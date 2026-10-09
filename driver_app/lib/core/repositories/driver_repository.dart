@@ -33,6 +33,20 @@ abstract class DriverRepository {
     String vehicleType,
   });
 
+  /// Masuk **atau** daftar lewat Google (`POST /api/v1/driver/auth/google`).
+  ///
+  /// Dua kemungkinan: akun Google sudah terdaftar → sesi keluar; belum ada → server
+  /// menjawab `GOOGLE_PROFILE_REQUIRED` (melempar `ApiException` dengan kode itu) kecuali
+  /// klien ikut mengirim data kendaraan yang **lengkap**. Karena itu keempat field profil
+  /// hanya boleh dikirim bersamaan — sebagian ditolak skema server.
+  Future<DriverAuthSession> googleSignIn({
+    required String idToken,
+    String? name,
+    String? phone,
+    String? plateNumber,
+    String? vehicleType,
+  });
+
   // Foto profil tidak punya metode di sini dengan sengaja: ia diatur admin lewat dashboard,
   // dan aplikasi hanya membacanya (`GET /api/v1/driver/me/photo`) — tidak ada jalur tulis
   // yang perlu disediakan untuk driver.
@@ -221,6 +235,30 @@ class HttpDriverRepository implements DriverRepository {
         'plate_number': plateNumber.trim(),
       },
     );
+
+    return DriverAuthSession.fromJson(json);
+  }
+
+  @override
+  Future<DriverAuthSession> googleSignIn({
+    required String idToken,
+    String? name,
+    String? phone,
+    String? plateNumber,
+    String? vehicleType,
+  }) async {
+    final device = await _devices.collect();
+
+    final body = <String, dynamic>{'id_token': idToken, 'device': device};
+    // Keempatnya hanya dikirim saat pendaftaran pertama (lihat kontrak di interface):
+    // server menolak pengiriman setengah-setengah, jadi isinya semua atau tidak sama sekali.
+    if (name != null) body['name'] = name.trim();
+    if (phone != null) body['phone'] = phone.trim();
+    if (vehicleType != null) body['vehicle_type'] = vehicleType;
+    // Server menormalkan ulang (huruf besar, tanpa spasi) seperti pendaftaran biasa.
+    if (plateNumber != null) body['plate_number'] = plateNumber.trim();
+
+    final json = await _client.postJson('/api/v1/driver/auth/google', body: body);
 
     return DriverAuthSession.fromJson(json);
   }

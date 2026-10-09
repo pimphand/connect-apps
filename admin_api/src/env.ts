@@ -70,6 +70,14 @@ const EnvSchema = z.object({
   FCM_SERVICE_ACCOUNT: z.string().trim().optional(),
   /** Project id Firebase; kalau kosong diambil dari `project_id` di service account. */
   FCM_PROJECT_ID: z.string().trim().optional(),
+  // --- Masuk dengan Google (aplikasi driver) ------------------------------------------
+  // Daftar OAuth Client ID (Google) yang diizinkan memakai `POST /driver/auth/google`,
+  // dipisah koma — minimal berisi **Web client ID** yang dipakai `google_sign_in` sebagai
+  // `serverClientId`, karena `aud` ID token menunjuk ke situ. Client ID Android/iOS juga
+  // boleh dicantumkan untuk berjaga. Kosong = login Google mati dengan pesan jelas
+  // (`GOOGLE_SIGNIN_UNAVAILABLE`), sementara login telepon tetap berjalan seperti biasa.
+  // Panduan membuatnya ada di docs/google_signin.md.
+  GOOGLE_CLIENT_IDS: z.string().trim().optional(),
 });
 
 export type Env = z.infer<typeof EnvSchema>;

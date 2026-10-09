@@ -36,7 +36,11 @@
     // Sandbox vs produksi untuk top up saldo driver. "true" memindahkan uang sungguhan,
     // jadi bawaan produksi sengaja tetap `false` sampai sengaja diubah. Kunci rahasianya
     // (MIDTRANS_SERVER_KEY, MIDTRANS_CLIENT_KEY) via `wrangler secret put`.
-    "MIDTRANS_IS_PRODUCTION": "false"
+    "MIDTRANS_IS_PRODUCTION": "false",
+    // Daftar OAuth Client ID (Google) yang boleh memakai login Google driver, dipisah koma.
+    // Client ID bukan rahasia (tertulis di aplikasi), jadi boleh di sini. Kosong = fitur
+    // mati dengan pesan jelas (`GOOGLE_SIGNIN_UNAVAILABLE`); panduan: docs/google_signin.md
+    "GOOGLE_CLIENT_IDS": ""
   },
   // Gambar chat: data besar tulis-sekali-baca-berulang, jadi tempatnya di R2 — bukan di
   // database, dan bukan di aset statis Worker yang ikut setiap deploy.

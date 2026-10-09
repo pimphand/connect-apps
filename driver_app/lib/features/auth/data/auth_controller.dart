@@ -89,10 +89,41 @@ class AuthController extends StateNotifier<AuthState> {
   /// Melempar [ApiException] supaya layar login bisa menampilkan pesannya apa adanya
   /// (`LOGIN_FAILED`, `ACCOUNT_LOCKED`, `RATE_LIMITED`, `DRIVER_SUSPENDED`, …).
   Future<void> signIn({required String phone, required String password}) async {
-    final session = await _repository.login(phone: phone, password: password);
+    await _startSession(await _repository.login(phone: phone, password: password));
+  }
 
-    // Token lama dihapus **sebelum** yang baru disimpan: sesi driver sebelumnya tidak boleh
-    // tertinggal di storage (server juga sudah mencabut refresh token lamanya saat login).
+  /// Masuk **atau** daftar lewat Google — tergantung apakah akun Google itu sudah punya
+  /// baris driver (pola register-or-login di server).
+  ///
+  /// Kalau belum ada, server menjawab `GOOGLE_PROFILE_REQUIRED` dan tidak membuat apa pun.
+  /// Kode itu diteruskan apa adanya supaya layar login bisa menampilkan formulir pendaftaran
+  /// (isi awalnya nama/email Google) lalu mengulang permintaan ini bersama data kendaraan
+  /// yang lengkap.
+  Future<void> signInWithGoogle({
+    required String idToken,
+    String? name,
+    String? phone,
+    String? plateNumber,
+    String? vehicleType,
+  }) async {
+    await _startSession(
+      await _repository.googleSignIn(
+        idToken: idToken,
+        name: name,
+        phone: phone,
+        plateNumber: plateNumber,
+        vehicleType: vehicleType,
+      ),
+    );
+  }
+
+  /// Menyimpan sesi baru dan membawa state ke [AuthSignedIn].
+  ///
+  /// Satu tempat untuk masuk/daftar — telepon maupun Google — supaya urutannya selalu sama:
+  /// token lama dibuang **sebelum** yang baru disimpan (sesi sebelumnya tidak boleh tertinggal
+  /// di storage; server juga sudah mencabut refresh token lamanya saat login), lalu profil
+  /// dibaca ulang sekali dan perangkat didaftarkan untuk notifikasi.
+  Future<void> _startSession(DriverAuthSession session) async {
     await _tokens.clear();
     await _tokens.save(
       TokenPair(
@@ -129,34 +160,15 @@ class AuthController extends StateNotifier<AuthState> {
     required String plateNumber,
     String vehicleType = 'motor',
   }) async {
-    final session = await _repository.register(
-      name: name,
-      phone: phone,
-      password: password,
-      plateNumber: plateNumber,
-      vehicleType: vehicleType,
-    );
-
-    await _tokens.clear();
-    await _tokens.save(
-      TokenPair(
-        accessToken: session.accessToken,
-        refreshToken: session.refreshToken,
-        expiresAt: DateTime.now().add(Duration(seconds: session.expiresIn)),
+    await _startSession(
+      await _repository.register(
+        name: name,
+        phone: phone,
+        password: password,
+        plateNumber: plateNumber,
+        vehicleType: vehicleType,
       ),
     );
-
-    state = AuthSignedIn(
-      DriverDetail(
-        profile: session.driver,
-        documents: const [],
-        completedOrders: 0,
-        cancelledOrders: 0,
-      ),
-    );
-
-    await refreshProfile();
-    await _devices.register();
   }
 
   /// Memuat ulang profil dari server. Kegagalannya tidak mengeluarkan driver — paling buruk

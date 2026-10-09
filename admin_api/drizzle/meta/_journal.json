@@ -120,6 +120,13 @@
       "when": 1790943907282,
       "tag": "0016_payment_method_midtrans",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1791427691337,
+      "tag": "0017_driver_google_signin",
+      "breakpoints": true
     }
   ]
 }

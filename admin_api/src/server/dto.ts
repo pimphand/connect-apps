@@ -164,6 +164,16 @@ export function toChatMessageDTO(
 export interface DriverOfferDTO extends Omit<OrderDTO, 'customer'> {
   customer: { id: string; name: string } | null;
   distance_to_pickup_meters: number | null;
+  /**
+   * Batas akhir jendela tawaran driver ini untuk order ini (ISO), **hanya** bila baris
+   * `order_offers`-nya masih berlaku (`offered` dan belum lewat); `null` untuk order tanpa
+   * jendela aktif (belum pernah ditawari, atau jendelanya sudah lewat).
+   *
+   * Isinya sama dengan `ChannelOrderOffer.expires_at`, jadi kartu dari snapshot ikut
+   * menghitung mundur dan hilang tepat waktu — terlepas dari kanal datang lewat push,
+   * kanal realtime, atau ketukan notifikasi (lihat `listAvailableOrdersForDriver`).
+   */
+  expires_at: string | null;
 }
 
 export type RoutePointDTO = RoutePoint;

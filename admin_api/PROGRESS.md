@@ -1,6 +1,6 @@
 # Progres — Connect Admin API & Dashboard (CTX-7)
 
-> Terakhir diperbarui: 2 Okt 2026
+> Terakhir diperbarui: 8 Okt 2026
 > Sumber spesripsi: `docs/connect_admin_api_prompt.md`
 
 ## Status ringkas
@@ -2707,3 +2707,103 @@ Catatan: `docker/serve.mjs` ditambahkan ke blok `files` baru di `eslint.config.j
 endpoint `/cdn-cgi/local/scheduled` diverifikasi manual; pengamatan jangka panjang
 (efek `offer-scheduler` di database) tidak diuji di sini karena cron bawaan sengaja
 mati.
+
+## P44. Masuk dengan Google di aplikasi driver (8 Okt 2026)
+
+Login driver sebelumnya hanya telepon + kata sandi. Sekarang ada jalur kedua,
+`POST /api/v1/driver/auth/google`, dengan pola **register-or-login**: akun Google yang sudah
+punya baris driver langsung diberi sesi; yang belum dibuat `pending` — tetapi hanya kalau
+klien ikut mengirim data kendaraan yang lengkap.
+
+### 1. ID token diverifikasi di server, bukan di aplikasi
+
+`src/server/google-signin.service.ts` memverifikasi tanda tangan lewat JWKS Google
+(`jose` + remote key set), lalu memeriksa kebijakan sendiri: `aud` harus salah satu
+`GOOGLE_CLIENT_IDS`, `iss` akun Google, `exp` belum lewat, dan `email_verified` benar.
+Kebijakannya sengaja di luar `jwtVerify` supaya terbaca di satu tempat dan bisa diuji
+tanpa membuat JWT sungguhan (verifikatornya bisa ditukar di test). Tiga galat dipisah:
+`GOOGLE_SIGNIN_UNAVAILABLE` (503, konfigurasi kosong), `GOOGLE_TOKEN_INVALID` (401), dan
+`GOOGLE_EMAIL_UNVERIFIED` (401) — supaya pesan ke pengguna bisa ditindaklanjuti.
+
+### 2. Register-or-login yang tidak menebak-nebak
+
+`signInDriverWithGoogle` (`src/server/auth.service.ts`):
+
+- cari driver oleh `google_sub` → ada: terbitkan sesi (hanya `suspended`/terhapus yang
+ditolak, `pending` tetap boleh masuk untuk unggah dokumen);
+- belum ada **tanpa** data kendaraan → `409 GOOGLE_PROFILE_REQUIRED`, tidak ada baris yang
+dibuat; aplikasi lalu membuka formulir "Lengkapi pendaftaran" dan mengulang permintaan yang
+sama bersama telepon + jenis kendaraan + plat;
+- belum ada **dengan** data lengkap → baris `pending` dibuat (`password_hash` null —
+pemiliknya selalu masuk lewat Google), sesi diterbitkan.
+
+**Kenapa tidak menautkan Google ke driver lama berdasarkan nomor telepon:** nomor bisa diketik
+siapa pun, sehingga penautan otomatis berarti siapa pun yang mengetahui sebuah nomor bisa
+mengambil alih akun drivernya. Konflik nomor dijawab `PHONE_TAKEN` (pemilik aslinya masuk
+dengan cara lamanya) dan konflik email `GOOGLE_ACCOUNT_CONFLICT`. Kalau kelak tautan akun
+memang diperlukan, jalurnya harus memverifikasi kepemilikan nomor (OTP) lebih dulu.
+
+### 3. Skema & konfigurasi
+
+- Migrasi `drizzle/0017_driver_google_signin.sql`: kolom `drivers.google_sub` + `drivers.email`,
+masing-masing dengan unique index (NULL banyak tetap diizinkan — driver telepon tidak
+memiliki keduanya).
+- Skema badan `driverGoogleSigninSchema` (`src/schemas/auth.ts`): `id_token` wajib, empat field
+profil **semua atau tidak sama sama sekali** (`superRefine`) — memakai potongan regex plat &
+telepon yang sama dengan pendaftaran biasa, jadi tidak ada aturan yang disalin ulang.
+- `GOOGLE_CLIENT_IDS` ditambahkan ke `src/env.ts`, `.env.example`, dan `vars` di
+`wrangler.jsonc` (kosong = fitur mati dengan pesan jelas, login telepon tetap berjalan).
+- Panduan langkah demi langkah: `docs/google_signin.md`.
+
+### Verifikasi
+
+| Pemeriksaan | Hasil |
+| --- | --- |
+| `npm run check` (`astro check`) | ✅ 0 errors / 0 warnings (315 berkas) |
+| `npm run lint` | ✅ bersih |
+| `npm test` | ✅ 54 berkas / **485 uji** (uji baru: `driver-google-signin.test.ts` **18** — kebijakan aud/iss/exp/email, pemilihan client id, dan skema badan) |
+| `npx drizzle-kit generate --name driver_google_signin` | ✅ `drizzle/0017_driver_google_signin.sql` + snapshot/journal ikut diperbarui |
+
+## P45. Ketukan notifikasi order tidak lagi menunjuk daftar kosong (8 Okt 2026)
+
+**Gejala:** driver mengetuk notifikasi `order.available` → beranda terbuka, tetapi kartu
+ordernya tidak ada di daftar tawaran (sering: daftar sama sekali kosong).
+
+**Akar masalahnya di dua lapisan:**
+
+1. **Server** — `listAvailableOrdersForDriver` menyembunyikan **setiap** order yang punya baris
+   `order_offers` untuk driver ini, termasuk tawaran yang masih hidup (status `offered`, jendela
+   15 detik belum lewat). Akibatnya penerima tawaran — orang yang justru paling berhak melihat
+   kartu itu — adalah satu-satunya driver yang tidak melihatnya, padahal order yang sama terbuka
+   lewat daftar untuk semua driver lain di radius yang tak pernah ditawari.
+2. **Aplikasi** — ketukan notifikasi hanya memanggil `router.go(home)`; bila `offersProvider`
+   sudah hidup dengan isi lama, tidak ada penyegaran sama sekali (lihat D13 di
+   `driver_app/PROGRESS.md`).
+
+**Perubahan:**
+
+- `src/server/order.service.ts` — klausa eksklusi kini hanya menyembunyikan order yang **pernah
+  ditolak** (`notExists` baris `status = 'declined'`; versi awalnya salah memakai `exists` yang
+  membalik makna sehingga order tanpa tawaran ikut terbuang — tertangkap oleh pemeriksaan
+  langsung ke worker live, lalu dikunci uji render SQL). Tawaran yang belum dijawab tetap tampil
+  selama ordernya masih `pending`/`searching_driver` tanpa driver. Aturan "jangan tawarkan
+  lagi" tetap dipegang gelombang terarah & siaran radius (`selectOfferRecipients` mengecualikan
+  semua penerima lama apa pun statusnya), jadi perilaku push/gelombang tidak berubah.
+- `DriverOfferDTO` (`src/server/dto.ts`) kini memuat `expires_at` — hanya terisi bila baris
+  tawaran driver ini masih `offered` **dan** belum lewat, sehingga kartu dari snapshot ikut
+  menghitung mundur dan hilang tepat waktu seperti kartu dari kanal
+  (`ChannelOrderOffer.expires_at`). Setelah jendela lewat (atau saat barisnya `expired`), kartu
+  kembali **tanpa** hitung mundur sebagai order biasa sampai diambil orang — konsisten dengan
+  keputusan 8 Okt 2026: order yang masih open & tidak pernah ditolak selalu tampil. Field ini
+  aditif, klien lama mengabaikannya.
+- Komentar di `src/pages/api/v1/driver/orders/available.ts` ikut disesuaikan.
+
+### Verifikasi
+
+| Pemeriksaan | Hasil |
+| --- | --- |
+| `npm run check` (`astro check`) | ✅ 0 errors / 0 warnings |
+| `npm run lint` | ✅ bersih |
+| `npm test` | ✅ 55 berkas / **491 uji** (uji baru: `driver-available-orders.test.ts` **6** — tawaran hidup tampil + `expires_at`, order tanpa tawaran `expires_at: null`, radius/jarak/halaman, tanpa posisi → kosong, pemanggil internal tanpa query kendaraan/jendela, **render SQL klausa `notExists(... status = 'declined')`**) |
+| `npm run build` | ✅ sukses |
+| Pemeriksaan live ke worker (2× deploy, skrip sementara dibersihkan) | ✅ order uji **tanpa tawaran tampil**, **tawaran aktif tampil + `expires_at`**, **yang pernah ditolak tidak tampil** — melalui `GET /driver/orders/available` dengan sesi driver sungguhan; seluruh baris uji dihapus setelahnya |

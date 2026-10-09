@@ -28,6 +28,17 @@ export const drivers = pgTable(
      * login aplikasi driver. Nullable karena baris lama dibuat sebelum ada auth driver.
      */
     passwordHash: text('password_hash'),
+    /**
+     * `sub` akun Google yang menautkan dirinya ke baris ini — kunci masuk lewat
+     * `POST /api/v1/driver/auth/google`. Nullable karena hanya terisi untuk driver yang
+     * pernah masuk lewat Google; nomor telepon tetap identitas utama.
+     */
+    googleSub: text('google_sub'),
+    /**
+     * Alamat email dari akun Google (hanya terisi saat masuk lewat Google). Disimpan untuk
+     * identitas & tampilan admin — driver yang mendaftar lewat telepon tidak memilikinya.
+     */
+    email: text('email'),
     vehicleType: text('vehicle_type').notNull(),
     plateNumber: text('plate_number').notNull(),
     /**
@@ -56,6 +67,8 @@ export const drivers = pgTable(
   },
   (t) => [
     uniqueIndex('drivers_phone_idx').on(t.phone),
+    uniqueIndex('drivers_google_sub_idx').on(t.googleSub),
+    uniqueIndex('drivers_email_idx').on(t.email),
     index('drivers_status_idx').on(t.status, t.isOnline),
   ],
 );

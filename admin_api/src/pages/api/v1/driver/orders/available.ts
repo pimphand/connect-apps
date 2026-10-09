@@ -47,7 +47,8 @@ export const GET: APIRoute = async ({ request, url }) => {
   );
 
   const page = await listAvailableOrdersForDriver({
-    // Order yang sudah pernah ditawari ke driver ini tidak muncul lagi di daftar.
+    // Order yang pernah ditolak driver ini tidak muncul lagi di daftar; tawaran yang belum
+    // dijawab tetap tampil sampai ordernya diambil orang (lihat `listAvailableOrdersForDriver`).
     driverId: driver.driverId,
     lat: position.lat,
     lng: position.lng,

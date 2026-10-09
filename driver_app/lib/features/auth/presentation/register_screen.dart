@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/auth/google_sign_in_service.dart';
 import '../../../core/network/api_exception.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/widgets.dart';
@@ -19,7 +20,12 @@ import '../data/auth_controller.dart';
 /// server (huruf besar, tanpa spasi), tetapi di sini huruf besar sudah dipaksakan supaya yang
 /// tampil sama dengan yang tersimpan.
 class RegisterScreen extends ConsumerStatefulWidget {
-  const RegisterScreen({super.key});
+  const RegisterScreen({super.key, this.google});
+
+  /// Terisi kalau formulir ini adalah **kelanjutan masuk Google** (`GOOGLE_PROFILE_REQUIRED`):
+  /// server belum membuat baris driver karena data kendaraannya belum ada, dan layar ini
+  /// yang melengkapinya. Tanpa ini, formulirnya adalah pendaftaran biasa dengan kata sandi.
+  final GoogleSignInResult? google;
 
   @override
   ConsumerState<RegisterScreen> createState() => _RegisterScreenState();
@@ -56,6 +62,12 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
   @override
   void initState() {
     super.initState();
+
+    // Pendaftaran lewat Google: nama dari akun Google jadi isi awal, tetapi tetap bisa
+    // diperbaiki — yang dipakai adalah ketikan terakhir, bukan data Google.
+    final googleName = widget.google?.name?.trim();
+    if (googleName != null && googleName.isNotEmpty) _nameController.text = googleName;
+
     // Pesan galat dari server hanya menggambarkan isi formulir saat itu. Begitu pengguna
     // memperbaiki salah satu kolom, sembunyikan supaya tidak menyesatkan. Hitung mundur
     // `RATE_LIMITED` sengaja tidak direset: mengubah ketikan tidak menghapus batas server.
@@ -89,15 +101,31 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
     });
 
     try {
-      await ref
-          .read(authControllerProvider.notifier)
-          .register(
-            name: _nameController.text,
-            phone: _phoneController.text,
-            password: _passwordController.text,
-            plateNumber: _plateController.text,
-            vehicleType: _vehicleType,
-          );
+      final google = widget.google;
+
+      if (google == null) {
+        await ref
+            .read(authControllerProvider.notifier)
+            .register(
+              name: _nameController.text,
+              phone: _phoneController.text,
+              password: _passwordController.text,
+              plateNumber: _plateController.text,
+              vehicleType: _vehicleType,
+            );
+      } else {
+        // Kelanjutan masuk Google: permintaan yang sama seperti di layar login, kini
+        // lengkap dengan data kendaraan sehingga baris driver `pending` bisa dibuat.
+        await ref
+            .read(authControllerProvider.notifier)
+            .signInWithGoogle(
+              idToken: google.idToken,
+              name: _nameController.text,
+              phone: _phoneController.text,
+              plateNumber: _plateController.text,
+              vehicleType: _vehicleType,
+            );
+      }
       // Navigasi ditangani `redirect` router begitu state auth berubah (ke layar menunggu
       // verifikasi, karena akun baru berstatus `pending`).
     } on ApiException catch (error) {
@@ -134,9 +162,16 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
 
   @override
   Widget build(BuildContext context) {
+    // Mode Google: formulir hanya melengkapi data yang belum dimiliki akun Google
+    // (telepon + kendaraan); kata sandinya tidak diminta karena pemiliknya masuk lewat Google.
+    final google = widget.google;
+    final googleEmail = google?.email;
+
     return Scaffold(
       backgroundColor: AppColors.background,
-      appBar: AppBar(title: const Text('Daftar sebagai driver')),
+      appBar: AppBar(
+        title: Text(google == null ? 'Daftar sebagai driver' : 'Lengkapi pendaftaran'),
+      ),
       body: SafeArea(
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(AppSpacing.xl),
@@ -145,13 +180,50 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('Buat akun driver', style: AppTypography.screenTitle),
+                Text(
+                  google == null ? 'Buat akun driver' : 'Lengkapi pendaftaran',
+                  style: AppTypography.screenTitle,
+                ),
                 const SizedBox(height: AppSpacing.xs),
-                const Text(
-                  'Isi data di bawah, lalu unggah KTP, SIM, dan STNK. Setelah admin '
-                  'memverifikasinya, kamu bisa Online dan mulai menerima order.',
+                Text(
+                  google == null
+                      ? 'Isi data di bawah, lalu unggah KTP, SIM, dan STNK. Setelah admin '
+                            'memverifikasinya, kamu bisa Online dan mulai menerima order.'
+                      : 'Satu langkah lagi: nomor telepon dan kendaraanmu. Setelah admin '
+                            'memverifikasi dokumen, kamu bisa Online dan mulai menerima order.',
                   style: AppTypography.supporting,
                 ),
+
+                // Email Google yang dipakai: pengingat identitas masuk, sekaligus
+                // penjelasan mengapa kolom kata sandi tidak ada di formulir ini.
+                if (googleEmail != null && googleEmail.isNotEmpty) ...[
+                  const SizedBox(height: AppSpacing.sm),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.sm,
+                      vertical: 6,
+                    ),
+                    decoration: BoxDecoration(
+                      color: AppColors.surface,
+                      borderRadius: BorderRadius.circular(AppRadius.md),
+                      border: Border.all(color: AppColors.border),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.mail_outline, size: 14, color: AppColors.textSecondary),
+                        const SizedBox(width: AppSpacing.xs),
+                        Text(
+                          googleEmail,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: AppColors.textSecondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
 
                 const SizedBox(height: AppSpacing.xl),
 
@@ -215,9 +287,11 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
 
                 const SizedBox(height: AppSpacing.lg),
 
+                // Kolom terakhir di mode Google: langsung mengirim, bukan pindah ke sandi.
                 TextFormField(
                   controller: _plateController,
-                  textInputAction: TextInputAction.next,
+                  textInputAction: google == null ? TextInputAction.next : TextInputAction.done,
+                  onFieldSubmitted: google == null ? null : (_) => _submit(),
                   textCapitalization: TextCapitalization.characters,
                   inputFormatters: [
                     FilteringTextInputFormatter.allow(RegExp(r'[A-Za-z0-9 ]')),
@@ -241,50 +315,55 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                   },
                 ),
 
-                const SizedBox(height: AppSpacing.lg),
+                // Sandi hanya untuk pendaftaran biasa. Masuk lewat Google tidak memilikinya,
+                // jadi kolomnya tidak ditampilkan — dan karena itu pula validatornya tidak
+                // ikut berjalan (widget-nya tidak pernah dibangun).
+                if (google == null) ...[
+                  const SizedBox(height: AppSpacing.lg),
 
-                TextFormField(
-                  controller: _passwordController,
-                  obscureText: _obscurePassword,
-                  textInputAction: TextInputAction.next,
-                  decoration: InputDecoration(
-                    labelText: 'Kata sandi',
-                    prefixIcon: const Icon(Icons.lock_outline),
-                    suffixIcon: IconButton(
-                      tooltip: _obscurePassword ? 'Tampilkan' : 'Sembunyikan',
-                      icon: Icon(
-                        _obscurePassword
-                            ? Icons.visibility_outlined
-                            : Icons.visibility_off_outlined,
+                  TextFormField(
+                    controller: _passwordController,
+                    obscureText: _obscurePassword,
+                    textInputAction: TextInputAction.next,
+                    decoration: InputDecoration(
+                      labelText: 'Kata sandi',
+                      prefixIcon: const Icon(Icons.lock_outline),
+                      suffixIcon: IconButton(
+                        tooltip: _obscurePassword ? 'Tampilkan' : 'Sembunyikan',
+                        icon: Icon(
+                          _obscurePassword
+                              ? Icons.visibility_outlined
+                              : Icons.visibility_off_outlined,
+                        ),
+                        onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
                       ),
-                      onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
                     ),
+                    validator: (value) {
+                      final password = value ?? '';
+                      if (password.isEmpty) return 'Kata sandi wajib diisi';
+                      if (password.length < 8) return 'Kata sandi minimal 8 karakter';
+                      return null;
+                    },
                   ),
-                  validator: (value) {
-                    final password = value ?? '';
-                    if (password.isEmpty) return 'Kata sandi wajib diisi';
-                    if (password.length < 8) return 'Kata sandi minimal 8 karakter';
-                    return null;
-                  },
-                ),
 
-                const SizedBox(height: AppSpacing.lg),
+                  const SizedBox(height: AppSpacing.lg),
 
-                TextFormField(
-                  controller: _confirmController,
-                  obscureText: _obscurePassword,
-                  textInputAction: TextInputAction.done,
-                  onFieldSubmitted: (_) => _submit(),
-                  decoration: const InputDecoration(
-                    labelText: 'Ulangi kata sandi',
-                    prefixIcon: Icon(Icons.lock_outline),
+                  TextFormField(
+                    controller: _confirmController,
+                    obscureText: _obscurePassword,
+                    textInputAction: TextInputAction.done,
+                    onFieldSubmitted: (_) => _submit(),
+                    decoration: const InputDecoration(
+                      labelText: 'Ulangi kata sandi',
+                      prefixIcon: Icon(Icons.lock_outline),
+                    ),
+                    validator: (value) {
+                      if ((value ?? '').isEmpty) return 'Ulangi kata sandi';
+                      if (value != _passwordController.text) return 'Kata sandi tidak sama';
+                      return null;
+                    },
                   ),
-                  validator: (value) {
-                    if ((value ?? '').isEmpty) return 'Ulangi kata sandi';
-                    if (value != _passwordController.text) return 'Kata sandi tidak sama';
-                    return null;
-                  },
-                ),
+                ],
 
                 if (_errorMessage != null) ...[
                   const SizedBox(height: AppSpacing.lg),
@@ -296,7 +375,9 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                 AppButton(
                   label: _retryAfterSeconds > 0
                       ? 'Tunggu ${_retryAfterSeconds}s'
-                      : 'Daftar',
+                      : google == null
+                      ? 'Daftar'
+                      : 'Selesaikan pendaftaran',
                   loading: _submitting,
                   onPressed: _submitting || _retryAfterSeconds > 0 ? null : _submit,
                 ),

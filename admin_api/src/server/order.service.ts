@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import { TZDate } from '@date-fns/tz';
-import { and, asc, desc, eq, gte, inArray, isNull, lt, notExists, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, gte, inArray, isNull, lt, notExists, or, sql, type SQL } from 'drizzle-orm';
 
 import { db } from '@/db/client';
 import type { Principal } from '@/lib/auth/jwt';
@@ -1191,10 +1191,13 @@ export async function listAvailableOrdersForDriver(input: {
         or(eq(orders.status, 'pending'), eq(orders.status, 'searching_driver')),
         isNull(orders.driverId),
         inArray(orders.serviceType, offerableServices),
-        // Driver yang sudah pernah ditawari order ini (diam atau menolak) tidak melihatnya
-        // lagi di snapshot — satunya dengan aturan gelombang/fallback yang tidak menawarinya
-        // ulang. Tanpa ini, "jangan tawarkan lagi" bocor lewat jalur daftar saat kanal
-        // tersambung ulang.
+        // Satu-satunya tawaran yang disembunyikan dari penerimanya: yang **pernah menolak**.
+        // Tawaran yang belum dijawab (baris `offered`, termasuk yang jendelanya sudah lewat)
+        // tetap tampil selama ordernya masih terbuka — ordernya juga terlihat di daftar ini
+        // oleh semua driver lain di radius yang tak pernah ditawari, jadi menyembunyikannya
+        // hanya dari penerima tawaran membuat ketukan notifikasi menunjuk daftar kosong.
+        // Aturan "jangan tawarkan lagi" tetap dipegang gelombang & siaran radius
+        // (`selectOfferRecipients`), bukan di jalur daftar.
         input.driverId
           ? notExists(
               db
@@ -1204,6 +1207,7 @@ export async function listAvailableOrdersForDriver(input: {
                   and(
                     eq(orderOffers.orderId, orders.id),
                     eq(orderOffers.driverId, input.driverId),
+                    eq(orderOffers.status, 'declined'),
                   ),
                 ),
             )
@@ -1212,6 +1216,31 @@ export async function listAvailableOrdersForDriver(input: {
     )
     .orderBy(asc(orders.createdAt), asc(orders.id))
     .limit(OFFER_CANDIDATE_LIMIT);
+
+  // Jendela tawaran yang masih berlaku untuk driver ini (baris `offered` yang belum lewat).
+  // Disertakan supaya kartu dari snapshot menghitung mundur dan menghilang tepat waktu,
+  // sama dengan payload kanal `order.available` — bukan kartu tanpa jendela yang tertinggal.
+  const now = new Date();
+  const liveExpiries = new Map<string, Date>();
+
+  if (input.driverId && rows.length > 0) {
+    const live = await db
+      .select({ orderId: orderOffers.orderId, expiresAt: orderOffers.expiresAt })
+      .from(orderOffers)
+      .where(
+        and(
+          eq(orderOffers.driverId, input.driverId),
+          inArray(
+            orderOffers.orderId,
+            rows.map((row) => row.order.id),
+          ),
+          eq(orderOffers.status, 'offered'),
+          gt(orderOffers.expiresAt, now),
+        ),
+      );
+
+    for (const entry of live) liveExpiries.set(entry.orderId, entry.expiresAt);
+  }
 
   const hasPosition = typeof input.lat === 'number' && typeof input.lng === 'number';
 
@@ -1244,6 +1273,7 @@ export async function listAvailableOrdersForDriver(input: {
         ...toOrderDTO(entry.row.order, refs),
         customer: refs.customer ? { id: refs.customer.id, name: refs.customer.name } : null,
         distance_to_pickup_meters: entry.distance,
+        expires_at: liveExpiries.get(entry.row.order.id)?.toISOString() ?? null,
       };
     }),
     hasMore: inRadius.length > input.limit,

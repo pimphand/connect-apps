@@ -64,6 +64,12 @@ class RideMap extends StatefulWidget {
   final double vehicleBearing;
 
   /// Durasi interpolasi saat posisi motor berubah, supaya gerakannya tidak melompat.
+  ///
+  /// Hanya dipakai untuk **laporan pertama** (jarak antar laporan belum diketahui). Untuk
+  /// laporan berikutnya durasinya dihitung dari jarak waktu antar laporan (± 5 detik,
+  /// `AppConfig.locationReportInterval`) dan dijepit antara 400 ms dan 8 detik — supaya ikon
+  /// meluncur terus-menerus mengikuti laporan GPS, bukan 1,2 detik lalu berhenti menunggu
+  /// laporan berikutnya (gerak patah-patah).
   final Duration vehicleAnimation;
   final bool showVehiclePulse;
   final void Function(LatLng point)? onTap;
@@ -115,14 +121,27 @@ class RideMapState extends State<RideMap> with SingleTickerProviderStateMixin {
   ApiRoutePoint? _to;
   double _fromBearing = 0;
   double _toBearing = 0;
-  ApiRoutePoint? _snapshot;
+
+  /// Waktu terakhir posisi motor berubah; jaraknya menjadi durasi interpolasi berikutnya
+  /// (lihat [RideMap.vehicleAnimation]).
+  DateTime? _lastVehicleMoveAt;
+
+  /// Titik terakhir yang sudah dipakai menggerakkan kamera — mencegah penyetelan kamera
+  /// berulang tiap frame saat yang bergerak hanya arah, bukan posisi.
+  ApiRoutePoint? _lastFollowed;
+
+  /// Batas durasi interpolasi adaptif: terlalu cepat membuat gerakan tak terasa, terlalu
+  /// lambat membuat laporan baru selalu datang sebelum animasi selesai sehingga animasi terus
+  /// dimulai ulang dan ikon praktis diam di tempat.
+  static const _minVehicleAnimation = Duration(milliseconds: 400);
+  static const _maxVehicleAnimation = Duration(seconds: 8);
 
   @override
   void initState() {
     super.initState();
     _to = widget.vehicle;
-    _snapshot = widget.vehicle;
     _toBearing = widget.vehicleBearing;
+    _vehicle.addListener(_onVehicleTick);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       widget.onMapReady?.call(_controller);
@@ -147,12 +166,48 @@ class RideMapState extends State<RideMap> with SingleTickerProviderStateMixin {
     final target = widget.vehicle;
     final moved = target != null && !_samePoint(target, _to);
 
-    if (moved) {
-      // Mulai interpolasi dari posisi yang sedang tampil, bukan dari data lama.
-      _from = _snapshot ?? _to ?? target;
+    if (target == null) {
+      // Perjalanan selesai (atau isi peta dilepas): ikon motor terakhir harus ikut hilang.
+      // Kalau dibiarkan, `_to` masih menunjuk titik terakhir order lama dan posisi driver
+      // tampak "nyangkut" di order yang baru saja diselesaikan. Karena tidak ada tujuan
+      // untuk diikuti, penanda posisi kembali ke [RideMap.currentLocation] — titik asli
+      // dari GPS perangkat.
+      if (_to != null) {
+        _vehicle.stop();
+        _from = null;
+        _to = null;
+        _fromBearing = 0;
+        _toBearing = 0;
+        _lastVehicleMoveAt = null;
+        _lastFollowed = null;
+      }
+    } else if (moved) {
+      // Mulai dari **posisi yang sedang tampil di layar**. Memakai tujuan animasi sebelumnya
+      // membuat ikon melompat maju, memakai titik awalnya membuat mundur — keduanya terjadi
+      // kalau laporan baru tiba sebelum animasi lama selesai.
+      final displayed = _to == null ? target : _interpolatedPoint();
+      final displayedBearing = _interpolatedBearing();
+      _from = displayed;
+      _fromBearing = displayedBearing;
       _to = target;
-      _fromBearing = _toBearing;
       _toBearing = widget.vehicleBearing;
+
+      // Durasi mengikuti jarak waktu antar laporan (± 5 detik) supaya gerakannya
+      // tersambung dengan laporan berikutnya. Laporan pertama memakai durasi bawaan.
+      final now = DateTime.now();
+      final gap = _lastVehicleMoveAt == null
+          ? null
+          : now.difference(_lastVehicleMoveAt!);
+      _lastVehicleMoveAt = now;
+      _vehicle.duration = gap == null
+          ? widget.vehicleAnimation
+          : Duration(
+              milliseconds: gap.inMilliseconds.clamp(
+                _minVehicleAnimation.inMilliseconds,
+                _maxVehicleAnimation.inMilliseconds,
+              ),
+            );
+
       _vehicle.forward(from: 0).whenComplete(() {
         // Posisi berikutnya bisa datang sebelum animasi ini selesai (mis. laporan
         // terakhir sebelum driver tiba, lalu laporan "tiba" sesaat setelahnya). Animasi
@@ -161,12 +216,16 @@ class RideMapState extends State<RideMap> with SingleTickerProviderStateMixin {
         // baru alih-alih bergerak. Nilai < 1 berarti animasi ini sudah digantikan.
         if (_vehicle.value < 1) return;
 
-        _snapshot = _to;
         _from = null;
       });
-    } else if (target != null &&
-        widget.vehicleBearing != oldWidget.vehicleBearing) {
-      _fromBearing = _toBearing;
+    } else if (widget.vehicleBearing != oldWidget.vehicleBearing) {
+      // Arah berubah tanpa posisi berubah (putaran di tempat / arah jalan berbelok):
+      // putar dari sudut yang sedang tampil, dan posisinya ikut dikunci supaya interpolasi
+      // bearing tidak dibatalkan oleh penilaian `_from == null`.
+      final displayed = _interpolatedPoint();
+      final displayedBearing = _interpolatedBearing();
+      _from = displayed;
+      _fromBearing = displayedBearing;
       _toBearing = widget.vehicleBearing;
       _vehicle.forward(from: 0);
     }
@@ -177,7 +236,15 @@ class RideMapState extends State<RideMap> with SingleTickerProviderStateMixin {
     // dimatikan (leg berganti, mis. pengantaran selesai) rute baru tetap perlu dipasang.
     final followChanged = widget.followVehicle != oldWidget.followVehicle;
     if (widget.followVehicle) {
-      if (moved || followChanged) centerOnVehicle();
+      // Kamera TIDAK dipindah sekali di sini: kalau hanya dipindah saat laporan tiba,
+      // kamera melompat tiap 5 detik sementara ikon meluncur halus — dua gerakan yang
+      // saling bertabrakan. Pengikutannya berjalan tiap frame lewat [_onVehicleTick];
+      // yang dibutuhkan di sini hanya penyetelan awal saat mode ini baru dinyalakan.
+      if (followChanged && _to != null) {
+        final point = _interpolatedPoint();
+        _lastFollowed = point;
+        _centerOn(point);
+      }
       return;
     }
 
@@ -186,8 +253,13 @@ class RideMapState extends State<RideMap> with SingleTickerProviderStateMixin {
     final locationChanged =
         !_sameLatLng(widget.currentLocation, oldWidget.currentLocation);
 
+    // Posisi perangkat yang tidak diketahui (izin dicabut / GPS gagal saat pembacaan
+    // ulang) tidak menggerakkan kamera: mengarahkannya ke tampilan netral akan membuat
+    // peta melompat jauh dari driver. Titik terakhir lebih berguna daripada kota salah.
+    final locationKnown = widget.currentLocation != null;
+
     if (followChanged || contentChanged) {
-      fitToContent();
+      if (_hasContent || locationKnown) fitToContent();
       return;
     }
 
@@ -197,11 +269,12 @@ class RideMapState extends State<RideMap> with SingleTickerProviderStateMixin {
     // sehingga peta tertahan di tampilan netral (zoom negara). Kalau sudah ada konten
     // (rute/titik jemput), perubahan posisi tidak menggeser kamera supaya peta tidak
     // melawan driver yang sedang membaca rute.
-    if (locationChanged && !_hasContent) fitToContent();
+    if (locationChanged && locationKnown && !_hasContent) fitToContent();
   }
 
   @override
   void dispose() {
+    _vehicle.removeListener(_onVehicleTick);
     _vehicle.dispose();
     super.dispose();
   }
@@ -255,14 +328,36 @@ class RideMapState extends State<RideMap> with SingleTickerProviderStateMixin {
   void centerOnVehicle() {
     final vehicle = _to;
     if (vehicle == null) return;
+    _centerOn(vehicle);
+  }
 
+  /// Pusatkan kamera ke satu titik (dipakai [centerOnVehicle] dan pengikut tiap frame).
+  void _centerOn(ApiRoutePoint point) {
     _controller.fitCamera(
       CameraFit.coordinates(
-        coordinates: [LatLng(vehicle.lat, vehicle.lng)],
+        coordinates: [LatLng(point.lat, point.lng)],
         padding: widget.fitPadding,
         maxZoom: widget.followZoom,
       ),
     );
+  }
+
+  /// Pengikut kamera tiap frame animasi.
+  ///
+  /// Saat mode ikuti motor aktif, kamera bergerak **bersama** ikon dari titik lama ke titik
+  /// baru, bukan melompat ke titik baru begitu laporan tiba. Tanpa ini, ikon mulus tetapi
+  /// peta lompat-lompat tiap laporan (± 5 detik) dan gerakannya tampak patah-patah.
+  void _onVehicleTick() {
+    if (!mounted || !widget.followVehicle) return;
+    if (_to == null) return;
+
+    final point = _interpolatedPoint();
+    // Saat yang berubah hanya arah, titiknya tetap — lewati agar kamera tidak disetel ulang
+    // tiap frame animasi putaran.
+    if (point.lat == _lastFollowed?.lat && point.lng == _lastFollowed?.lng) return;
+
+    _lastFollowed = point;
+    _centerOn(point);
   }
 
   /// Membingkai seluruh konten (rute + titik) supaya terlihat.

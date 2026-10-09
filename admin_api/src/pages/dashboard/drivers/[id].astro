@@ -45,7 +45,6 @@ const canReadTopUps = hasPermission(staff.role, 'topup:read');
     description="Periksa dokumen sebelum mengaktifkan driver."
     crumbs={[{ label: 'Driver', href: '/dashboard/drivers' }, ...(driver ? [{ label: driver.name }] : [])]}
     actionLabel={driver && canReadTopUps ? 'Lihat top up' : undefined}
-    actionHref={driver && canReadTopUps ? `/dashboard/topups?driver_id=${driver.id}` : undefined}
   />
 
   <FlashMessage />

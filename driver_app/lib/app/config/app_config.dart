@@ -30,6 +30,29 @@ class AppConfig {
 
   static String get apiBaseUrl => _apiBaseUrl;
 
+  // --- Masuk dengan Google ------------------------------------------------------------
+  // Kredensial OAuth diisi per build lewat `--dart-define`, bukan ditulis di kode:
+  //
+  //   flutter run \
+  //     --dart-define=GOOGLE_CLIENT_ID=<android-or-ios-client-id>.apps.googleusercontent.com \
+  //     --dart-define=GOOGLE_SERVER_CLIENT_ID=<web-client-id>.apps.googleusercontent.com
+  //
+  // Keduanya boleh kosong — `google_sign_in` akan memakai konfigurasi native
+  // (`default_web_client_id` di `google-services.json`, `REVERSED_CLIENT_ID` di
+  // `Info.plist`). Panduannya ada di `docs/google_signin.md`.
+  static const String _googleClientId = String.fromEnvironment('GOOGLE_CLIENT_ID');
+  static const String _googleServerClientId = String.fromEnvironment(
+    'GOOGLE_SERVER_CLIENT_ID',
+  );
+
+  /// Client ID platform aplikasi (Android/iOS); `null` = memakai berkas native.
+  static String? get googleClientId => _googleClientId.isEmpty ? null : _googleClientId;
+
+  /// Client ID web — `aud` dari ID token yang diverifikasi server. Daftarkan nilainya di
+  /// `GOOGLE_CLIENT_IDS` (Worker) supaya token diterima.
+  static String? get googleServerClientId =>
+      _googleServerClientId.isEmpty ? null : _googleServerClientId;
+
   /// Menjadikan alamat media absolut.
   ///
   /// Server kadang mengirim URL penuh (bucket R2 punya alamat publik: `https://…`) dan kadang

@@ -53,3 +53,7 @@ app.*.map.json
 android/app/google-services.json
 ios/Runner/GoogleService-Info.plist
 macos/Runner/GoogleService-Info.plist
+
+# Versi khusus: unduhan Firebase kadang ditaruh di root proyek — tetap jangan ikut repo.
+google-services.json
+client_secret_223726719179-clugckdjdk8rbptf8m5jp9k51v3i4i5e.apps.googleusercontent.com.json

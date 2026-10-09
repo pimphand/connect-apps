@@ -32,7 +32,7 @@ Diperiksa langsung dari kode, bukan dari ingatan:
 | --- | --- | --- |
 | Notifikasi | **Jalur pendaftaran perangkat sudah ada** (tabel `driver_devices`, endpoint `POST/DELETE /api/v1/driver/devices`, `push.service.ts`); pengiriman FCM **no-op tanpa kredensial**. Driver masih tahu order baru lewat kanal WebSocket saat aplikasi terbuka (`driver_app/lib/features/offers/data/offers_data.dart`) | Aplikasi yang dibawa ke latar belakang masih kehilangan order sampai kredensial FCM diisi |
 | Feed tawaran | `request-feed.service.ts` (`publishOrderOfferAvailable`) menghitung jarak tiap kandidat dengan radius pengaturan lalu mengirim `order.available` hanya yang di dalam jangkauan | Titik itu **sudah** dipakai untuk memicu notifikasi: daftar penerima yang sama dipakai kanal dan push, jadi radius tidak dihitung dua kali |
-| Sumber tawaran | Satu sumber: kanal WebSocket + snapshot `orders/available` (`offers_data.dart`) | Ketukan notifikasi cukup memicu `refresh()` yang sudah ada; tidak ada penyimpanan kedua |
+| Sumber tawaran | Satu sumber: kanal WebSocket + snapshot `orders/available` (`offers_data.dart`) | Ketukan notifikasi mengumumkan sinyal `PushNotifications.orderTapped` yang memicu `refresh()` atas snapshot yang sama; tidak ada penyimpanan kedua |
 | Aturan §5.3 | Tidak boleh ada pembacaan berkala (`Timer.periodic` pembaca data) | Notifikasi harus **push**, bukan polling |
 
 ---
@@ -195,8 +195,10 @@ berjalan sendiri — tanpa satu pun perubahan kode lagi.
      Online, bukan saat aplikasi pertama dibuka (izin yang diminta di momen yang tepat lebih
      sering diterima).
    - **Ketukan notifikasi** hanya membuka beranda dan memicu `offersProvider` menyegarkan
-     snapshot (`offers_data.refresh()`), lalu menyorot kartu order tersebut. Tidak ada logika
-     baru yang menyimpan daftar tawaran sendiri — satu sumber tetap kanal + snapshot.
+     snapshot (`offers_data.refresh()` lewat sinyal `PushNotifications.orderTapped` — ✅
+     diimplementasikan; penyorotan kartu order tersebut belum dibuat, kartunya sudah tampil di
+     daftar karena urut jarak). Tidak ada logika baru yang menyimpan daftar tawaran sendiri —
+     satu sumber tetap kanal + snapshot.
    - Notifikasi **tidak ditampilkan** bila aplikasi sedang terbuka di depan dan kanal sudah
      menyampaikan tawaran (menghindari notifikasi ganda).
 3. **Fallback**: bila izin notifikasi ditolak, perilaku hari ini tetap berlaku (kanal saat

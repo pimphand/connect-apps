@@ -23,12 +23,14 @@ import {
 
 import { recordAudit } from './audit.service';
 import { getWalletBalance } from './payment.service';
+import { googleClientIds, verifyGoogleIdToken } from './google-signin.service';
 import {
   toCustomerDTO,
   toDriverDTO,
   toStaffDTO,
   type CustomerRow,
   type DriverDTO,
+  type DriverRow,
   type StaffDTO,
 } from './dto';
 
@@ -356,6 +358,142 @@ export async function loginDriver(input: {
   // Satu akun, satu sesi — sama seperti penumpang: sesi driver lama dicabut di sini.
   await revokeAllRefreshTokens('driver', driver.id);
 
+  const [accessToken, refreshToken] = await Promise.all([
+    signAccessToken({ subjectId: driver.id, role: 'driver' }),
+    issueRefreshToken('driver', driver.id),
+  ]);
+
+  return {
+    driver: toDriverDTO(driver),
+    access_token: accessToken,
+    refresh_token: refreshToken,
+    expires_in: ACCESS_TOKEN_TTL_SECONDS,
+  };
+}
+
+export interface GoogleSignInInput {
+  /** ID token utuh dari `google_sign_in`; diverifikasi di sini, tidak pernah dipercaya apa adanya. */
+  idToken: string;
+  ip: string;
+  userAgent?: string | undefined;
+  device?: LoginDevice | undefined;
+  /**
+   * Data kendaraan yang dikirim klien **hanya saat akun Google belum punya baris driver**
+   * (server menjawab `GOOGLE_PROFILE_REQUIRED` untuk memintanya). Tanpa ini, tidak ada
+   * satupun field yang boleh ditebak dari token — terutama nomor telepon, identitas utama
+   * driver.
+   */
+  profile?:
+    | { name: string; phone: string; plateNumber: string; vehicleType: string }
+    | undefined;
+}
+
+/**
+ * Masuk lewat Google (`POST /api/v1/driver/auth/google`) — pola register-or-login.
+ *
+ * Dua kemungkinan hasil:
+ *
+ * 1. **Sudah ada baris driver dengan `google_sub` ini** → sesi diterbitkan seperti login
+ *    biasa (hanya `suspended` yang ditolak; `pending` tetap boleh masuk untuk unggah dokumen).
+ * 2. **Belum ada** → baris baru dibuat **hanya kalau klien mengirim data kendaraan yang
+ *    lengkap**; kalau tidak, server menjawab `GOOGLE_PROFILE_REQUIRED` dan tidak membuat
+ *    apa pun. Klien lalu menampilkan formulir pendaftaran dan mengulang permintaan yang sama.
+ *
+ * Kenapa tidak menautkan ke driver lama berdasarkan nomor telepon: nomor itu bisa diketik
+ * siapa pun, sehingga penautan otomatis berarti akun penumpang/driver orang lain bisa diambil
+ * alih oleh akun Google siapa pun yang mengetahui nomornya. Konflik nomor dijawab `PHONE_TAKEN`
+ * supaya pemilik aslinya masuk dengan cara lamanya.
+ */
+export async function signInDriverWithGoogle(input: GoogleSignInInput): Promise<DriverSession> {
+  await enforceRateLimit({
+    bucket: `auth:driver-google:ip:${input.ip}`,
+    limit: 10,
+    windowSeconds: 60,
+  });
+
+  const identity = await verifyGoogleIdToken(input.idToken, { clientIds: googleClientIds() });
+  const meta = { userAgent: input.userAgent, device: input.device };
+
+  const [existing] = await db
+    .select()
+    .from(drivers)
+    .where(eq(drivers.googleSub, identity.sub))
+    .limit(1);
+
+  if (existing) {
+    if (existing.deletedAt) {
+      throw new AppError(
+        'ACCOUNT_DELETED',
+        403,
+        'Akun Google ini sudah dihapus. Hubungi admin Connect.',
+      );
+    }
+    if (existing.status === 'suspended') {
+      await recordLoginAttempt(identity.email, input.ip, false, meta);
+      throw new AppError('DRIVER_SUSPENDED', 403, 'Akun driver ditangguhkan. Hubungi admin Connect.');
+    }
+
+    await recordLoginAttempt(identity.email, input.ip, true, meta);
+    // Satu akun, satu sesi — sama seperti login telepon: sesi lama dicabut di sini.
+    await revokeAllRefreshTokens('driver', existing.id);
+
+    return buildDriverSession(existing);
+  }
+
+  if (!input.profile) {
+    throw conflict('GOOGLE_PROFILE_REQUIRED', 'Lengkapi data kendaraan untuk menyelesaikan pendaftaran.');
+  }
+
+  const phone = normalizeIndonesianPhone(input.profile.phone);
+  const [phoneTaken] = await db
+    .select({ id: drivers.id })
+    .from(drivers)
+    .where(inArray(drivers.phone, phoneCandidates(phone)))
+    .limit(1);
+  if (phoneTaken) {
+    throw conflict('PHONE_TAKEN', 'Nomor telepon ini sudah terdaftar. Masuk dengan nomor tersebut.');
+  }
+
+  const [emailTaken] = await db
+    .select({ id: drivers.id })
+    .from(drivers)
+    .where(eq(drivers.email, identity.email))
+    .limit(1);
+  if (emailTaken) {
+    throw conflict(
+      'GOOGLE_ACCOUNT_CONFLICT',
+      'Email Google ini sudah terhubung ke akun lain. Hubungi admin Connect.',
+    );
+  }
+
+  const [created] = await db
+    .insert(drivers)
+    .values({
+      id: randomUUID(),
+      name: input.profile.name.trim(),
+      phone,
+      // Tanpa kata sandi: pemiliknya masuk lewat Google. Admin bisa menambahkan sandi
+      // kalau diperlukan (baris lama tanpa `password_hash` memang didukung sejak awal).
+      passwordHash: null,
+      vehicleType: input.profile.vehicleType,
+      plateNumber: input.profile.plateNumber,
+      status: 'pending',
+      googleSub: identity.sub,
+      email: identity.email,
+    })
+    .returning();
+
+  if (!created) {
+    throw businessError('REGISTER_FAILED', 'Pendaftaran gagal. Coba lagi sebentar lagi.');
+  }
+
+  await recordLoginAttempt(identity.email, input.ip, true, meta);
+
+  return buildDriverSession(created);
+}
+
+/** Menerbitkan pasangan token untuk satu baris driver. */
+async function buildDriverSession(driver: DriverRow): Promise<DriverSession> {
   const [accessToken, refreshToken] = await Promise.all([
     signAccessToken({ subjectId: driver.id, role: 'driver' }),
     issueRefreshToken('driver', driver.id),

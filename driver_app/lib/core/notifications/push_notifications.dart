@@ -65,6 +65,20 @@ class PushNotifications implements DeviceTokenSource {
   bool _ready = false;
   final _tokenRefresh = StreamController<void>.broadcast();
   final _walletUpdated = StreamController<void>.broadcast();
+  final _orderTapped = StreamController<void>.broadcast();
+
+  /// Sinyal "ketukan notifikasi tawaran order".
+  ///
+  /// Ketukan hanya membuka beranda (`pushTapTargetFor`), tetapi daftar tawaran di beranda
+  /// bisa saja sudah basi: notifikasi bisa merujuk order yang tiba saat aplikasi berada di
+  /// latar belakang, dan kartunya sempat hilang karena jendela tawaran. Sinyal inilah yang
+  /// membuat `offersProvider` menyegarkan snapshotnya begitu beranda terbuka
+  /// (`docs/phase2_notifikasi.md` §3: ketukan memicu `refresh()` yang sudah ada).
+  Stream<void> get orderTapped => _orderTapped.stream;
+
+  void _announceOrderTapped() {
+    if (!_orderTapped.isClosed) _orderTapped.add(null);
+  }
 
   /// Sinyal "saldo dompet berubah menurut server".
   ///
@@ -210,6 +224,10 @@ class PushNotifications implements DeviceTokenSource {
   /// membaca saldonya saat dibuka (`walletProvider`), jadi membuka rutenya sudah cukup — tidak
   /// ada logika daftar/dompet kedua di sini. Bila aplikasi mati dan dibuka dari notifikasi,
   /// layar itu memang belum ada, dan datanya diambil saat itu juga.
+  ///
+  /// Untuk tawaran, satu hal tambahan dilakukan: [orderTapped] diumumkan supaya `offersProvider`
+  /// ikut menyegarkan snapshot — pelengkap yang dibutuhkan saat provider sudah hidup dengan
+  /// isi daftar lama (mis. kartu tawaran sudah hilang karena jendelanya lewat).
   void openFromNotification(Map<String, dynamic>? data) {
     if (data == null) {
       AppRouting.router?.go(AppRoutes.home);
@@ -223,6 +241,10 @@ class PushNotifications implements DeviceTokenSource {
     // ini angkanya baru berubah setelah pengguna menarik untuk menyegarkan.
     if (data['type'] == 'wallet.topup_credited') _announceWalletUpdate();
 
+    // Tawaran: daftar tawaran harus menanyakan ulang isi servernya — isi lokal bisa saja sudah
+    // kedaluwarsa atau belum pernah menerima order yang barusan dibuat.
+    if (data['type'] == 'order.available') _announceOrderTapped();
+
     AppRouting.router?.go(target);
   }
 
@@ -231,6 +253,7 @@ class PushNotifications implements DeviceTokenSource {
   Future<void> dispose() async {
     await _tokenRefresh.close();
     await _walletUpdated.close();
+    await _orderTapped.close();
   }
 }
 

@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/models/driver_models.dart';
 import '../../../core/network/api_exception.dart';
+import '../../../core/notifications/push_notifications.dart';
 import '../../../core/realtime/realtime_service.dart';
 import '../../../core/realtime/ws_realtime_service.dart';
 import '../../../core/repositories/driver_repository.dart';
@@ -448,6 +449,15 @@ final offersProvider = StateNotifierProvider.autoDispose.family<OffersController
       onAccepted: (orderId) => ref.read(activeOrderIdProvider.notifier).set(orderId),
       onForcedOffline: () => ref.read(authControllerProvider.notifier).markOffline(),
     );
+
+    // Ketukan notifikasi tawaran memicu snapshot diambil ulang (`docs/phase2_notifikasi.md`
+    // §3). Saat provider ini baru dibuat, `start()` memang sudah memulai satu snapshot; sinyal
+    // ini melengkapi kasus provider sudah hidup dengan isi daftar lama — kartu yang dirujuk
+    // notifikasi bisa saja sempat hilang karena jendela tawarannya lewat.
+    final tapped = ref.watch(pushNotificationsProvider).orderTapped.listen((_) {
+      unawaited(controller.refresh());
+    });
+    ref.onDispose(tapped.cancel);
 
     unawaited(controller.start());
     return controller;

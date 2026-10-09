@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/auth/google_sign_in_service.dart';
 import '../../core/models/models.dart';
 import '../../core/theme/app_theme.dart';
 import '../../features/active_order/presentation/active_order_screen.dart';
@@ -31,6 +32,11 @@ abstract final class AppRoutes {
 
   /// Pendaftaran mandiri driver (dibuka dari layar masuk).
   static const register = '/register';
+
+  /// Pendaftaran sebagai **kelanjutan masuk Google** (`GOOGLE_PROFILE_REQUIRED`): akun
+  /// Google-nya sudah ada, tetapi data kendaraannya belum — formulirnya layar yang sama
+  /// dengan [register], hanya isinya yang dibawa lewat `extra`.
+  static const registerGoogle = '/register/google';
 
   /// Beranda (peta + tawaran) — tab pertama dan satu-satunya rute puncak shell.
   static const home = '/';
@@ -116,7 +122,11 @@ GoRouter _buildRouter(_AuthListenable auth) {
 
       // 2. Belum masuk → hanya layar login/daftar yang boleh dibuka.
       if (status is! AuthSignedIn) {
-        const signedOutRoutes = {AppRoutes.login, AppRoutes.register};
+        const signedOutRoutes = {
+          AppRoutes.login,
+          AppRoutes.register,
+          AppRoutes.registerGoogle,
+        };
         return signedOutRoutes.contains(location) ? null : AppRoutes.login;
       }
 
@@ -136,6 +146,7 @@ GoRouter _buildRouter(_AuthListenable auth) {
                 AppRoutes.splash,
                 AppRoutes.login,
                 AppRoutes.register,
+                AppRoutes.registerGoogle,
                 AppRoutes.pending,
                 AppRoutes.suspended,
               }.contains(location)
@@ -155,6 +166,15 @@ GoRouter _buildRouter(_AuthListenable auth) {
       GoRoute(
         path: AppRoutes.register,
         builder: (context, state) => const RegisterScreen(),
+      ),
+      GoRoute(
+        path: AppRoutes.registerGoogle,
+        builder: (context, state) => RegisterScreen(
+          // `extra` hanya berisi hasil masuk Google; selain itu formulirnya pendaftaran biasa.
+          google: state.extra is GoogleSignInResult
+              ? state.extra as GoogleSignInResult
+              : null,
+        ),
       ),
       GoRoute(
         path: AppRoutes.pending,

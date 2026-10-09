@@ -45,6 +45,7 @@ const METHODS = [
 let queue: unknown[] = [];
 const queries: FakeQuery[] = [];
 const mutations: FakeMutation[] = [];
+const whereClauses: unknown[] = [];
 
 function makeThenable(): Record<string, unknown> {
   const chain: Record<string, unknown> = {};
@@ -52,6 +53,10 @@ function makeThenable(): Record<string, unknown> {
   for (const method of METHODS) {
     chain[method] = (...args: unknown[]) => {
       if (method === 'set' || method === 'values') mutations.push({ method, args });
+      // Klausa `where` tidak dieksekusi tiruan ini, tetapi bisa dirender ke SQL untuk
+      // memastikan keputusannya (mis. operator `notExists` yang tertukar tidak terlihat
+      // dari perilaku, hanya dari SQL-nya).
+      if (method === 'where') whereClauses.push(args[0]);
       return chain;
     };
   }
@@ -95,8 +100,14 @@ export function fakeDbMutations(): readonly FakeMutation[] {
   return mutations;
 }
 
+/** Klausa `where(...)` sesuai urutan pemanggilan — bisa dirender ke SQL (lihat catatan di atas). */
+export function fakeDbWhereClauses(): readonly unknown[] {
+  return whereClauses;
+}
+
 export function resetFakeDb(): void {
   queue = [];
   queries.length = 0;
   mutations.length = 0;
+  whereClauses.length = 0;
 }
