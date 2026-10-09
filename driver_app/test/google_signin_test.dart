@@ -114,10 +114,14 @@ class _FakeAuthRepository implements DriverRepository {
 ProviderContainer _container({
   required DriverRepository repository,
   GoogleSignInService? google,
+  bool showGoogleLogin = false,
 }) {
   final container = ProviderContainer(
     overrides: [
       driverRepositoryProvider.overrideWithValue(repository),
+      // Tombol Google tersembunyi secara bawaan (lihat `googleLoginVisibleProvider`);
+      // uji alur yang butuh tombolnya menyalakan override ini — uji tersembunyi tidak.
+      if (showGoogleLogin) googleLoginVisibleProvider.overrideWithValue(true),
       // `persist: false` → token hanya di memori; secure storage adalah plugin platform
       // yang tidak ada di `flutter test` (lihat catatan di TokenStore).
       tokenStoreProvider.overrideWithValue(
@@ -318,10 +322,13 @@ void main() {
   });
 
   group('tombol Google di layar masuk', () {
+    /// [showGoogleLogin] bawaan `true` karena kelompok ini menguji alur tombolnya;
+    /// nilai `false` berarti tanpa override — provider memakai bawaan aplikasi (mati).
     Future<GoRouter> pumpLogin(
       WidgetTester tester, {
       required _FakeAuthRepository repository,
       required _FakeGoogleSignIn google,
+      bool showGoogleLogin = true,
     }) async {
       final router = GoRouter(
         initialLocation: AppRoutes.login,
@@ -341,7 +348,11 @@ void main() {
 
       await tester.pumpWidget(
         UncontrolledProviderScope(
-          container: _container(repository: repository, google: google),
+          container: _container(
+            repository: repository,
+            google: google,
+            showGoogleLogin: showGoogleLogin,
+          ),
           child: MaterialApp.router(routerConfig: router),
         ),
       );
@@ -349,6 +360,26 @@ void main() {
 
       return router;
     }
+
+    testWidgets('secara bawaan tombolnya tersembunyi — hanya masuk telepon yang tampil', (
+      tester,
+    ) async {
+      await pumpLogin(
+        tester,
+        repository: _FakeAuthRepository(),
+        google: _FakeGoogleSignIn(),
+        showGoogleLogin: false,
+      );
+
+      // Pilihan Google (tombol + pemisah "atau") tidak ada — sementara disembunyikan
+      // selama kredensial OAuth belum beres (lihat `googleLoginVisibleProvider`).
+      expect(find.text('Masuk dengan Google'), findsNothing);
+      expect(find.text('atau'), findsNothing);
+
+      // Jalur utama tidak ikut hilang.
+      expect(find.text('Masuk'), findsOneWidget);
+      expect(find.text('Belum punya akun? Daftar sekarang'), findsOneWidget);
+    });
 
     testWidgets('akun Google yang belum terdaftar dibawa ke formulir kelanjutan', (tester) async {
       final repository = _FakeAuthRepository()

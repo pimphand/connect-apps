@@ -10,6 +10,15 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/widgets.dart';
 import '../data/auth_controller.dart';
 
+/// Sembunyikan/tampilkan tombol "Masuk dengan Google" di layar masuk.
+///
+/// Sekarang **mati** (default `false`): tombolnya disembunyikan sementara selama kredensial
+/// OAuth di Firebase Console belum beres (SHA-1 terdaftar + `google-services.json` yang
+/// sudah memuat `oauth_client`) — supaya driver tidak melihat pilihan yang belum tentu
+/// jalan. Seluruh kode dan uji alurnya tetap ada; nyalakan kembali dengan mengubah nilai
+/// bawaan di bawah (uji memakai override provider ini).
+final googleLoginVisibleProvider = Provider<bool>((_) => false);
+
 /// Layar masuk driver (`POST /api/v1/driver/auth/login`).
 ///
 /// Driver masuk dengan **nomor telepon + kata sandi** (§6 dokumen driver). Akun bisa dibuat
@@ -289,35 +298,39 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                       : _submit,
                 ),
 
-                const SizedBox(height: AppSpacing.lg),
+                // Pilihan kedua (masuk dengan akun Google) — disembunyikan sementara lewat
+                // [googleLoginVisibleProvider] selama kredensial OAuth belum beres.
+                if (ref.watch(googleLoginVisibleProvider)) ...[
+                  const SizedBox(height: AppSpacing.lg),
 
-                Row(
-                  children: [
-                    const Expanded(child: Divider(color: AppColors.border)),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
-                      child: Text(
-                        'atau',
-                        style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                  Row(
+                    children: [
+                      const Expanded(child: Divider(color: AppColors.border)),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
+                        child: Text(
+                          'atau',
+                          style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                        ),
                       ),
-                    ),
-                    const Expanded(child: Divider(color: AppColors.border)),
-                  ],
-                ),
+                      const Expanded(child: Divider(color: AppColors.border)),
+                    ],
+                  ),
 
-                const SizedBox(height: AppSpacing.lg),
+                  const SizedBox(height: AppSpacing.lg),
 
-                // Pilihan kedua: masuk dengan akun Google. Akun yang sudah terdaftar langsung
-                // masuk; yang belum diminta melengkapi data kendaraan sekali di layar berikut.
-                AppButton(
-                  label: 'Masuk dengan Google',
-                  variant: AppButtonVariant.outlined,
-                  icon: Icons.g_mobiledata,
-                  loading: _googleSubmitting,
-                  onPressed: _submitting || _googleSubmitting || _retryAfterSeconds > 0
-                      ? null
-                      : _submitWithGoogle,
-                ),
+                  // Akun yang sudah terdaftar langsung masuk; yang belum diminta melengkapi
+                  // data kendaraan sekali di layar berikut.
+                  AppButton(
+                    label: 'Masuk dengan Google',
+                    variant: AppButtonVariant.outlined,
+                    icon: Icons.g_mobiledata,
+                    loading: _googleSubmitting,
+                    onPressed: _submitting || _googleSubmitting || _retryAfterSeconds > 0
+                        ? null
+                        : _submitWithGoogle,
+                  ),
+                ],
 
                 const SizedBox(height: AppSpacing.lg),
 

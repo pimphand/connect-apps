@@ -40,7 +40,7 @@
     // Daftar OAuth Client ID (Google) yang boleh memakai login Google driver, dipisah koma.
     // Client ID bukan rahasia (tertulis di aplikasi), jadi boleh di sini. Kosong = fitur
     // mati dengan pesan jelas (`GOOGLE_SIGNIN_UNAVAILABLE`); panduan: docs/google_signin.md
-    "GOOGLE_CLIENT_IDS": ""
+    "GOOGLE_CLIENT_IDS": "223726719179-clugckdjdk8rbptf8m5jp9k51v3i4i5e.apps.googleusercontent.com"
   },
   // Gambar chat: data besar tulis-sekali-baca-berulang, jadi tempatnya di R2 — bukan di
   // database, dan bukan di aset statis Worker yang ikut setiap deploy.

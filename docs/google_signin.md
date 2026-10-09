@@ -124,6 +124,16 @@ flutter run \
 Kalau keduanya kosong, SDK menjawab `clientConfigurationError` dan aplikasi menampilkan
 "Login Google belum aktif di aplikasi ini. Gunakan nomor telepon."
 
+### Status konfigurasi (9 Okt 2026)
+
+| Komponen | Status |
+| --- | --- |
+| Tombol di layar masuk aplikasi | 🙈 **Disembunyikan sementara** — `googleLoginVisibleProvider` default `false` (`login_screen.dart`); nyalakan lagi setelah baris-baris di bawah beres. Uji alur tetap hijau lewat override provider |
+| Worker produksi | ✅ `GOOGLE_CLIENT_IDS` terisi di `wrangler.jsonc` (deploy `dfe20c08`); diverifikasi: token semu kini dijawab `401 GOOGLE_TOKEN_INVALID`, bukan `503 GOOGLE_SIGNIN_UNAVAILABLE` |
+| `google-services.json` (Android) | ⚠️ Masih `oauth_client: []` — `default_web_client_id` tidak ada. Sampai diunduh ulang dari console (langkah 2.2), tiap build harus membawa `--dart-define=GOOGLE_SERVER_CLIENT_ID=…` (lihat README driver) |
+| `GoogleService-Info.plist` (iOS) | ⚠️ Belum ada `REVERSED_CLIENT_ID`/`CLIENT_ID` — iOS butuh langkah 2.3 sebelum tombol Google bisa dipakai |
+| SHA-1 keystore build (Android) | Debug/release keduanya memakai keystore debug (lihat `signingConfigs` di `android/app/build.gradle.kts`): `63:43:3C:4E:21:A3:44:7F:BE:19:C2:3C:50:E1:A2:0F:49:4E:F4:1C` — daftarkan di Firebase → Project settings → Android app `id.connect.driver` lalu unduh ulang `google-services.json` |
+
 ## 4. Kode error yang dipahami aplikasi
 
 | Kode | HTTP | Arti | Yang ditampilkan |

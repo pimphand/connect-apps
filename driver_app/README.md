@@ -19,6 +19,28 @@ flutter run --dart-define=API_BASE_URL=https://connect-admin.faisaldwiki69.worke
 Base URL punya nilai bawaan yang sama dengan worker dev, jadi `flutter run` saja sudah cukup
 selama aplikasinya tidak perlu menunjuk backend lain.
 
+### Masuk dengan Google
+
+> **Status: tombol disembunyikan sementara.** Layar masuk kini hanya menampilkan masuk
+> telepon — pilihan Google (tombol + pemisah "atau") dipatok mati lewat
+> `googleLoginVisibleProvider` (`lib/features/auth/presentation/login_screen.dart`) sampai
+> kredensial OAuth di Firebase Console beres. Nyalakan lagi dengan mengubah nilai bawaan
+> provider itu jadi `true` (uji memakai override yang sama).
+
+SDK Google butuh `serverClientId` (Web client ID) supaya tombolnya tidak menjawab
+"Login Google belum aktif di aplikasi ini". `google-services.json` di repo ini masih
+berisi `oauth_client: []` (belum diunduh ulang setelah Google provider diaktifkan), jadi
+`default_web_client_id` tidak ada — sementara itu WAJIB diisi per build:
+
+```bash
+flutter build apk --release \
+  --dart-define=GOOGLE_SERVER_CLIENT_ID=223726719179-clugckdjdk8rbptf8m5jp9k51v3i4i5e.apps.googleusercontent.com
+```
+
+Client ID yang sama juga terpasang sebagai `GOOGLE_CLIENT_IDS` di Worker produksi
+(`wrangler.jsonc`). Langkah console untuk mengganti kredensial (SHA-1, unduh ulang
+`google-services.json`) ada di `docs/google_signin.md` §2–§3.
+
 ## Pemeriksaan
 
 ```bash
