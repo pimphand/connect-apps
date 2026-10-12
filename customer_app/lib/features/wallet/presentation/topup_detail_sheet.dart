@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../core/theme/app_icons.dart';
 import 'package:flutter/services.dart';
 
 import '../../../core/models/customer_wallet_models.dart';
@@ -47,7 +48,7 @@ class TopUpDetailSheet extends StatelessWidget {
                 TopUpStatusBadge(status: intent.status),
                 const SizedBox(width: AppSpacing.sm),
                 IconButton(
-                  icon: const Icon(Icons.close),
+                  icon: const Icon(AppIcons.close),
                   tooltip: 'Tutup',
                   onPressed: () => Navigator.of(context).pop(),
                 ),
@@ -71,33 +72,33 @@ class TopUpDetailSheet extends StatelessWidget {
               child: Column(
                 children: [
                   _DetailRow(
-                    icon: Icons.payments_outlined,
+                    icon: AppIcons.payment,
                     label: 'Nominal',
                     value: formatRupiah(intent.amount),
                   ),
                   _DetailRow(
-                    icon: Icons.label_outline,
+                    icon: AppIcons.label,
                     label: 'Status',
                     value: intent.status.label,
                   ),
                   // Penyedia pembayaran sengaja tidak ditampilkan: penumpang tidak memilih
                   // gateway, jadi nama penyedia hanya menambah istilah yang tidak ia kenali.
                   _DetailRow(
-                    icon: Icons.schedule_outlined,
+                    icon: AppIcons.schedule,
                     label: 'Dibuat',
                     value: formatDateTime(intent.createdAt),
                     last: intent.expiresAt == null && intent.paidAt == null,
                   ),
                   if (intent.expiresAt != null)
                     _DetailRow(
-                      icon: Icons.hourglass_empty,
+                      icon: AppIcons.hourglass,
                       label: 'Berlaku sampai',
                       value: formatDateTime(intent.expiresAt),
                       last: intent.paidAt == null,
                     ),
                   if (intent.paidAt != null)
                     _DetailRow(
-                      icon: Icons.check_circle_outline,
+                      icon: AppIcons.successOutlined,
                       label: 'Dibayar',
                       value: formatDateTime(intent.paidAt),
                       last: true,
@@ -115,7 +116,7 @@ class TopUpDetailSheet extends StatelessWidget {
                 children: [
                   Row(
                     children: [
-                      const Icon(Icons.tag_outlined, size: 20, color: AppColors.textSecondary),
+                      const Icon(AppIcons.tag, size: 20, color: AppColors.textSecondary),
                       const SizedBox(width: AppSpacing.md),
                       const Expanded(
                         child: Text(
@@ -124,7 +125,7 @@ class TopUpDetailSheet extends StatelessWidget {
                         ),
                       ),
                       IconButton(
-                        icon: const Icon(Icons.copy_outlined, size: 18),
+                        icon: const Icon(AppIcons.copy, size: 18),
                         tooltip: 'Salin nomor referensi',
                         visualDensity: VisualDensity.compact,
                         onPressed: () => _copyReference(context),

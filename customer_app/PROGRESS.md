@@ -1,6 +1,6 @@
 # Progres — Connect Customer App (Flutter)
 
-> Terakhir diperbarui: 2 Okt 2026
+> Terakhir diperbarui: 12 Okt 2026
 > Sumber spesifikasi: `docs/flutter_customer_app_prompt.md`
 > Backend: worker `connect-admin` (`admin_api`, Astro 7 + Cloudflare Workers) —
 > https://connect-admin.faisaldwiki69.workers.dev
@@ -9,7 +9,7 @@
 
 | Fase | Isi | Status | Bukti |
 | --- | --- | --- | --- |
-| C0 | Pondasi UI (tema, routing go_router, widget dasar, bottom nav) | ✅ Selesai | 4 tab beranda/promo/aktivitas/pengaturan; `flutter analyze` bersih |
+| C0 | Pondasi UI (tema, routing go_router, widget dasar, bottom nav) | ✅ Selesai | 4 tab beranda/aktivitas/dompet/pengaturan (Promo jadi layar penuh sejak 12 Okt 2026); `flutter analyze` bersih |
 | C1 | Layer jaringan: `ApiClient` (envelope, error Indonesia, refresh 401) + `TokenStore` | ✅ Selesai | `core/network/{api_client,api_exception,token_store,idempotency}.dart` |
 | C2 | Model kontrak API (snake_case via `build.yaml`, konverter enum) | ✅ Selesai | `core/models/api_models.dart` + generated; `test/api_models_test.dart` |
 | C3 | Auth penumpang: login, profil, logout, restore sesi | ✅ Selesai | `features/auth/**`, guard router, token di `flutter_secure_storage`; **login nyata ke worker ✅** |
@@ -27,6 +27,7 @@
 | C13 | **Peta mengikuti motor saat pengantaran** + header peta dirapikan (tanpa tumpang tindih, tanpa label realtime) | ✅ Selesai | `followVehicle`/`centerOnVehicle()` di `core/maps/ride_map.dart`; widget bersama `core/widgets/map_header.dart`; `test/map_follow_vehicle_test.dart` (3 test) + `test/map_header_test.dart` (3 test) |
 | C14 | **Pembatalan ditutup begitu pengantaran dimulai** (status 5, `trip_started`) | ✅ Selesai | `customerCanCancel()` + `OrderTrackingState.canCancel` di `features/order/data/order_tracking_data.dart`, dipakai layar pelacakan/pencarian/detail; `test/tracking_location_test.dart` (+1 test). Validasi server sudah ada: `CANCELLABLE_STATUSES` + `409 ORDER_INVALID_STATUS` |
 | C15 | **Badge pesan chat belum dibaca** di tombol Chat layar pelacakan | ✅ Selesai | `unreadChatProvider` di `features/chat/data/chat_data.dart` (aturan §4.5 `docs/chat_api.md`); `badgeCount` di `core/widgets/app_button.dart`; `test/chat_test.dart` +4 test (**28 test**) |
+| C16 | **Pemulihan order aktif otomatis saat aplikasi dibuka** (§37.17: "Active order harus dapat dipulihkan setelah aplikasi restart") | ✅ Selesai | `_recoverActiveOrderOnStart()` di `lib/app/router/app_router.dart` + `firstOngoingOrder()` di `features/order/data/order_tracking_data.dart`; `test/active_order_restore_test.dart` (5 test) |
 
 ## Alur yang sudah tersambung ke API
 
@@ -285,6 +286,39 @@
     Label layanan yang tadinya hanya membedakan motor/ojek (`activity_screen`, `booking_screen`)
     kini mengenal `car` juga — "Connect Mobil" di riwayat dan "MOBIL" di lencana pemesanan.
     Dikunci di `widget_test.dart` (mobil tampil, tidak ada badge "SEGERA").
+30. **Perapian beranda (12 Okt 2026): header polos, aksi cepat baru, grid 7 butir,
+    navbar full-bleed.** Gradien hijau dan lingkaran glow putih di atas beranda dihapus —
+    `_HomeHeader` kini sapaan polos; `IgnorePointer` dan `Transform.translate(-32 px)`
+    ikut hilang karena tidak ada bidang dekoratif yang menindih kartu saldo. Aksi cepat
+    kartu saldo kini **Isi Saldo, Riwayat, Dompet, Profil** (Promo & Bantuan keluar —
+    Promo tetap ada di grid dan tab nav). Grid layanan jadi 7 butir: Motor, Mobil, Food
+    (lencana "Segera" di kanan atas ikon; tap menampilkan pesan "segera hadir" tanpa
+    navigasi), Alamat, Promo, Pengaturan, Profil — Riwayat dan Dompet pindah ke aksi
+    cepat. Bottom nav dibuat full-bleed: `SystemUiMode.edgeToEdge` di `main.dart` supaya
+    latar putihnya menutup sampai tepi fisik bawah (area gesture bar), dengan
+    `SafeArea(left: false, right: false)` di shell. Warna bar navigasi sistem juga
+    diputihkan (`systemNavigationBarColor: AppColors.surface`): `SystemUiOverlayStyle.dark`
+    bawaannya hitam (0xFF000000), yang pada mode 3-tombol/gesture tampil sebagai pita
+    gelap di bawah bar putih. Sekaligus memperbaiki
+    regresi: tab **Promo** hilang dari item nav padahal router tetap punya 5 branch —
+    dua test (`home_redesign_test`, `active_order_restore_test`) gagal sebelum ini.
+    Dikunci di `home_redesign_test.dart` (aksi cepat, grid 7 butir, Food "Segera") dan
+    `home_current_location_test.dart` (aksi cepat hanya yang berjalan).
+31. **Animasi dalam-layar dirapikan satu suara (12 Okt 2026, §5.2).** Umpan balik tekan
+    0,98 dikumpulkan ke satu widget bersama `PressScale` (`core/widgets/press_scale.dart`)
+    dan dipakai `AppButton` (refactor), `AppCard` yang bisa ditap, tile grid, aksi cepat,
+    kartu voucher, dan kartu alamat beranda — semuanya mengecil halus saat disentuh,
+    otomatis nol saat reduce-motion. Header beranda ikut masuk berjenjang `EnterIn`
+    (0/30/60/90/120 ms — maks 6 elemen). Panel galat kartu saldo dan seksi promo
+    (muat → galat → kosong → data) muncul/hilang lewat `AnimatedSwitcher` berkey, bukan
+    tempes. Lingkaran tab aktif bottom nav muncul halus (fade + pop) tanpa berpindah
+    lintasan. Promo resmi bukan tab: nav kini 4 item dan `/promo` jadi layar penuh di
+    luar shell (pintasan grid & "lihat semua" voucher mendorongnya) — mengikuti edit
+    pengguna yang mengeluarkan item Promo dari nav. Sekaligus memperbaiki guard
+    pemulihan order aktif: kini memakai `matches.last.matchedLocation` (bukan `uri`),
+    sehingga pengguna yang sedang membuka layar penuh yang di-*push* (Promo, Profil,
+    alamat) tidak ditarik paksa ke pelacakan. Test baru: tekan `AppCard`/`PressScale`,
+    stagger beranda, tekan tile grid; nav dikunci 4 tab.
 
 ## Hasil verifikasi terakhir
 
@@ -305,6 +339,7 @@
 | `CONNECT_LIVE_API=1 flutter test test/live_realtime_test.dart` | ✅ **1 lulus** memakai `WebSocketRealtimeService` aplikasi sendiri terhadap worker produksi: `disconnected → connecting → connected` lalu menerima `ChannelReadyEvent` (protokol 1, heartbeat 30 dtk) |
 | `BASE_URL=… bun run scripts/check-realtime-channel.ts` (di `admin_api`, worker `f7d44df9`) | ✅ seluruh 9 bagian lolos, termasuk `driver.location` dua arah dengan `progress` pada leg `pickup` & `trip` — bukti posisi driver benar-benar mengalir ke penumpang |
 | `flutter test test/map_follow_vehicle_test.dart test/map_header_test.dart` | ✅ 6 lulus — kamera mengikuti motor (jarak pusat pandangan ke motor < 600 m pada zoom ikuti 16, sedangkan tanpa mode itu rute 5 km dipasang penuh di zoom < 15) dan tata letak header baru |
+| `flutter analyze` + `flutter test` (12 Okt 2026 — beranda diperapikan, animasi §5.2, Promo jadi layar penuh) | ✅ analyzer **No issues found**; **173 lulus, 5 dilewati** (uji live), exit 0 dengan pipefail — termasuk 4 test baru (tekan `AppCard`/`PressScale`, stagger `EnterIn` beranda, tekan tile grid) dan nav dikunci **4 tab** |
 
 ## Temuan penting
 
@@ -503,3 +538,113 @@
 7. **Pemulihan order aktif setelah app ditutup** (aturan §37.17 dokumen spesifikasi)
    belum otomatis: riwayat menampilkan order berjalan, tetapi app belum melompat
    sendiri ke layar pelacakan saat dibuka kembali.
+8. **Redesain tampilan (modern + halus + ikon seragam)** — spesifikasi di
+   `docs/customer_app_redesign.md`; **fase R1 + gerak kendaraan (§5.3) sudah
+   diimplementasi**: token animasi (`AppDuration`/`AppCurve`/`AppIconSize`) +
+   `AppMotion` (reduce-motion), transisi rute kustom fade+geser 250 ms
+   (`app_router.dart`), `AppIcons` (dipakai bottom nav), dan port pergerakan ikon
+   motor/mobil adaptif dari `driver_app` ke `core/maps/ride_map.dart` (durasi ikut
+   jarak laporan, restart dari posisi tampil, kamera follow per-frame, reset ikon
+   saat order selesai, snap saat reduce-motion). Uji baru:
+   `test/ride_map_smooth_follow_test.dart`, `test/ride_map_vehicle_reset_test.dart`,
+   dan `test/route_transition_test.dart` (push memakai geser horizontal 250 ms — bukan
+   transisi bawaan vertikal 300 ms — dan tab berganti tanpa geser halaman);
+   `map_follow_vehicle_test` disesuaikan (kamera kini tiba bertahap, bukan lompat).
+   Lanjutan (9 Okt): **R2 komponen** — `AppButton` tekan halus 0,98, `OrderStatusBadge`
+   crossfade, `AppSkeleton` shimmer (uji: `test/app_components_test.dart`); **R4 sapu
+   ikon** — 110 pemakaian `Icons.*` di `lib/features/**` kini lewat `AppIcons` (0 sisa);
+   **skeleton daftar** — `AppListSkeleton` menggantikan spinner di loading Aktivitas,
+   Promo, dan Riwayat isi saldo (4 titik); **teks attribution peta dihapus** (customer &
+   driver). **Pin tengah gaya Gojek** menggantikan marker geser di layar booking:
+   `CenterPinMarker` (hanya ikonnya — tanpa lingkaran/latar — dipaku di tengah layar, `core/maps/map_markers.dart`)
+   + properti `centerPinIcon`/`centerPinColor`/`onPositionChanged` di `RideMap` — pin sudah
+   terlihat saat peta dibuka, peta bergerak di bawahnya saat digeser, dan setelah peta
+   berhenti ±2 detik pusat kameralah yang menjadi titik (reverse geocode sekali di akhir);
+   kamera selalu dipusatkan ke titik yang sedang diedit (`autoFit` dimatikan di booking).
+   **Ikon pin mengikuti target**: tujuan = pin merah (`AppIcons.locationPin` +
+   `AppColors.error`), titik jemput = orang biru. Verifikasi: `flutter analyze`
+   0 isu; `flutter test` **145 lulus** (uji baru `test/booking_map_idle_test.dart`;
+   `draggable_marker_test` diganti — driver ikut diperiksa: analyze 0, 190 lulus).
+   Sisa: R3 per layar lainnya (stagger masuk, skeleton di layar sisanya); indikator pill nav
+   tidak dikerjakan (struktur bottom nav mengikuti gambar referensi).
+
+   Lanjutan (9 Okt, R3 home): **beranda & bottom nav redesain sesuai gambar
+   `docs/redesain/customer_app/app_customer_home.png`** (spesifikasi §6.1 dokumen redesain).
+   **Header gradien** `primary → primaryLight → putih` + glow sunrise + sapaan tengah
+   "Selamat pagi, {Nama}!" (nama tebal) tanpa baris lokasi — GPS tetap dibaca sekali di
+   beranda (prewarm) supaya booking memakai pembacaan yang sama. **Kartu saldo menimpa
+   header** (−32 px): baris Saldo + angka terformat (tap → tab Dompet) + 4 aksi cepat
+   Isi Saldo/Riwayat/Promo/Bantuan dengan titik aksen. **Grid layanan 4 kolom lingkaran**
+   8 pintasan (Motor, Mobil, Riwayat, Alamat, Promo, Dompet, Pengaturan, Profil) — lingkaran
+   mengikuti tinggi sel supaya tidak overflow di layar sempit. **Seksi "Promo Untukmu"
+   horizontal** dengan peek + skeleton transient, `ErrorState`, dan `EmptyState` saat kosong.
+   Stagger masuk (maks 6 elemen, jeda 30 ms, `AppDuration.fast`, mati saat reduce-motion).
+   **Bottom nav 5 tab** (Beranda · Aktivitas · **Dompet** · Promo · Pengaturan) — tab aktif
+   lingkaran brand berisi ikon putih, gaya pindah ke `bottomNavigationBarTheme`;
+   tab Dompet = layar `WalletScreen` baru (saldo + pintasan top-up/riwayat — tanpa logika
+   bisnis baru). Uji: `home_redesign_test.dart` (6 uji: sapaan, kartu+aksi, grid 8 tujuan,
+   nav 5 tab lingkaran, tap saldo → Dompet, promo kosong); `widget_test` +
+   `home_current_location_test` disesuaikan. Verifikasi: `flutter analyze`
+   0 isu (audit `Icons.` di `lib/features` = 0); `flutter test` **151 lulus** (driver ikut
+   diperiksa: analyze 0, 190 lulus).
+
+   Lanjutan (9 Okt, R3 seluruh layar §6): **sisa baris rencana per layar selesai** —
+   `booking`: stepper alamat seragam `place_outlined` (jemput & tujuan satu varian ikon),
+   baris alamat terpilih + opsi pembayaran ditandai `AnimatedContainer` (garis & latar),
+   tarif/total/rincian lewat `CrossfadeText` baru (`core/widgets/crossfade_text.dart`);
+   `tracking`: chip progres `AnimatedContainer` + label `CrossfadeText`, baris ETA (sisa
+   jarak & waktu) `CrossfadeText`; `activity`: kartu masuk berjenjang lewat `EnterIn` (widget
+   stagger dipindah dari home ke `core/widgets/enter_in.dart`, maks 6, jeda 30 ms), ikon
+   status badge `check_circle`/`error_outline` untuk status terminal; `wallet` + `topup`:
+   saldo `CrossfadeText` (beranda & tab Dompet), ikon baris diseragamkan (`wallet` untuk isi
+   saldo, `receipt_long_outlined` untuk riwayat — sama dengan pintasan beranda, `history`
+   dihapus dari baris riwayat); `profile`/`settings` diaudit — sudah outline + `chevron_right`
+   dan tanpa toggle kustom, tidak ada perubahan; `auth`: pesan galat login & daftar muncul
+   lewat `AnimatedSwitcher` (fade, bukan tempes); `chat`: gelembung terakhir masuk berjenjang
+   `EnterIn` (maks 6, dari terbaru ke atas) + indikator kirim fade (spinner hanya hidup saat
+   mengirim); `rating`: pop bintang (skala 1,15→1 keyed `filled`, `AppDuration.fast`);
+   `promo`: kartu voucher `EnterIn` maks 6; `cancellation`: alasan terpilih
+   `AnimatedContainer` + pesan galat fade. Uji baru: `booking_redesign_test` (4),
+   `tracking_redesign_test` (2), `activity_redesign_test` (3), `wallet_redesign_test` (2),
+   plus kunci `AnimatedSwitcher` di `register_screen_test` dan asersi crossfade di
+   `home_redesign_test`. Verifikasi akhir: `flutter analyze` **0 isu** (customer & driver),
+   `flutter test` customer **162 lulus** (5 skip bawaan `CONNECT_LIVE_API`), driver
+   **190 lulus**; audit `Icons.*` langsung di `lib/features` = **0**. Sisa checklist §8:
+   uji performa `--profile` + DevTools (butuh perangkat), 42 ukuran ikon lepas warisan
+   (di luar cakupan R3), verifikasi visual menyeluruh terhadap gambar referensi.
+
+9. **Detail harga order disembunyikan — tampilan total saja** (permintaan 9 Okt 2026,
+   cakupan detail order + booking). Di **layar detail order** (`order_detail_screen`),
+   bagian Pembayaran kini hanya berisi baris total (metode bayar + nominal) — baris
+   Tarif/Diskon/Voucher dihapus. Di **booking** (`booking_screen`), rincian tarif
+   (Tarif dasar/Jarak/Biaya platform/Diskon) disembunyikan; tersisa kartu ringkas
+   berisi jarak + `Total` (tetap `CrossfadeText`), dan pemilihan voucher tetap
+   berfungsi (menghitung ulang total). Yang ikut dirapikan: `_FareRow` di booking
+   dihapus karena tidak terpakai, `_FareRow` di detail order kehilangan parameter
+   `trailing` (hanya dipakai baris voucher yang dihapus). Uji baru
+   `test/order_detail_price_test.dart` (total tetap, rincian tidak) + asersi
+   tersembunyi di `booking_redesign_test`. Verifikasi: `flutter analyze` 0 isu;
+   `flutter test` **163 lulus** (pipefail `EXIT=0`; 5 skip bawaan live-API).
+
+10. **Order berjalan dipulihkan otomatis saat aplikasi dibuka** (12 Okt 2026,
+   aturan §37.17 dokumen spesifikasi). Server hanya mengizinkan satu order aktif
+   per penumpang (`ACTIVE_ORDER_EXISTS`), jadi penumpang yang menutup aplikasi
+   di tengah perjalanan tetap terkunci pada order itu — tanpa pemulihan, app
+   membukanya kembali ke beranda seolah tidak sedang memesan, dan ia harus
+   mencari jalan sendiri lewat riwayat. Kini `appRouterProvider` memanggil
+   `getOrderHistory` **sekali** setelah frame pertama (juga saat sesi baru terbentuk
+   lewat login/daftar) dan membuka order berjalan lewat `activeOrderRoute()` —
+   jalur yang sama dengan tombol banner lembar pesan: belum ada driver → layar
+   pencarian, sudah ada → peta pelacakan. Tiga penjaga supaya tidak merepotkan:
+   hanya berjalan bila pengguna masih di beranda/splash ketika jawaban tiba
+   (sudah membuka layar lain → tidak ditarik paksa), kegagalan jaringan diabaikan
+   dengan tenang (beranda tetap layak dipakai; banner riwayat tetap jalan
+   cadangan), dan helper `firstOngoingOrder()` dipakai bersama `activeOrderProvider`
+   supaya satu sumber kebenaran untuk "order mana yang masih berjalan".
+   Uji baru `test/active_order_restore_test.dart` (5 test: langsung ke pelacakan,
+   ke layar pencarian, tetap di beranda tanpa order, tidak menarik pengguna yang
+   sudah memilih layar lain, gagal jaringan tanpa crash) — mock riwayat & snapshot
+   track di-override supaya statusnya konsisten dengan test. Dua test beranda
+   lama menambah pump penutup karena timer riwayat pemulihan kini ikut hidup.
+   Verifikasi: `flutter analyze` **0 isu**; `flutter test` **168 lulus**
+   (pipefail `EXIT=0`; 5 skip bawaan live-API).

@@ -1,4 +1,5 @@
 import 'dart:typed_data';
+import '../../../core/theme/app_icons.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -73,12 +74,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           mainAxisSize: MainAxisSize.min,
           children: [
             ListTile(
-              leading: const Icon(Icons.photo_library_outlined),
+              leading: const Icon(AppIcons.photoLibrary),
               title: const Text('Pilih dari galeri'),
               onTap: () => Navigator.of(context).pop(ImageSource.gallery),
             ),
             ListTile(
-              leading: const Icon(Icons.photo_camera_outlined),
+              leading: const Icon(AppIcons.photoCamera),
               title: const Text('Ambil foto'),
               onTap: () => Navigator.of(context).pop(ImageSource.camera),
             ),
@@ -189,7 +190,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       return const EmptyState(
         title: 'Belum ada pesan',
         message: 'Mulai percakapan soal titik jemput atau instruksi tambahan.',
-        icon: Icons.chat_bubble_outline,
+        icon: AppIcons.chatBubble,
       );
     }
 
@@ -224,11 +225,23 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
         final message = state.messages[index - leadingCount];
 
-        return _MessageBubble(
+        final bubble = _MessageBubble(
           message: message,
           // Sudut pandang layar ini: pesan penumpang = pesan saya. Yang menentukan adalah
           // `sender_role` dari server, bukan perbandingan id (realm token berbeda).
           mine: message.senderRole == ChatSenderRole.customer,
+        );
+
+        // Enam gelembung terakhir masuk berjenjang dari yang terbaru ke atas
+        // (maks 6 — §5.2); pesan lama tampil langsung supaya guliran tidak
+        // menunggu animasi.
+        final fromEnd =
+            state.messages.length - 1 - (index - leadingCount);
+        if (fromEnd > 5) return bubble;
+
+        return EnterIn(
+          delay: Duration(milliseconds: 30 * fromEnd),
+          child: bubble,
         );
       },
     );
@@ -254,7 +267,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             IconButton(
               onPressed: state.sending ? null : _sendImage,
               tooltip: 'Kirim gambar',
-              icon: const Icon(Icons.add_photo_alternate_outlined, size: 24),
+              icon: const Icon(AppIcons.addPhoto, size: 24),
               color: AppColors.primaryDark,
             ),
             const SizedBox(width: AppSpacing.xs),
@@ -292,16 +305,28 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                 disabledBackgroundColor: AppColors.border,
                 minimumSize: const Size(48, 48),
               ),
-              icon: state.sending
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: Colors.white,
+              // Ikon kirim & indikator kirim saling meluruh (fade setara
+              // `AnimatedOpacity`, §5.2) — spinner hanya hidup saat mengirim.
+              icon: AnimatedSwitcher(
+                duration: AppMotion.of(context, AppDuration.fast),
+                transitionBuilder: (child, animation) =>
+                    FadeTransition(opacity: animation, child: child),
+                child: state.sending
+                    ? const SizedBox(
+                        key: ValueKey('sending'),
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.white,
+                        ),
+                      )
+                    : const Icon(
+                        AppIcons.send,
+                        key: ValueKey('send'),
+                        size: 20,
                       ),
-                    )
-                  : const Icon(Icons.send, size: 20),
+              ),
             ),
           ],
         ),
@@ -429,7 +454,7 @@ class _ImageBroken extends StatelessWidget {
       child: const Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.broken_image_outlined, size: 22, color: AppColors.textSecondary),
+          Icon(AppIcons.brokenImage, size: 22, color: AppColors.textSecondary),
           SizedBox(height: AppSpacing.xs),
           Text(
             'Gambar tidak bisa dimuat',
@@ -585,7 +610,7 @@ class _MessageBubble extends ConsumerWidget {
                   if (mine) ...[
                     const SizedBox(width: AppSpacing.xs),
                     Icon(
-                      read ? Icons.done_all : Icons.done,
+                      read ? AppIcons.doneAll : AppIcons.done,
                       size: 13,
                       color: read ? Colors.white : metaColor,
                     ),
@@ -616,7 +641,7 @@ class _ClosedNotice extends StatelessWidget {
         color: AppColors.primaryLight,
         child: Row(
           children: [
-            const Icon(Icons.lock_outline, size: 16, color: AppColors.primaryDark),
+            const Icon(AppIcons.lock, size: 16, color: AppColors.primaryDark),
             const SizedBox(width: AppSpacing.sm),
             Expanded(
               child: Text(

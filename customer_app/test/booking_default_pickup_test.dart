@@ -16,8 +16,10 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:connect/core/data/mock_booking_repository.dart';
 import 'package:connect/core/location/location_service.dart';
+import 'package:connect/core/maps/map_markers.dart';
 import 'package:connect/core/maps/map_service.dart';
 import 'package:connect/core/maps/map_types.dart';
+import 'package:connect/core/theme/app_icons.dart';
 import 'package:connect/core/models/api_models.dart';
 import 'package:connect/core/models/models.dart';
 import 'package:connect/core/repositories/booking_repository.dart';
@@ -185,6 +187,42 @@ void main() {
     );
 
     expect(find.text('Pesan sekarang'), findsOneWidget);
+
+    await _drain(tester);
+  });
+
+  testWidgets('titik tujuan aktif tampil sebagai pin tengah ber-ikon pin tujuan', (
+    tester,
+  ) async {
+    await _pumpBooking(
+      tester,
+      destination: const ApiLocation(
+        address: 'Kantor, Jl. Merdeka No. 5',
+        lat: -6.9271,
+        lng: 107.6330,
+      ),
+    );
+
+    // GPS mengisi titik jemput → target pindah ke tujuan.
+    for (var i = 0; i < 12; i++) {
+      await tester.pump(const Duration(milliseconds: 200));
+    }
+
+    final pin = find.byType(CenterPinMarker);
+    expect(
+      pin,
+      findsOneWidget,
+      reason: 'tujuan yang sedang diedit diwakili pin di tengah layar',
+    );
+    expect(
+      find.descendant(of: pin, matching: find.byIcon(AppIcons.locationPin)),
+      findsOneWidget,
+      reason: 'pin tujuan memakai ikon pin tujuan, bukan ikon orang',
+    );
+
+    // Titik jemput tetap penanda statisnya; tujuan tidak berdua (statis + pin).
+    expect(find.byType(PickupMarker), findsOneWidget);
+    expect(find.byType(DestinationMarker), findsNothing);
 
     await _drain(tester);
   });

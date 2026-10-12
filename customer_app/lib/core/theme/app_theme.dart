@@ -86,3 +86,50 @@ abstract final class AppShadows {
     ),
   ];
 }
+
+/// Durasi baku animasi — satu tempat untuk seluruh angka waktu (bukan angka lepas).
+///
+/// Definisi & aturan pakai: `docs/customer_app_redesign.md` §3.
+abstract final class AppDuration {
+  /// Perubahan kecil dalam layar (tekan tombol, indikator).
+  static const Duration instant = Duration(milliseconds: 100);
+
+  /// Fade, chip status, ganti isi.
+  static const Duration fast = Duration(milliseconds: 150);
+
+  /// Transisi rute & elemen masuk.
+  static const Duration base = Duration(milliseconds: 250);
+
+  /// Sheet/dialog bila perlu lebih lambat sedikit.
+  static const Duration slow = Duration(milliseconds: 350);
+}
+
+/// Kurva baku — sama untuk seluruh aplikasi supaya gerakan terasa satu bahasa.
+abstract final class AppCurve {
+  /// Masuk & perpindahan (kurva emphasized Material 3).
+  static const Curve standard = Cubic(0.2, 0.0, 0.0, 1.0);
+
+  /// Keluar — lebih cepat di awal supaya terasa responsif.
+  static const Curve exit = Cubic(0.3, 0.0, 1.0, 1.0);
+
+  /// Elemen muncul dari bawah (stagger masuk).
+  static const Curve decelerate = Cubic(0.05, 0.7, 0.1, 1.0);
+}
+
+/// Skala ukuran ikon — tidak ada ukuran lepas di luar daftar ini.
+abstract final class AppIconSize {
+  static const double sm = 16; // di dalam baris teks/chip
+  static const double md = 20; // daftar, kartu
+  static const double lg = 24; // tombol, bottom nav
+  static const double xl = 32; // aksi utama mengambang
+}
+
+/// Jembatan animasi ↔ preferensi aksesibilitas sistem.
+abstract final class AppMotion {
+  /// [duration] biasa, atau `Duration.zero` bila pengguna meminta reduce-motion.
+  ///
+  /// Semua animasi wajib melewati sini (bukan angka lepas) supaya "kurangi animasi"
+  /// di setelan sistem benar-benar berlaku — lihat `docs/customer_app_redesign.md` §3.
+  static Duration of(BuildContext context, Duration duration) =>
+      MediaQuery.disableAnimationsOf(context) ? Duration.zero : duration;
+}

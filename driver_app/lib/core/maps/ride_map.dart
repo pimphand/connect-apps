@@ -508,9 +508,6 @@ class RideMapState extends State<RideMap> with SingleTickerProviderStateMixin {
             },
           ),
 
-        const SimpleAttributionWidget(
-          source: Text('© OpenStreetMap contributors'),
-        ),
       ],
     );
   }

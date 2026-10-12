@@ -1,8 +1,13 @@
 import 'package:flutter/material.dart';
 
 import '../theme/app_theme.dart';
+import 'press_scale.dart';
 
 /// Reusable white card with consistent radius, border and subtle shadow.
+///
+/// Kartu yang bisa ditap mendapat umpan balik tekan halus otomatis (0,98 —
+/// §5.2 `docs/customer_app_redesign.md`) lewat [PressScale], sama seperti
+/// `AppButton`.
 class AppCard extends StatelessWidget {
   const AppCard({
     super.key,
@@ -27,14 +32,16 @@ class AppCard extends StatelessWidget {
     );
 
     if (onTap != null) {
-      return Material(
-        color: Colors.transparent,
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(AppRadius.lg),
-          child: Ink(
-            decoration: decoration,
-            child: Padding(padding: padding, child: child),
+      return PressScale(
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(AppRadius.lg),
+            child: Ink(
+              decoration: decoration,
+              child: Padding(padding: padding, child: child),
+            ),
           ),
         ),
       );

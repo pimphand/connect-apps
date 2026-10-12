@@ -139,6 +139,12 @@ void main() {
       followVehicle: true,
     );
 
+    // Kamera tidak lagi melompat begitu laporan tiba — ia mengikuti ikon **bertahap**
+    // mengikuti animasi (docs/customer_app_redesign.md §5.3). Biarkan animasinya selesai
+    // dulu, baru nilai akhirnya diperiksa: kamera harus benar-benar tiba di posisi baru.
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pump();
+
     final camera = controller.camera;
     final toVehicle = _distance(
       LatLng(camera.center.latitude, camera.center.longitude),

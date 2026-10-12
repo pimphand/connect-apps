@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../core/theme/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -44,7 +45,7 @@ class OrderDetailScreen extends ConsumerWidget {
         actions: [
           IconButton(
             tooltip: 'Muat ulang',
-            icon: const Icon(Icons.refresh),
+            icon: const Icon(AppIcons.refresh),
             onPressed: () {
               ref.invalidate(orderDetailProvider(orderId));
               ref.invalidate(orderRouteProvider(orderId));
@@ -132,19 +133,12 @@ class _OrderDetailBody extends ConsumerWidget {
 
         _Section(
           title: 'Pembayaran',
-          child: Column(
-            children: [
-              _FareRow(label: 'Tarif', value: order.fare),
-              if (order.discount > 0) _FareRow(label: 'Diskon', value: -order.discount),
-              if (order.voucherCode != null)
-                _FareRow(label: 'Voucher', value: 0, trailing: order.voucherCode!),
-              const Divider(height: AppSpacing.lg),
-              _FareRow(
-                label: paymentMethodLabel(order.paymentMethod),
-                value: order.total,
-                bold: true,
-              ),
-            ],
+          // Rincian harga (tarif/diskon/voucher) disembunyikan — hanya tampilan
+          // total yang ditampilkan (permintaan 9 Okt 2026).
+          child: _FareRow(
+            label: paymentMethodLabel(order.paymentMethod),
+            value: order.total,
+            bold: true,
           ),
         ),
 
@@ -217,7 +211,7 @@ class _OrderDetailBody extends ConsumerWidget {
         if (ongoing)
           AppButton(
             label: 'Lacak driver',
-            icon: Icons.navigation,
+            icon: AppIcons.navigation,
             onPressed: () => context.push(AppRoutes.orderDriver(order.id)),
           ),
 
@@ -333,13 +327,11 @@ class _FareRow extends StatelessWidget {
   const _FareRow({
     required this.label,
     required this.value,
-    this.trailing,
     this.bold = false,
   });
 
   final String label;
   final int value;
-  final String? trailing;
   final bool bold;
 
   @override
@@ -363,7 +355,7 @@ class _FareRow extends StatelessWidget {
           ),
           const Spacer(),
           Text(
-            trailing ?? (value < 0 ? '-${formatRupiah(-value)}' : formatRupiah(value)),
+            value < 0 ? '-${formatRupiah(-value)}' : formatRupiah(value),
             style: style,
           ),
         ],

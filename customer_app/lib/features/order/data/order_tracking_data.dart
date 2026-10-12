@@ -363,18 +363,21 @@ final orderDetailProvider = FutureProvider.autoDispose.family<ApiOrder, String>(
   return ref.watch(bookingRepositoryProvider).getOrder(orderId);
 });
 
-/// Order penumpang yang masih berlangsung, kalau ada.
+/// Order yang masih berlangsung pada satu halaman riwayat; `null` kalau tidak ada.
 ///
 /// Server hanya mengizinkan **satu** order aktif per penumpang, dan order itu selalu yang
 /// terbaru — order baru ditolak dengan `ACTIVE_ORDER_EXISTS` selama yang lama belum
 /// selesai. Jadi halaman pertama riwayat sudah memuatnya; pemindaian tetap dilakukan
-/// supaya layar tidak bergantung pada urutan halaman yang bisa berubah.
-final activeOrderProvider = FutureProvider.autoDispose<ApiOrder?>((ref) async {
-  final page = await ref.watch(bookingRepositoryProvider).getOrderHistory(limit: 20);
-
-  for (final order in page.items) {
+/// supaya pemakai tidak bergantung pada urutan halaman yang bisa berubah.
+ApiOrder? firstOngoingOrder(Iterable<ApiOrder> orders) {
+  for (final order in orders) {
     if (isOngoingStatus(order.status)) return order;
   }
-
   return null;
+}
+
+/// Order penumpang yang masih berlangsung, kalau ada.
+final activeOrderProvider = FutureProvider.autoDispose<ApiOrder?>((ref) async {
+  final page = await ref.watch(bookingRepositoryProvider).getOrderHistory(limit: 20);
+  return firstOngoingOrder(page.items);
 });

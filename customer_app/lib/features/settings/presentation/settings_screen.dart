@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../core/theme/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -45,7 +46,7 @@ class SettingsScreen extends ConsumerWidget {
                       shape: BoxShape.circle,
                     ),
                     child: const Icon(
-                      Icons.person,
+                      AppIcons.profile,
                       color: AppColors.primary,
                       size: 28,
                     ),
@@ -85,7 +86,7 @@ class SettingsScreen extends ConsumerWidget {
                     ),
                   ),
                   const Icon(
-                    Icons.chevron_right,
+                    AppIcons.chevron,
                     color: AppColors.textSecondary,
                   ),
                 ],
@@ -98,17 +99,17 @@ class SettingsScreen extends ConsumerWidget {
             _SettingsSection(
               items: [
                 _SettingsItem(
-                  icon: Icons.person_outline,
+                  icon: AppIcons.profile,
                   title: 'Profil',
                   onTap: () => context.push(AppRoutes.profile),
                 ),
                 _SettingsItem(
-                  icon: Icons.location_on_outlined,
+                  icon: AppIcons.locationLabel,
                   title: 'Alamat tersimpan',
                   onTap: () => context.push(AppRoutes.savedAddresses),
                 ),
                 _SettingsItem(
-                  icon: Icons.payment_outlined,
+                  icon: AppIcons.payment,
                   title: 'Metode pembayaran',
                   // Belum ada layar/tujuan untuk ini; jangan diam saja saat ditekan.
                   onTap: () => _notYetAvailable(context),
@@ -121,12 +122,12 @@ class SettingsScreen extends ConsumerWidget {
             _SettingsSection(
               items: [
                 _SettingsItem(
-                  icon: Icons.notifications_outlined,
+                  icon: AppIcons.notifications,
                   title: 'Notifikasi',
                   onTap: () => _notYetAvailable(context),
                 ),
                 _SettingsItem(
-                  icon: Icons.security_outlined,
+                  icon: AppIcons.security,
                   title: 'Keamanan',
                   onTap: () => _notYetAvailable(context),
                 ),
@@ -138,12 +139,12 @@ class SettingsScreen extends ConsumerWidget {
             _SettingsSection(
               items: [
                 _SettingsItem(
-                  icon: Icons.help_outline,
+                  icon: AppIcons.help,
                   title: 'Bantuan',
                   onTap: () => context.push(AppRoutes.help),
                 ),
                 _SettingsItem(
-                  icon: Icons.info_outline,
+                  icon: AppIcons.info,
                   title: 'Tentang aplikasi',
                   onTap: () => context.push(AppRoutes.about),
                 ),
@@ -169,7 +170,7 @@ class SettingsScreen extends ConsumerWidget {
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
                       Icon(
-                        Icons.logout,
+                        AppIcons.logout,
                         color: AppColors.error,
                         size: 20,
                       ),
@@ -270,7 +271,7 @@ class _SettingsSection extends StatelessWidget {
                     ),
                   ),
                   trailing: const Icon(
-                    Icons.chevron_right,
+                    AppIcons.chevron,
                     color: AppColors.textSecondary,
                     size: 20,
                   ),

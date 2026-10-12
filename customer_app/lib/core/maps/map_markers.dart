@@ -158,6 +158,36 @@ class CurrentLocationMarker extends StatelessWidget {
       ),
     );
   }
+}/// Penanda titik yang sedang dipilih — dipaku di **tengah layar**, bukan di
+/// koordinat tertentu: pengguna menggeser peta, lalu ikon ini tetap diam di
+/// pusat layar sehingga pusat kameralah yang menjadi titik (gaya Gojek/Grab).
+///
+/// Hanya ikonnya sendiri tanpa lingkaran/latar (permintaan eksplisit):
+/// ujung bawah glyph (ujung pin / kaki orang) diangkat tepat ke titik tengah
+/// layar, supaya yang terlihat di peta menunjuk koordinat yang nanti diambil.
+/// Dipakai `RideMap` lewat properti `centerPinIcon`/`centerPinColor`.
+class CenterPinMarker extends StatelessWidget {
+  const CenterPinMarker({
+    super.key,
+    required this.icon,
+    this.color = AppColors.info,
+    this.size = 48,
+  });
+
+  final IconData icon;
+  final Color color;
+
+  /// Tinggi kotak ikon; glyph-nya digeser ke atas setengah tinggi sehingga
+  /// tepi bawahnya berada di titik tengah layar.
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    return Transform.translate(
+      offset: Offset(0, -size / 2),
+      child: Icon(icon, size: size, color: color),
+    );
+  }
 }
 
 /// Penanda titik jemput: titik kecil biru/hijau dengan cincin putih.

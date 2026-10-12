@@ -1,10 +1,17 @@
 import 'package:flutter/material.dart';
 
 import '../theme/app_theme.dart';
+import 'press_scale.dart';
 
 enum AppButtonVariant { primary, outlined, danger, ghost }
 
-class AppButton extends StatelessWidget {
+/// Tombol utama aplikasi.
+///
+/// Selain tampilannya, ia memberi **umpan balik tekan** yang halus: tombol mengecil ke
+/// 0,98 saat ditekan dan kembali (`AppDuration.instant`) — §5.2
+/// `docs/customer_app_redesign.md`. `Listener` membungkus tombol supaya tidak berebut
+/// arena gestur dengan tombolnya sendiri.
+class AppButton extends StatefulWidget {
   const AppButton({
     super.key,
     required this.label,
@@ -24,9 +31,14 @@ class AppButton extends StatelessWidget {
   /// Angka di sudut kanan atas tombol (mis. pesan chat belum dibaca). `0` = tanpa badge.
   final int badgeCount;
 
-  bool get _disabled => onPressed == null || loading;
+  @override
+  State<AppButton> createState() => _AppButtonState();
+}
 
-  Color get _loaderColor => switch (variant) {
+class _AppButtonState extends State<AppButton> {
+  bool get _disabled => widget.onPressed == null || widget.loading;
+
+  Color get _loaderColor => switch (widget.variant) {
     AppButtonVariant.primary || AppButtonVariant.danger => Colors.white,
     AppButtonVariant.outlined => AppColors.primary,
     AppButtonVariant.ghost => AppColors.textSecondary,
@@ -38,7 +50,7 @@ class AppButton extends StatelessWidget {
       borderRadius: BorderRadius.circular(14),
     );
 
-    final style = switch (variant) {
+    final style = switch (widget.variant) {
       AppButtonVariant.primary => FilledButton.styleFrom(
         backgroundColor: AppColors.primary,
         foregroundColor: Colors.white,
@@ -67,7 +79,7 @@ class AppButton extends StatelessWidget {
     };
 
     Widget child;
-    if (loading) {
+    if (widget.loading) {
       child = SizedBox(
         width: 22,
         height: 22,
@@ -81,13 +93,13 @@ class AppButton extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          if (icon != null) ...[
-            Icon(icon, size: 20),
+          if (widget.icon != null) ...[
+            Icon(widget.icon, size: 20),
             const SizedBox(width: AppSpacing.sm),
           ],
           Flexible(
             child: Text(
-              label,
+              widget.label,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(
                 fontSize: 15,
@@ -102,33 +114,37 @@ class AppButton extends StatelessWidget {
     final button = SizedBox(
       width: double.infinity,
       height: 50,
-      child: switch (variant) {
+      child: switch (widget.variant) {
         AppButtonVariant.primary || AppButtonVariant.danger => FilledButton(
-          onPressed: _disabled ? null : onPressed,
+          onPressed: _disabled ? null : widget.onPressed,
           style: style,
           child: child,
         ),
         AppButtonVariant.outlined => OutlinedButton(
-          onPressed: _disabled ? null : onPressed,
+          onPressed: _disabled ? null : widget.onPressed,
           style: style,
           child: child,
         ),
         AppButtonVariant.ghost => TextButton(
-          onPressed: _disabled ? null : onPressed,
+          onPressed: _disabled ? null : widget.onPressed,
           style: style,
           child: child,
         ),
       },
     );
 
-    if (badgeCount <= 0) return button;
+    // Umpan balik tekan: mengecil halus saat jari turun, kembali saat lepas/batal
+    // (wujud bersama `PressScale` — §5.2, dipakai AppCard & tile beranda juga).
+    final pressed = PressScale(enabled: !_disabled, child: button);
+
+    if (widget.badgeCount <= 0) return pressed;
 
     // `Clip.none` supaya badge yang menempel sedikit ke luar sudut tombol tidak terpotong.
     return Stack(
       clipBehavior: Clip.none,
       children: [
-        button,
-        Positioned(top: -6, right: -6, child: _ButtonBadge(count: badgeCount)),
+        pressed,
+        Positioned(top: -6, right: -6, child: _ButtonBadge(count: widget.badgeCount)),
       ],
     );
   }

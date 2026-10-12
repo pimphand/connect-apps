@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../../../core/theme/app_icons.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -87,7 +88,7 @@ class _TopUpList extends ConsumerWidget {
     final state = ref.watch(topUpHistoryProvider);
 
     if (state.items.isEmpty) {
-      if (state.loading) return const Center(child: CircularProgressIndicator());
+      if (state.loading) return const AppListSkeleton(items: 3);
 
       if (state.errorMessage != null) {
         return ErrorState(
@@ -97,7 +98,7 @@ class _TopUpList extends ConsumerWidget {
       }
 
       return const EmptyState(
-        icon: Icons.receipt_long_outlined,
+        icon: AppIcons.activity,
         title: 'Belum ada riwayat isi saldo',
         message: 'Isi saldo ConnectPay-mu, lalu riwayatnya muncul di sini.',
       );
@@ -140,7 +141,7 @@ class _LedgerList extends ConsumerWidget {
     final state = ref.watch(walletLedgerProvider);
 
     if (state.entries.isEmpty) {
-      if (state.loading) return const Center(child: CircularProgressIndicator());
+      if (state.loading) return const AppListSkeleton(items: 3);
 
       if (state.errorMessage != null) {
         return ErrorState(
@@ -150,7 +151,7 @@ class _LedgerList extends ConsumerWidget {
       }
 
       return const EmptyState(
-        icon: Icons.swap_vert_outlined,
+        icon: AppIcons.swapVert,
         title: 'Belum ada mutasi saldo',
         message: 'Setiap perubahan saldo ConnectPay-mu tercatat di sini.',
       );
@@ -227,7 +228,7 @@ class _HistoryTile extends StatelessWidget {
             children: [
               TopUpStatusBadge(status: intent.status),
               const SizedBox(height: AppSpacing.xs),
-              const Icon(Icons.chevron_right, size: 18, color: AppColors.textSecondary),
+              const Icon(AppIcons.chevron, size: 18, color: AppColors.textSecondary),
             ],
           ),
         ],
@@ -275,7 +276,7 @@ class _LedgerTile extends StatelessWidget {
               shape: BoxShape.circle,
             ),
             child: Icon(
-              positive ? Icons.arrow_downward : Icons.arrow_upward,
+              positive ? AppIcons.arrowDownward : AppIcons.arrowUpward,
               size: 16,
               color: positive ? AppColors.primaryDark : AppColors.textSecondary,
             ),
@@ -314,7 +315,7 @@ class _LedgerTile extends StatelessWidget {
           ),
           if (orderId != null) ...[
             const SizedBox(width: AppSpacing.xs),
-            const Icon(Icons.chevron_right, size: 18, color: AppColors.textSecondary),
+            const Icon(AppIcons.chevron, size: 18, color: AppColors.textSecondary),
           ],
         ],
       ),

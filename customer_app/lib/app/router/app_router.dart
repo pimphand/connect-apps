@@ -4,6 +4,8 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/models/api_models.dart';
 import '../../core/models/models.dart';
+import '../../core/repositories/booking_repository.dart';
+import '../../core/theme/app_theme.dart';
 import '../../features/activity/presentation/activity_screen.dart';
 import '../../features/activity/presentation/order_detail_screen.dart';
 import '../../features/auth/data/auth_controller.dart';
@@ -13,6 +15,7 @@ import '../../features/booking/presentation/booking_screen.dart';
 import '../../features/chat/presentation/chat_screen.dart';
 import '../../features/driver_tracking/presentation/driver_tracking_screen.dart';
 import '../../features/home/presentation/home_screen.dart';
+import '../../features/order/data/order_tracking_data.dart';
 import '../../features/order/presentation/searching_driver_screen.dart';
 import '../../features/profile/presentation/about_screen.dart';
 import '../../features/profile/presentation/help_screen.dart';
@@ -21,6 +24,7 @@ import '../../features/profile/presentation/saved_addresses_screen.dart';
 import '../../features/promo/presentation/promo_screen.dart';
 import '../../features/wallet/presentation/topup_history_screen.dart';
 import '../../features/wallet/presentation/topup_screen.dart';
+import '../../features/wallet/presentation/wallet_screen.dart';
 import '../../features/settings/presentation/settings_screen.dart';
 import 'main_navigation_shell.dart';
 
@@ -45,6 +49,7 @@ abstract final class AppRoutes {
   static const about = '/about';
   static const topUp = '/topup';
   static const topUpHistory = '/topup/history';
+  static const wallet = '/wallet';
 }
 
 /// Rute yang tepat untuk membuka kembali order yang masih berlangsung.
@@ -95,6 +100,41 @@ class _AuthListenable extends ChangeNotifier {
   }
 }
 
+/// Transisi baku layar penuh: geser 25% ke kiri + fade, `AppDuration.base` (250 ms).
+///
+/// Satu-satunya tempat transisi rute dibuat — lihat `docs/customer_app_redesign.md` §5.1.
+/// Pengguna reduce-motion mendapat durasi nol (langsung ganti, tanpa animasi).
+CustomTransitionPage<T> _fullScreenPage<T>(
+  BuildContext context,
+  GoRouterState state, {
+  required Widget child,
+}) {
+  final duration = AppMotion.of(context, AppDuration.base);
+  return CustomTransitionPage<T>(
+    key: state.pageKey,
+    transitionDuration: duration,
+    reverseTransitionDuration: AppMotion.of(context, AppDuration.fast),
+    transitionsBuilder: (context, animation, secondaryAnimation, child) {
+      final curved = CurvedAnimation(
+        parent: animation,
+        curve: AppCurve.standard,
+        reverseCurve: AppCurve.exit,
+      );
+      return FadeTransition(
+        opacity: curved,
+        child: SlideTransition(
+          position: Tween<Offset>(
+            begin: const Offset(0.25, 0),
+            end: Offset.zero,
+          ).animate(curved),
+          child: child,
+        ),
+      );
+    },
+    child: child,
+  );
+}
+
 /// Returns the active route graph for the app.
 ///
 /// Router **tidak** dibangun ulang setiap state auth berubah (itu akan membuang
@@ -104,8 +144,80 @@ final appRouterProvider = Provider<GoRouter>((ref) {
   ref.listen<AuthState>(authControllerProvider, (_, next) => auth.state = next);
   ref.onDispose(auth.dispose);
 
-  return _buildRouter(auth);
+  final router = _buildRouter(auth);
+  _recoverActiveOrderOnStart(ref, router, ref.read(authControllerProvider));
+  return router;
 });
+
+/// Order yang masih berlangsung dibuka kembali **otomatis** saat aplikasi menyala —
+/// aturan §37.17 dokumen spesifikasi ("Active order harus dapat dipulihkan setelah
+/// aplikasi restart").
+///
+/// Kenapa ini perlu: server hanya mengizinkan satu order berjalan per penumpang
+/// (`ACTIVE_ORDER_EXISTS`), jadi penumpang yang menutup aplikasi di tengah perjalanan
+/// tetap terkunci pada order itu — tanpa pemulihan, aplikasi membukanya kembali ke
+/// beranda seolah tidak sedang memesan, dan ia harus mencari jalan sendiri lewat
+/// riwayat. Jalurnya sama dengan tombol banner di lembar pesan ([activeOrderRoute]):
+/// belum ada driver → layar pencarian, sudah ada → peta pelacakan.
+///
+/// Tiga penjaga supaya pemulihan ini tidak pernah merepotkan:
+///
+/// 1. **Sekali saja** per pembangunan router — bukan setiap beranda tampil;
+/// 2. hanya berjalan bila pengguna **masih di layar awal** (beranda/splash) ketika
+///    jawaban server tiba — kalau selagi menunggu ia sudah membuka layar lain,
+///    menariknya ke pelacakan justru membingungkan;
+/// 3. kegagalan jaringan diabaikan dengan tenang: beranda tetap dipakai, dan
+///    banner "pesanan berjalan" di lembar pesan tetap menjadi jalan cadangan.
+void _recoverActiveOrderOnStart(
+  Ref ref,
+  GoRouter router,
+  AuthState initial,
+) {
+  var attempted = false;
+
+  Future<void> recover() async {
+    if (attempted) return;
+    attempted = true;
+
+    final ApiOrder? order;
+    try {
+      final page = await ref.read(bookingRepositoryProvider).getOrderHistory(limit: 20);
+      order = firstOngoingOrder(page.items);
+    } catch (_) {
+      // Pemulihan adalah kenyamanan, bukan keharusan — beranda tetap layak dipakai.
+      return;
+    }
+
+    if (order == null) return;
+
+    // Pengguna sudah memilih layar lain selagi menunggu → jangan menariknya paksa.
+    // `matches.last` dipakai, bukan `uri`: dengan navigasi dorong (push) — Promo,
+    // Profil, alamat tersimpan — `uri` bisa masih menunjuk lokasi deklaratif
+    // (beranda), padahal layar yang tampil di atasnya sudah layar lain.
+    final matches = router.routerDelegate.currentConfiguration.matches;
+    final location =
+        matches.isEmpty ? AppRoutes.splash : matches.last.matchedLocation;
+    if (location != AppRoutes.splash && location != AppRoutes.home) return;
+
+    router.go(activeOrderRoute(order));
+  }
+
+  // Navigasi baru sah setelah router terpasang di pohon widget; frame pertama adalah
+  // saat paling awal halaman beranda benar-benar tampil.
+  void schedule() {
+    WidgetsBinding.instance.addPostFrameCallback((_) => recover());
+  }
+
+  if (initial is AuthSignedIn) {
+    schedule();
+  } else {
+    // Pengguna baru masuk sesudah itu (login/daftar) — aturan yang sama berlaku:
+    // sesi yang terbentuk bisa saja sudah memiliki order berjalan.
+    ref.listen<AuthState>(authControllerProvider, (_, next) {
+      if (next is AuthSignedIn) schedule();
+    });
+  }
+}
 
 GoRouter _buildRouter(_AuthListenable auth) {
   return GoRouter(
@@ -142,19 +254,30 @@ GoRouter _buildRouter(_AuthListenable auth) {
       ),
       GoRoute(
         path: AppRoutes.login,
-        builder: (context, state) => const LoginScreen(),
+        pageBuilder: (context, state) =>
+            _fullScreenPage(context, state, child: const LoginScreen()),
       ),
       GoRoute(
         path: AppRoutes.register,
-        builder: (context, state) => const RegisterScreen(),
+        pageBuilder: (context, state) =>
+            _fullScreenPage(context, state, child: const RegisterScreen()),
       ),
 
-      // Shell route for bottom navigation
+      // Shell route for bottom navigation.
+      //
+      // Pergantian cabang memakai IndexedStack: tampilan **langsung** berganti tanpa
+      // geser (aturan "tab = tempat, bukan tumpukan" di docs/customer_app_redesign.md
+      // §5.1). Transisi kustom hanya untuk layar penuh di luar shell.
       StatefulShellRoute.indexedStack(
         builder: (context, state, navigationShell) {
           return MainNavigationShell(navigationShell: navigationShell);
         },
         branches: [
+          // Urutan cabang = urutan tab pada gambar referensi beranda
+          // (`docs/customer_app_redesign.md` §6.1.E):
+          // Beranda · Aktivitas · Dompet · Pengaturan.
+          // Promo bukan tab lagi (12 Okt 2026) — ia kini layar penuh di luar
+          // shell yang dibuka dari grid/pintasan beranda, seperti Profil.
           // Branch 0: Home
           StatefulShellBranch(
             routes: [
@@ -164,16 +287,7 @@ GoRouter _buildRouter(_AuthListenable auth) {
               ),
             ],
           ),
-          // Branch 1: Promo
-          StatefulShellBranch(
-            routes: [
-              GoRoute(
-                path: AppRoutes.promo,
-                builder: (context, state) => const PromoScreen(),
-              ),
-            ],
-          ),
-          // Branch 2: Activity
+          // Branch 1: Activity
           StatefulShellBranch(
             routes: [
               GoRoute(
@@ -182,7 +296,17 @@ GoRouter _buildRouter(_AuthListenable auth) {
               ),
             ],
           ),
-          // Branch 3: Settings
+          // Branch 2: Wallet (tab Dompet — layar ringkas dua layar wallet
+          // yang sudah ada, tanpa logika bisnis baru)
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: AppRoutes.wallet,
+                builder: (context, state) => const WalletScreen(),
+              ),
+            ],
+          ),
+          // Branch 4: Settings
           StatefulShellBranch(
             routes: [
               GoRoute(
@@ -194,43 +318,58 @@ GoRouter _buildRouter(_AuthListenable auth) {
         ],
       ),
 
-      // Halaman yang dibuka dari Pengaturan. Dibuat di luar shell supaya bottom nav
-      // ikut tertutup — halaman ini punya tombol kembali sendiri.
+      // Halaman yang dibuka dari Pengaturan & beranda. Dibuat di luar shell supaya
+      // bottom nav ikut tertutup — halaman ini punya tombol kembali sendiri.
+      GoRoute(
+        path: AppRoutes.promo,
+        pageBuilder: (context, state) =>
+            _fullScreenPage(context, state, child: const PromoScreen()),
+      ),
       GoRoute(
         path: AppRoutes.profile,
-        builder: (context, state) => const ProfileScreen(),
+        pageBuilder: (context, state) =>
+            _fullScreenPage(context, state, child: const ProfileScreen()),
       ),
       GoRoute(
         path: AppRoutes.savedAddresses,
-        builder: (context, state) => const SavedAddressesScreen(),
+        pageBuilder: (context, state) =>
+            _fullScreenPage(context, state, child: const SavedAddressesScreen()),
       ),
       GoRoute(
         path: AppRoutes.help,
-        builder: (context, state) => const HelpScreen(),
+        pageBuilder: (context, state) =>
+            _fullScreenPage(context, state, child: const HelpScreen()),
       ),
       GoRoute(
         path: AppRoutes.about,
-        builder: (context, state) => const AboutScreen(),
+        pageBuilder: (context, state) =>
+            _fullScreenPage(context, state, child: const AboutScreen()),
       ),
       // Isi saldo ConnectPay — dibuka dari kartu saldo di beranda.
       GoRoute(
         path: AppRoutes.topUp,
-        builder: (context, state) => const TopUpScreen(),
+        pageBuilder: (context, state) =>
+            _fullScreenPage(context, state, child: const TopUpScreen()),
       ),
       // Riwayat isi saldo — dibuka dari tombol riwayat di layar isi saldo.
       GoRoute(
         path: AppRoutes.topUpHistory,
-        builder: (context, state) => const TopUpHistoryScreen(),
+        pageBuilder: (context, state) =>
+            _fullScreenPage(context, state, child: const TopUpHistoryScreen()),
       ),
 
       // Booking (full-screen, no bottom nav)
       GoRoute(
         path: AppRoutes.booking,
-        builder: (context, state) {
+        pageBuilder: (context, state) {
           final args = state.extra as BookingArguments?;
-          return BookingScreen(
-            serviceType: args?.serviceId ?? 'ojek',
-            initialDestination: args?.destination,
+          return _fullScreenPage(
+            context,
+            state,
+            child: BookingScreen(
+              serviceType: args?.serviceId ?? 'ojek',
+              initialDestination: args?.destination,
+            ),
           );
         },
       ),
@@ -238,20 +377,32 @@ GoRouter _buildRouter(_AuthListenable auth) {
       // Order routes
       GoRoute(
         path: '/order/:orderId',
-        builder: (context, state) => OrderDetailScreen(
-          orderId: state.pathParameters['orderId'] ?? '',
+        pageBuilder: (context, state) => _fullScreenPage(
+          context,
+          state,
+          child: OrderDetailScreen(
+            orderId: state.pathParameters['orderId'] ?? '',
+          ),
         ),
       ),
       GoRoute(
         path: '/order/:orderId/searching',
-        builder: (context, state) => SearchingDriverScreen(
-          orderId: state.pathParameters['orderId'] ?? '',
+        pageBuilder: (context, state) => _fullScreenPage(
+          context,
+          state,
+          child: SearchingDriverScreen(
+            orderId: state.pathParameters['orderId'] ?? '',
+          ),
         ),
       ),
       GoRoute(
         path: '/order/:orderId/driver',
-        builder: (context, state) => DriverTrackingScreen(
-          orderId: state.pathParameters['orderId'] ?? '',
+        pageBuilder: (context, state) => _fullScreenPage(
+          context,
+          state,
+          child: DriverTrackingScreen(
+            orderId: state.pathParameters['orderId'] ?? '',
+          ),
         ),
       ),
       // Chat dibuka sebagai halaman **di atas** pelacakan (bukan penggantinya) supaya peta
@@ -259,16 +410,24 @@ GoRouter _buildRouter(_AuthListenable auth) {
       // (lihat `orderRealtimeProvider`), jadi tidak ada koneksi kedua.
       GoRoute(
         path: '/order/:orderId/chat',
-        builder: (context, state) => ChatScreen(
-          orderId: state.pathParameters['orderId'] ?? '',
+        pageBuilder: (context, state) => _fullScreenPage(
+          context,
+          state,
+          child: ChatScreen(
+            orderId: state.pathParameters['orderId'] ?? '',
+          ),
         ),
       ),
 
       // Activity detail
       GoRoute(
         path: '/activity/:id',
-        builder: (context, state) => OrderDetailScreen(
-          orderId: state.pathParameters['id'] ?? '',
+        pageBuilder: (context, state) => _fullScreenPage(
+          context,
+          state,
+          child: OrderDetailScreen(
+            orderId: state.pathParameters['id'] ?? '',
+          ),
         ),
       ),
     ],

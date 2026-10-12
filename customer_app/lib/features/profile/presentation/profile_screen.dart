@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../core/theme/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/models/api_models.dart';
@@ -105,14 +106,14 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                   AppTextField(
                     controller: _name,
                     labelText: 'Nama',
-                    prefixIcon: Icons.person_outline,
+                    prefixIcon: AppIcons.profile,
                     errorText: _nameError,
                   ),
                   const SizedBox(height: AppSpacing.md),
                   AppTextField(
                     controller: _phone,
                     labelText: 'Nomor telepon',
-                    prefixIcon: Icons.phone_outlined,
+                    prefixIcon: AppIcons.phone,
                     keyboardType: TextInputType.phone,
                     errorText: _phoneError,
                   ),
@@ -127,22 +128,22 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                     child: Column(
                       children: [
                         _InfoRow(
-                          icon: Icons.mail_outline,
+                          icon: AppIcons.mail,
                           label: 'Email',
                           value: user.email,
                         ),
                         _InfoRow(
-                          icon: Icons.verified_user_outlined,
+                          icon: AppIcons.verified,
                           label: 'Status akun',
                           value: _statusLabel(user.status),
                         ),
                         _InfoRow(
-                          icon: Icons.account_balance_wallet_outlined,
+                          icon: AppIcons.wallet,
                           label: 'Saldo ConnectPay',
                           value: formatRupiah(user.balance),
                         ),
                         _InfoRow(
-                          icon: Icons.event_outlined,
+                          icon: AppIcons.event,
                           label: 'Bergabung sejak',
                           value: formatDate(user.createdAt),
                           last: true,

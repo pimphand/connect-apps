@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import '../../../core/theme/app_icons.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -176,19 +177,30 @@ class _CancellationSheetState extends ConsumerState<CancellationSheet> {
                 ),
               ),
 
-            if (tracking.errorMessage != null)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(
-                  AppSpacing.lg,
-                  AppSpacing.sm,
-                  AppSpacing.lg,
-                  0,
-                ),
-                child: Text(
-                  tracking.errorMessage!,
-                  style: const TextStyle(fontSize: 13, color: AppColors.error),
-                ),
-              ),
+            // Pesan kesalahan muncul/hilang dengan fade — bukan tempes (§5.2).
+            AnimatedSwitcher(
+              duration: AppMotion.of(context, AppDuration.fast),
+              switchInCurve: AppCurve.standard,
+              switchOutCurve: AppCurve.exit,
+              child: tracking.errorMessage == null
+                  ? null
+                  : Padding(
+                      key: ValueKey(tracking.errorMessage),
+                      padding: const EdgeInsets.fromLTRB(
+                        AppSpacing.lg,
+                        AppSpacing.sm,
+                        AppSpacing.lg,
+                        0,
+                      ),
+                      child: Text(
+                        tracking.errorMessage!,
+                        style: const TextStyle(
+                          fontSize: 13,
+                          color: AppColors.error,
+                        ),
+                      ),
+                    ),
+            ),
 
             Padding(
               padding: EdgeInsets.fromLTRB(
@@ -226,7 +238,11 @@ class _ReasonOption extends StatelessWidget {
   Widget build(BuildContext context) {
     return GestureDetector(
       onTap: onTap,
-      child: Container(
+      child: AnimatedContainer(
+        // Alasan terpilih ditandai garis + latar yang meluruh — bukan tertukar
+        // mendadak (§6 cancellation, §5.2).
+        duration: AppMotion.of(context, AppDuration.fast),
+        curve: AppCurve.standard,
         width: double.infinity,
         padding: const EdgeInsets.all(AppSpacing.lg),
         decoration: BoxDecoration(
@@ -252,7 +268,7 @@ class _ReasonOption extends StatelessWidget {
               ),
             ),
             if (isSelected)
-              const Icon(Icons.check_circle, color: AppColors.error, size: 20),
+              const Icon(AppIcons.success, color: AppColors.error, size: 20),
           ],
         ),
       ),

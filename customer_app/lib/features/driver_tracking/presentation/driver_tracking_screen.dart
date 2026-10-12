@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../core/theme/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -60,7 +61,7 @@ class DriverTrackingScreen extends ConsumerWidget {
               title: routeLegLabel(leg),
               subtitle: order?.code ?? orderId,
               leading: Icon(
-                leg == RouteLeg.pickup ? Icons.my_location : Icons.place,
+                leg == RouteLeg.pickup ? AppIcons.myLocation : AppIcons.locationLabel,
                 color: Colors.white,
                 size: 18,
               ),
@@ -122,8 +123,11 @@ class _TrackingBottomCard extends ConsumerWidget {
             ),
           ),
 
-          // Progres perjalanan
-          Container(
+          // Progres perjalanan. Warnanya bergerak (AnimatedContainer) dan teksnya
+          // crossfade — label/ETA berubah berkala supaya tidak "loncat" (§5.2 redesain).
+          AnimatedContainer(
+            duration: AppMotion.of(context, AppDuration.fast),
+            curve: AppCurve.standard,
             padding: const EdgeInsets.symmetric(
               horizontal: AppSpacing.md,
               vertical: AppSpacing.sm,
@@ -132,7 +136,7 @@ class _TrackingBottomCard extends ConsumerWidget {
               color: finished ? AppColors.primaryLight : AppColors.primary,
               borderRadius: BorderRadius.circular(AppRadius.sm),
             ),
-            child: Text(
+            child: CrossfadeText(
               _progressLabel(state),
               style: TextStyle(
                 fontSize: 13,
@@ -154,7 +158,7 @@ class _TrackingBottomCard extends ConsumerWidget {
                     color: AppColors.primaryLight,
                     shape: BoxShape.circle,
                   ),
-                  child: const Icon(Icons.two_wheeler, color: AppColors.primary, size: 28),
+                  child: const Icon(AppIcons.bike, color: AppColors.primary, size: 28),
                 ),
                 const SizedBox(width: AppSpacing.md),
                 Expanded(
@@ -188,7 +192,7 @@ class _TrackingBottomCard extends ConsumerWidget {
                       else
                         Row(
                           children: [
-                            const Icon(Icons.star_rounded, size: 14, color: AppColors.warning),
+                            const Icon(AppIcons.starFilled, size: 14, color: AppColors.warning),
                             const SizedBox(width: 3),
                             Text(
                               '${formatRating(driver.rating!)} • ${driver.ratingCount} penilaian',
@@ -279,16 +283,16 @@ class _TrackingBottomCard extends ConsumerWidget {
             const SizedBox(height: AppSpacing.md),
             Row(
               children: [
-                const Icon(Icons.route, size: 16, color: AppColors.textSecondary),
+                const Icon(AppIcons.route, size: 16, color: AppColors.textSecondary),
                 const SizedBox(width: AppSpacing.xs),
-                Text(
+                CrossfadeText(
                   'Sisa ${formatDistance(progress.remainingMeters)}',
                   style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
                 ),
                 const SizedBox(width: AppSpacing.md),
-                const Icon(Icons.timer_outlined, size: 16, color: AppColors.textSecondary),
+                const Icon(AppIcons.timer, size: 16, color: AppColors.textSecondary),
                 const SizedBox(width: AppSpacing.xs),
-                Text(
+                CrossfadeText(
                   'Sampai tujuan ${formatEta(progress.etaSeconds)}',
                   style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
                 ),
@@ -324,7 +328,7 @@ class _TrackingBottomCard extends ConsumerWidget {
                   child: AppButton(
                     label: 'Hubungi',
                     variant: AppButtonVariant.outlined,
-                    icon: Icons.phone,
+                    icon: AppIcons.phone,
                     onPressed: () => _notImplemented(context),
                   ),
                 ),
@@ -332,7 +336,7 @@ class _TrackingBottomCard extends ConsumerWidget {
                 Expanded(
                   child: AppButton(
                     label: 'Chat',
-                    icon: Icons.chat,
+                    icon: AppIcons.chatBubble,
                     badgeCount: unreadChat,
                     // Halaman di atas pelacakan: peta & status tetap hidup di belakang, dan
                     // kanal order-nya sama dengan yang dipakai layar chat.

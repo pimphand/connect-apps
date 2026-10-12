@@ -206,6 +206,14 @@ void main() {
     await _tapSubmit(tester);
 
     expect(find.text('Email sudah terdaftar. Gunakan email lain.'), findsOneWidget);
+    // Pesan galat muncul lewat AnimatedSwitcher — fade, bukan tempes (§6 auth).
+    expect(
+      find.descendant(
+        of: find.byType(AnimatedSwitcher),
+        matching: find.text('Email sudah terdaftar. Gunakan email lain.'),
+      ),
+      findsOneWidget,
+    );
     // Tetap di layar daftar supaya data bisa diperbaiki.
     expect(find.text('Buat akun Connect'), findsOneWidget);
   });

@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../../../core/theme/app_icons.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -144,7 +145,7 @@ class _LocationPickerSheetState extends ConsumerState<LocationPickerSheet> {
               onSubmitted: _search,
               decoration: InputDecoration(
                 hintText: 'Cari jalan, gedung, atau tempat',
-                prefixIcon: const Icon(Icons.search),
+                prefixIcon: const Icon(AppIcons.search),
                 suffixIcon: _searching
                     ? const Padding(
                         padding: EdgeInsets.all(14),
@@ -188,7 +189,7 @@ class _LocationPickerSheetState extends ConsumerState<LocationPickerSheet> {
                         child: CircularProgressIndicator(strokeWidth: 2),
                       )
                     else
-                      const Icon(Icons.my_location, size: 18, color: AppColors.primaryDark),
+                      const Icon(AppIcons.myLocation, size: 18, color: AppColors.primaryDark),
                     const SizedBox(width: AppSpacing.md),
                     const Text(
                       'Gunakan lokasi saat ini',
@@ -227,7 +228,7 @@ class _LocationPickerSheetState extends ConsumerState<LocationPickerSheet> {
                   return ListTile(
                     contentPadding: EdgeInsets.zero,
                     leading: const Icon(
-                      Icons.place_outlined,
+                      AppIcons.locationLabel,
                       color: AppColors.textSecondary,
                     ),
                     title: Text(

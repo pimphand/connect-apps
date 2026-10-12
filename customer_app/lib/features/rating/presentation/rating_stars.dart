@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../core/theme/app_icons.dart';
 
 import '../../../core/theme/app_theme.dart';
 
@@ -31,14 +32,25 @@ class RatingStars extends StatelessWidget {
         final filled = star <= value;
 
         final icon = Icon(
-          filled ? Icons.star_rounded : Icons.star_outline_rounded,
+          filled ? AppIcons.starFilled : AppIcons.starEmpty,
           size: size,
           color: filled ? AppColors.warning : AppColors.border,
         );
 
+        // "Pop" halus saat bintang terpilih (§5.2): skala 1,15 → 1 selama
+        // `AppDuration.fast`. Keyed pada `filled` supaya animasi hanya jalan saat
+        // pilihan berubah; reduce-motion membuat durasinya nol.
         final padded = Padding(
           padding: const EdgeInsets.symmetric(horizontal: 2),
-          child: icon,
+          child: TweenAnimationBuilder<double>(
+            key: ValueKey(filled),
+            tween: Tween(begin: filled ? 1.15 : 1.0, end: 1.0),
+            duration: AppMotion.of(context, AppDuration.fast),
+            curve: AppCurve.standard,
+            builder: (context, scale, child) =>
+                Transform.scale(scale: scale, child: child),
+            child: icon,
+          ),
         );
 
         if (!interactive) {

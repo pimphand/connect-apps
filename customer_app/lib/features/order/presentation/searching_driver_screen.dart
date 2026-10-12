@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../core/theme/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -79,7 +80,7 @@ class _SearchingDriverScreenState extends ConsumerState<SearchingDriverScreen> {
                         color: Colors.white,
                       ),
                     )
-                  : const Icon(Icons.check_circle, color: Colors.white, size: 18),
+                  : const Icon(AppIcons.success, color: Colors.white, size: 18),
               onBack: () => context.go(AppRoutes.home),
             ),
           ),

@@ -38,6 +38,9 @@ class RideMap extends StatefulWidget {
     this.vehicleAnimation = const Duration(milliseconds: 1200),
     this.showVehiclePulse = false,
     this.onTap,
+    this.centerPinIcon,
+    this.centerPinColor,
+    this.onPositionChanged,
     this.onMapReady,
     this.mapController,
     this.interactive = true,
@@ -64,9 +67,33 @@ class RideMap extends StatefulWidget {
   final double vehicleBearing;
 
   /// Durasi interpolasi saat posisi motor berubah, supaya gerakannya tidak melompat.
+  ///
+  /// Hanya dipakai untuk **laporan pertama** (jarak antar laporan belum diketahui). Untuk
+  /// laporan berikutnya durasinya dihitung dari jarak waktu antar laporan (± 5 detik,
+  /// `locationReportInterval`) dan dijepit antara 400 ms dan 8 detik — supaya ikon meluncur
+  /// terus-menerus mengikuti laporan GPS, bukan 1,2 detik lalu berhenti menunggu laporan
+  /// berikutnya (gerak patah-patah). Sama persis dengan perilaku `driver_app` — lihat
+  /// `docs/customer_app_redesign.md` §5.3.
   final Duration vehicleAnimation;
   final bool showVehiclePulse;
   final void Function(LatLng point)? onTap;
+
+  /// Ikon & warna **pin tengah**: penanda titik yang sedang dipilih, dipaku di tengah
+  /// layar sementara peta bergerak di bawahnya (gaya Gojek/Grab), lihat [CenterPinMarker].
+  ///
+  /// `centerPinIcon` null = tanpa pin. Pemanggil (layar booking) memakai pin ini sebagai
+  /// satu-satunya penanda titik aktif: pengguna menggeser peta, lalu [onPositionChanged]
+  /// melaporkan pusat kamera; setelah peta berhenti ±2 detik, pemanggil menetapkan
+  /// titik dari pusat itu.
+  final IconData? centerPinIcon;
+  final Color? centerPinColor;
+
+  /// Pembaruan posisi kamera (`MapOptions.onPositionChanged`).
+  ///
+  /// `hasGesture` = true untuk gerakan pengguna (geser/pinch), false untuk penyetelan
+  /// kamera programatik — pemanggil memakainya untuk membedakan pilihan pengguna dari
+  /// kamera yang dipindah aplikasi sendiri.
+  final PositionCallback? onPositionChanged;
 
   /// Dipanggil setelah peta siap; berguna untuk menyimpan controller dari luar.
   final void Function(MapController controller)? onMapReady;
@@ -115,14 +142,27 @@ class RideMapState extends State<RideMap> with SingleTickerProviderStateMixin {
   ApiRoutePoint? _to;
   double _fromBearing = 0;
   double _toBearing = 0;
-  ApiRoutePoint? _snapshot;
+
+  /// Waktu terakhir posisi motor berubah; jaraknya menjadi durasi interpolasi berikutnya
+  /// (lihat [RideMap.vehicleAnimation]).
+  DateTime? _lastVehicleMoveAt;
+
+  /// Titik terakhir yang sudah dipakai menggerakkan kamera — mencegah penyetelan kamera
+  /// berulang tiap frame saat yang bergerak hanya arah, bukan posisi.
+  ApiRoutePoint? _lastFollowed;
+
+  /// Batas durasi interpolasi adaptif: terlalu cepat membuat gerakan tak terasa, terlalu
+  /// lambat membuat laporan baru selalu datang sebelum animasi selesai sehingga animasi terus
+  /// dimulai ulang dan ikon praktis diam di tempat.
+  static const _minVehicleAnimation = Duration(milliseconds: 400);
+  static const _maxVehicleAnimation = Duration(seconds: 8);
 
   @override
   void initState() {
     super.initState();
     _to = widget.vehicle;
-    _snapshot = widget.vehicle;
     _toBearing = widget.vehicleBearing;
+    _vehicle.addListener(_onVehicleTick);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       widget.onMapReady?.call(_controller);
@@ -147,28 +187,80 @@ class RideMapState extends State<RideMap> with SingleTickerProviderStateMixin {
     final target = widget.vehicle;
     final moved = target != null && !_samePoint(target, _to);
 
-    if (moved) {
-      // Mulai interpolasi dari posisi yang sedang tampil, bukan dari data lama.
-      _from = _snapshot ?? _to ?? target;
-      _to = target;
-      _fromBearing = _toBearing;
-      _toBearing = widget.vehicleBearing;
-      _vehicle.forward(from: 0).whenComplete(() {
-        // Posisi berikutnya bisa datang sebelum animasi ini selesai (mis. laporan
-        // terakhir sebelum driver tiba, lalu laporan "tiba" sesaat setelahnya). Animasi
-        // lama yang dibatalkan juga memanggil `whenComplete`, dan kalau ia membersihkan
-        // `_from` milik animasi yang **sedang** berjalan, ikon akan melompat ke titik
-        // baru alih-alih bergerak. Nilai < 1 berarti animasi ini sudah digantikan.
-        if (_vehicle.value < 1) return;
-
-        _snapshot = _to;
+    if (target == null) {
+      // Perjalanan selesai (atau isi peta dilepas): ikon motor terakhir harus ikut hilang.
+      // Kalau dibiarkan, `_to` masih menunjuk titik terakhir order lama dan posisi driver
+      // tampak "nyangkut" di peta. Karena tidak ada tujuan untuk diikuti, penanda posisi
+      // kembali ke [RideMap.currentLocation] — titik asli dari GPS perangkat.
+      if (_to != null) {
+        _vehicle.stop();
         _from = null;
-      });
-    } else if (target != null &&
-        widget.vehicleBearing != oldWidget.vehicleBearing) {
-      _fromBearing = _toBearing;
+        _to = null;
+        _fromBearing = 0;
+        _toBearing = 0;
+        _lastVehicleMoveAt = null;
+        _lastFollowed = null;
+      }
+    } else if (moved) {
+      // Mulai dari **posisi yang sedang tampil di layar**. Memakai tujuan animasi sebelumnya
+      // membuat ikon melompat maju, memakai titik awalnya membuat mundur — keduanya terjadi
+      // kalau laporan baru tiba sebelum animasi lama selesai.
+      final displayed = _to == null ? target : _interpolatedPoint();
+      final displayedBearing = _interpolatedBearing();
+      _from = displayed;
+      _fromBearing = displayedBearing;
+      _to = target;
       _toBearing = widget.vehicleBearing;
-      _vehicle.forward(from: 0);
+
+      // Durasi mengikuti jarak waktu antar laporan (± 5 detik) supaya gerakannya
+      // tersambung dengan laporan berikutnya. Laporan pertama memakai durasi bawaan.
+      // Reduce-motion (preferensi aksesibilitas sistem): tanpa interpolasi — langsung
+      // snap ke titik baru, tetapi kamera tetap dipindah supaya tampilan tidak tertinggal.
+      final now = DateTime.now();
+      final gap = _lastVehicleMoveAt == null
+          ? null
+          : now.difference(_lastVehicleMoveAt!);
+      _lastVehicleMoveAt = now;
+
+      if (MediaQuery.disableAnimationsOf(context)) {
+        _from = null;
+        if (widget.followVehicle) _centerOn(target);
+      } else {
+        _vehicle.duration = gap == null
+            ? widget.vehicleAnimation
+            : Duration(
+                milliseconds: gap.inMilliseconds.clamp(
+                  _minVehicleAnimation.inMilliseconds,
+                  _maxVehicleAnimation.inMilliseconds,
+                ),
+              );
+
+        _vehicle.forward(from: 0).whenComplete(() {
+          // Posisi berikutnya bisa datang sebelum animasi ini selesai (mis. laporan
+          // terakhir sebelum driver tiba, lalu laporan "tiba" sesaat setelahnya). Animasi
+          // lama yang dibatalkan juga memanggil `whenComplete`, dan kalau ia membersihkan
+          // `_from` milik animasi yang **sedang** berjalan, ikon akan melompat ke titik
+          // baru alih-alih bergerak. Nilai < 1 berarti animasi ini sudah digantikan.
+          if (_vehicle.value < 1) return;
+
+          _from = null;
+        });
+      }
+    } else if (widget.vehicleBearing != oldWidget.vehicleBearing) {
+      // Arah berubah tanpa posisi berubah (putaran di tempat / jalan berbelok): putar dari
+      // sudut yang sedang tampil, dan posisinya ikut dikunci supaya interpolasi bearing tidak
+      // dibatalkan oleh penilaian `_from == null`.
+      if (MediaQuery.disableAnimationsOf(context)) {
+        _from = null;
+        _toBearing = widget.vehicleBearing;
+      } else {
+        final displayed = _interpolatedPoint();
+        final displayedBearing = _interpolatedBearing();
+        _from = displayed;
+        _fromBearing = displayedBearing;
+        _toBearing = widget.vehicleBearing;
+        _vehicle.forward(from: 0);
+      }
     }
 
     if (!widget.autoFit) return;
@@ -177,23 +269,54 @@ class RideMapState extends State<RideMap> with SingleTickerProviderStateMixin {
     // dimatikan (leg berganti, mis. pengantaran selesai) rute baru tetap perlu dipasang.
     final followChanged = widget.followVehicle != oldWidget.followVehicle;
     if (widget.followVehicle) {
-      if (moved || followChanged) centerOnVehicle();
+      // Kamera TIDAK dipindah sekali di sini: kalau hanya dipindah saat laporan tiba,
+      // kamera melompat tiap 5 detik sementara ikon meluncur halus — dua gerakan yang
+      // saling bertabrakan. Pengikutannya berjalan tiap frame lewat [_onVehicleTick];
+      // yang dibutuhkan di sini hanya penyetelan awal saat mode ini baru dinyalakan.
+      if (followChanged && _to != null) {
+        final point = _interpolatedPoint();
+        _lastFollowed = point;
+        _centerOn(point);
+      }
       return;
     }
 
-    if (followChanged || _contentSignature(widget) != _contentSignature(oldWidget)) {
-      fitToContent();
+    if (followChanged ||
+        _contentSignature(widget) != _contentSignature(oldWidget)) {
+      if (_hasContent || widget.currentLocation != null) fitToContent();
+      return;
     }
+
+    // Posisi perangkat yang tidak diketahui (izin dicabut / GPS gagal) tidak menggerakkan
+    // kamera: mengarahkannya ke tampilan netral akan membuat peta melompat jauh dari
+    // pengguna. Titik terakhir lebih berguna daripada kota salah.
+    //
+    // Kedatangan GPS SETELAH peta dibangun harus menggerakkan kamera selama belum ada
+    // konten — kalau tidak, peta tertahan di tampilan netral (bukti:
+    // `test/map_current_location_test.dart`).
+    final locationChanged =
+        !_sameLatLng(widget.currentLocation, oldWidget.currentLocation);
+    final locationKnown = widget.currentLocation != null;
+    if (locationChanged && locationKnown && !_hasContent) fitToContent();
   }
 
   @override
   void dispose() {
+    _vehicle.removeListener(_onVehicleTick);
     _vehicle.dispose();
     super.dispose();
   }
 
   static bool _samePoint(ApiRoutePoint a, ApiRoutePoint? b) =>
       b != null && a.lat == b.lat && a.lng == b.lng;
+
+  static bool _sameLatLng(LatLng? a, LatLng? b) {
+    if (a == null || b == null) return a == b;
+    return a.latitude == b.latitude && a.longitude == b.longitude;
+  }
+
+  /// Apakah peta punya sesuatu untuk dibingkai (rute atau titik jemput/tujuan)?
+  bool get _hasContent => _contentCoordinates().isNotEmpty;
 
   static String _contentSignature(RideMap map) {
     final pickup = map.pickup;
@@ -233,20 +356,59 @@ class RideMapState extends State<RideMap> with SingleTickerProviderStateMixin {
   void centerOnVehicle() {
     final vehicle = _to;
     if (vehicle == null) return;
+    _centerOn(vehicle);
+  }
 
+  /// Pusatkan kamera ke satu titik (dipakai [centerOnVehicle] dan pengikut tiap frame).
+  void _centerOn(ApiRoutePoint point) {
     _controller.fitCamera(
       CameraFit.coordinates(
-        coordinates: [LatLng(vehicle.lat, vehicle.lng)],
+        coordinates: [LatLng(point.lat, point.lng)],
         padding: widget.fitPadding,
         maxZoom: widget.followZoom,
       ),
     );
   }
 
+  /// Pengikut kamera tiap frame animasi.
+  ///
+  /// Saat mode ikuti motor aktif, kamera bergerak **bersama** ikon dari titik lama ke titik
+  /// baru, bukan melompat ke titik baru begitu laporan tiba. Tanpa ini, ikon mulus tetapi
+  /// peta lompat-lompat tiap laporan (± 5 detik) dan gerakannya tampak patah-patah.
+  void _onVehicleTick() {
+    if (!mounted || !widget.followVehicle) return;
+    if (_to == null) return;
+
+    final point = _interpolatedPoint();
+    // Saat yang berubah hanya arah, titiknya tetap — lewati agar kamera tidak disetel ulang
+    // tiap frame animasi putaran.
+    if (point.lat == _lastFollowed?.lat && point.lng == _lastFollowed?.lng) return;
+
+    _lastFollowed = point;
+    _centerOn(point);
+  }
+
   /// Menggambar ulang kamera supaya seluruh konten (rute + titik) terlihat.
   void fitToContent({bool animate = true}) {
     final coordinates = _contentCoordinates();
     if (coordinates.isEmpty) {
+      // Tanpa konten (mis. order selesai), kamera kembali ke posisi perangkat — bukan
+      // tertahan di titik akhir perjalanan lama (lihat §5.3 butir 5).
+      final location = widget.currentLocation;
+      if (location != null) {
+        if (!animate) {
+          _controller.move(location, widget.initialZoom);
+          return;
+        }
+        _controller.fitCamera(
+          CameraFit.coordinates(
+            coordinates: [location],
+            padding: widget.fitPadding,
+            maxZoom: widget.initialZoom,
+          ),
+        );
+        return;
+      }
       if (!animate) {
         _controller.move(_center, _initialZoom);
       }
@@ -278,12 +440,13 @@ class RideMapState extends State<RideMap> with SingleTickerProviderStateMixin {
 
   @override
   Widget build(BuildContext context) {
-    return FlutterMap(
+    final map = FlutterMap(
       mapController: _controller,
       options: MapOptions(
         initialCenter: _center,
         initialZoom: _initialZoom,
         onTap: widget.onTap == null ? null : (_, point) => widget.onTap!(point),
+        onPositionChanged: widget.onPositionChanged,
         interactionOptions: InteractionOptions(
           flags: widget.interactive
               ? InteractiveFlag.all & ~InteractiveFlag.rotate
@@ -362,8 +525,27 @@ class RideMapState extends State<RideMap> with SingleTickerProviderStateMixin {
             },
           ),
 
-        const SimpleAttributionWidget(
-          source: Text('© OpenStreetMap contributors'),
+      ],
+    );
+
+    final pinIcon = widget.centerPinIcon;
+    if (pinIcon == null) return map;
+
+    // Pin diam di tengah layar: peta yang bergerak di bawahnya, bukan marker di
+    // koordinat — penanda tetap terlihat walau kamera jauh dari titik, dan pusat
+    // kameralah yang menjadi titik saat peta berhenti digeser. IgnorePointer
+    // supaya pin menangkap tepat satu layer: gestur peta tetap utuh.
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        map,
+        IgnorePointer(
+          child: Center(
+            child: CenterPinMarker(
+              icon: pinIcon,
+              color: widget.centerPinColor ?? AppColors.info,
+            ),
+          ),
         ),
       ],
     );

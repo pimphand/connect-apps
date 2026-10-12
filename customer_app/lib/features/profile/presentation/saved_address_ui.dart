@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../core/theme/app_icons.dart';
 
 import '../data/saved_address.dart';
 
@@ -7,9 +8,9 @@ import '../data/saved_address.dart';
 /// Satu tempat supaya beranda dan layar Alamat tersimpan tidak menggambar ikon yang
 /// berbeda untuk jenis yang sama.
 IconData iconForAddressKind(SavedAddressKind kind) => switch (kind) {
-  SavedAddressKind.home => Icons.home_outlined,
-  SavedAddressKind.office => Icons.business_outlined,
-  SavedAddressKind.other => Icons.place_outlined,
+  SavedAddressKind.home => AppIcons.home,
+  SavedAddressKind.office => AppIcons.business,
+  SavedAddressKind.other => AppIcons.locationLabel,
 };
 
 /// Nama baku jenis alamat — dipakai sebagai isian awal saat menyimpan alamat baru.

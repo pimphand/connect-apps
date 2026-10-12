@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../core/theme/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -108,7 +109,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
         title: const Text('Daftar akun'),
         leading: IconButton(
           tooltip: 'Kembali',
-          icon: const Icon(Icons.arrow_back),
+          icon: const Icon(AppIcons.back),
           onPressed: () => context.go(AppRoutes.login),
         ),
       ),
@@ -136,7 +137,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                   autofillHints: const [AutofillHints.name],
                   decoration: const InputDecoration(
                     labelText: 'Nama lengkap',
-                    prefixIcon: Icon(Icons.person_outline),
+                    prefixIcon: Icon(AppIcons.profile),
                   ),
                   validator: (value) {
                     final name = value?.trim() ?? '';
@@ -157,7 +158,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                   decoration: const InputDecoration(
                     labelText: 'Email',
                     hintText: 'nama@email.com',
-                    prefixIcon: Icon(Icons.alternate_email),
+                    prefixIcon: Icon(AppIcons.email),
                   ),
                   validator: (value) {
                     final email = value?.trim() ?? '';
@@ -179,7 +180,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                   decoration: const InputDecoration(
                     labelText: 'Nomor HP',
                     hintText: '081234567890',
-                    prefixIcon: Icon(Icons.phone_outlined),
+                    prefixIcon: Icon(AppIcons.phone),
                   ),
                   validator: (value) {
                     final phone = (value ?? '').replaceAll(RegExp(r'[\s\-()]'), '');
@@ -201,13 +202,13 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                   decoration: InputDecoration(
                     labelText: 'Kata sandi',
                     helperText: 'Minimal 8 karakter',
-                    prefixIcon: const Icon(Icons.lock_outline),
+                    prefixIcon: const Icon(AppIcons.lock),
                     suffixIcon: IconButton(
                       tooltip: _obscurePassword ? 'Tampilkan' : 'Sembunyikan',
                       icon: Icon(
                         _obscurePassword
-                            ? Icons.visibility_outlined
-                            : Icons.visibility_off_outlined,
+                            ? AppIcons.visibility
+                            : AppIcons.visibilityOff,
                       ),
                       onPressed: () =>
                           setState(() => _obscurePassword = !_obscurePassword),
@@ -231,7 +232,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                   onFieldSubmitted: (_) => _submit(),
                   decoration: const InputDecoration(
                     labelText: 'Ulangi kata sandi',
-                    prefixIcon: Icon(Icons.lock_reset),
+                    prefixIcon: Icon(AppIcons.resetPassword),
                   ),
                   validator: (value) {
                     if ((value ?? '').isEmpty) return 'Ulangi kata sandi dulu';
@@ -242,30 +243,48 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                   },
                 ),
 
-                if (_errorMessage != null) ...[
-                  const SizedBox(height: AppSpacing.lg),
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(AppSpacing.md),
-                    decoration: BoxDecoration(
-                      color: AppColors.error.withValues(alpha: 0.08),
-                      borderRadius: BorderRadius.circular(AppRadius.md),
-                      border: Border.all(color: AppColors.error.withValues(alpha: 0.4)),
-                    ),
-                    child: Row(
-                      children: [
-                        const Icon(Icons.error_outline, color: AppColors.error, size: 18),
-                        const SizedBox(width: AppSpacing.sm),
-                        Expanded(
-                          child: Text(
-                            _errorMessage!,
-                            style: const TextStyle(fontSize: 13, color: AppColors.error),
+                // Pesan galat muncul & hilang dengan fade — bukan tempes (§6 auth).
+                AnimatedSwitcher(
+                  duration: AppMotion.of(context, AppDuration.fast),
+                  switchInCurve: AppCurve.standard,
+                  switchOutCurve: AppCurve.exit,
+                  child: _errorMessage == null
+                      ? null
+                      : Padding(
+                          key: ValueKey(_errorMessage),
+                          padding: const EdgeInsets.only(top: AppSpacing.lg),
+                          child: Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.all(AppSpacing.md),
+                            decoration: BoxDecoration(
+                              color: AppColors.error.withValues(alpha: 0.08),
+                              borderRadius: BorderRadius.circular(AppRadius.md),
+                              border: Border.all(
+                                color: AppColors.error.withValues(alpha: 0.4),
+                              ),
+                            ),
+                            child: Row(
+                              children: [
+                                const Icon(
+                                  AppIcons.error,
+                                  color: AppColors.error,
+                                  size: 18,
+                                ),
+                                const SizedBox(width: AppSpacing.sm),
+                                Expanded(
+                                  child: Text(
+                                    _errorMessage!,
+                                    style: const TextStyle(
+                                      fontSize: 13,
+                                      color: AppColors.error,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
-                      ],
-                    ),
-                  ),
-                ],
+                ),
 
                 const SizedBox(height: AppSpacing.xl),
 

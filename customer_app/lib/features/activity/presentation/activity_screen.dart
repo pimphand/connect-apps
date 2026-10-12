@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../core/theme/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -58,7 +59,9 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen>
         ),
       ),
       body: history.when(
-        loading: () => const Center(child: CircularProgressIndicator()),
+        // Rangkaian skeleton (bukan spinner) — pengguna melihat bentuk daftar yang akan
+        // muncul, lihat docs/customer_app_redesign.md §5.2.
+        loading: () => const AppListSkeleton(),
         error: (error, _) => ErrorState(
           message: error is ApiException ? error.message : 'Gagal memuat riwayat',
           onRetry: () => ref.invalidate(orderHistoryProvider),
@@ -110,7 +113,7 @@ class _OrderList extends StatelessWidget {
           children: const [
             SizedBox(height: 120),
             EmptyState(
-              icon: Icons.receipt_long,
+              icon: AppIcons.activity,
               title: 'Belum ada aktivitas',
               message: 'Riwayat pesananmu akan muncul di sini',
             ),
@@ -126,7 +129,14 @@ class _OrderList extends StatelessWidget {
         itemCount: orders.length,
         itemBuilder: (context, index) => Padding(
           padding: const EdgeInsets.only(bottom: AppSpacing.md),
-          child: _OrderCard(order: orders[index]),
+          // Enam kartu pertama masuk berjenjang (maks 6, jeda 30 ms — §5.2);
+          // sisanya tampil langsung supaya guliran panjang tidak menunggu animasi.
+          child: index < 6
+              ? EnterIn(
+                  delay: Duration(milliseconds: 30 * index),
+                  child: _OrderCard(order: orders[index]),
+                )
+              : _OrderCard(order: orders[index]),
         ),
       ),
     );

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../core/theme/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/theme/app_theme.dart';
@@ -46,7 +47,7 @@ class SavedAddressesScreen extends ConsumerWidget {
                     const SizedBox(height: AppSpacing.sm),
                     AppButton(
                       label: 'Tambah alamat',
-                      icon: Icons.add,
+                      icon: AppIcons.add,
                       variant: AppButtonVariant.outlined,
                       onPressed: () => _add(context, ref),
                     ),
@@ -141,12 +142,12 @@ class _EmptyAddresses extends StatelessWidget {
       children: [
         const SizedBox(height: AppSpacing.xxl),
         const EmptyState(
-          icon: Icons.bookmark_border,
+          icon: AppIcons.bookmark,
           title: 'Belum ada alamat',
           message: 'Simpan rumah atau kantor supaya memesan jadi lebih cepat.',
         ),
         const SizedBox(height: AppSpacing.lg),
-        AppButton(label: 'Tambah alamat', icon: Icons.add, onPressed: onAdd),
+        AppButton(label: 'Tambah alamat', icon: AppIcons.add, onPressed: onAdd),
       ],
     );
   }
@@ -203,12 +204,12 @@ class _AddressCard extends StatelessWidget {
           IconButton(
             onPressed: onEdit,
             tooltip: 'Ubah',
-            icon: const Icon(Icons.edit_outlined, size: 20, color: AppColors.textSecondary),
+            icon: const Icon(AppIcons.edit, size: 20, color: AppColors.textSecondary),
           ),
           IconButton(
             onPressed: onDelete,
             tooltip: 'Hapus',
-            icon: const Icon(Icons.delete_outline, size: 20, color: AppColors.error),
+            icon: const Icon(AppIcons.delete, size: 20, color: AppColors.error),
           ),
         ],
       ),

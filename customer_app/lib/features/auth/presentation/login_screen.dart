@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../core/theme/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -84,7 +85,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                     color: AppColors.primaryDark,
                     borderRadius: BorderRadius.circular(AppRadius.lg),
                   ),
-                  child: const Icon(Icons.two_wheeler, color: Colors.white, size: 34),
+                  child: const Icon(AppIcons.bike, color: Colors.white, size: 34),
                 ),
                 const SizedBox(height: AppSpacing.lg),
 
@@ -105,7 +106,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                   decoration: const InputDecoration(
                     labelText: 'Email',
                     hintText: 'nama@email.com',
-                    prefixIcon: Icon(Icons.alternate_email),
+                    prefixIcon: Icon(AppIcons.email),
                   ),
                   validator: (value) {
                     final email = value?.trim() ?? '';
@@ -126,13 +127,13 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                   onFieldSubmitted: (_) => _submit(),
                   decoration: InputDecoration(
                     labelText: 'Kata sandi',
-                    prefixIcon: const Icon(Icons.lock_outline),
+                    prefixIcon: const Icon(AppIcons.lock),
                     suffixIcon: IconButton(
                       tooltip: _obscurePassword ? 'Tampilkan' : 'Sembunyikan',
                       icon: Icon(
                         _obscurePassword
-                            ? Icons.visibility_outlined
-                            : Icons.visibility_off_outlined,
+                            ? AppIcons.visibility
+                            : AppIcons.visibilityOff,
                       ),
                       onPressed: () =>
                           setState(() => _obscurePassword = !_obscurePassword),
@@ -142,33 +143,48 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                       (value ?? '').isEmpty ? 'Kata sandi wajib diisi' : null,
                 ),
 
-                if (_errorMessage != null) ...[
-                  const SizedBox(height: AppSpacing.lg),
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(AppSpacing.md),
-                    decoration: BoxDecoration(
-                      color: AppColors.error.withValues(alpha: 0.08),
-                      borderRadius: BorderRadius.circular(AppRadius.md),
-                      border: Border.all(color: AppColors.error.withValues(alpha: 0.4)),
-                    ),
-                    child: Row(
-                      children: [
-                        const Icon(Icons.error_outline, color: AppColors.error, size: 18),
-                        const SizedBox(width: AppSpacing.sm),
-                        Expanded(
-                          child: Text(
-                            _errorMessage!,
-                            style: const TextStyle(
-                              fontSize: 13,
-                              color: AppColors.error,
+                // Pesan galat muncul & hilang dengan fade — bukan tempes (§6 auth).
+                AnimatedSwitcher(
+                  duration: AppMotion.of(context, AppDuration.fast),
+                  switchInCurve: AppCurve.standard,
+                  switchOutCurve: AppCurve.exit,
+                  child: _errorMessage == null
+                      ? null
+                      : Padding(
+                          key: ValueKey(_errorMessage),
+                          padding: const EdgeInsets.only(top: AppSpacing.lg),
+                          child: Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.all(AppSpacing.md),
+                            decoration: BoxDecoration(
+                              color: AppColors.error.withValues(alpha: 0.08),
+                              borderRadius: BorderRadius.circular(AppRadius.md),
+                              border: Border.all(
+                                color: AppColors.error.withValues(alpha: 0.4),
+                              ),
+                            ),
+                            child: Row(
+                              children: [
+                                const Icon(
+                                  AppIcons.error,
+                                  color: AppColors.error,
+                                  size: 18,
+                                ),
+                                const SizedBox(width: AppSpacing.sm),
+                                Expanded(
+                                  child: Text(
+                                    _errorMessage!,
+                                    style: const TextStyle(
+                                      fontSize: 13,
+                                      color: AppColors.error,
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
                         ),
-                      ],
-                    ),
-                  ),
-                ],
+                ),
 
                 const SizedBox(height: AppSpacing.xl),
 

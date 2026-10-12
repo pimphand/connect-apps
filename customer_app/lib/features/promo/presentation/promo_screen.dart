@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../core/theme/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/models/api_models.dart';
@@ -68,10 +69,8 @@ class PromoScreen extends ConsumerWidget {
               const SizedBox(height: AppSpacing.md),
 
               vouchers.when(
-                loading: () => const Padding(
-                  padding: EdgeInsets.all(AppSpacing.xl),
-                  child: Center(child: CircularProgressIndicator()),
-                ),
+                // Voucher muat sebagai kartu skeleton, bukan spinner di tengah kosong.
+                loading: () => const AppListSkeleton(items: 3, itemHeight: 64),
                 error: (error, _) => ErrorState(
                   message: error is ApiException
                       ? error.message
@@ -80,21 +79,24 @@ class PromoScreen extends ConsumerWidget {
                 ),
                 data: (items) => items.isEmpty
                     ? const EmptyState(
-                        icon: Icons.local_offer_outlined,
+                        icon: AppIcons.promo,
                         title: 'Belum ada voucher',
                         message: 'Voucher baru akan muncul di sini',
                       )
                     : Column(
-                        children: items
-                            .map(
-                              (voucher) => Padding(
-                                padding: const EdgeInsets.only(
-                                  bottom: AppSpacing.md,
-                                ),
-                                child: _VoucherCard(voucher: voucher),
-                              ),
-                            )
-                            .toList(growable: false),
+                        children: [
+                          // Enam kartu pertama masuk berjenjang (maks 6 — §5.2).
+                          for (var i = 0; i < items.length; i++)
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: AppSpacing.md),
+                              child: i < 6
+                                  ? EnterIn(
+                                      delay: Duration(milliseconds: 30 * i),
+                                      child: _VoucherCard(voucher: items[i]),
+                                    )
+                                  : _VoucherCard(voucher: items[i]),
+                            ),
+                        ],
                       ),
               ),
 

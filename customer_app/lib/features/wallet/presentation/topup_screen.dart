@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../../../core/theme/app_icons.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -151,7 +152,8 @@ class _TopUpScreenState extends ConsumerState<TopUpScreen> with WidgetsBindingOb
         title: const Text('Isi saldo'),
         actions: [
           IconButton(
-            icon: const Icon(Icons.history),
+            // Satu varian ikon riwayat dengan baris lain (receipt_long_outlined, §6).
+            icon: const Icon(AppIcons.activity),
             tooltip: 'Riwayat saldo',
             onPressed: () => context.push(AppRoutes.topUpHistory),
           ),
@@ -177,7 +179,7 @@ class _TopUpScreenState extends ConsumerState<TopUpScreen> with WidgetsBindingOb
 
     if (!data.topUpAvailable) {
       return const EmptyState(
-        icon: Icons.credit_card_off_outlined,
+        icon: AppIcons.cardOff,
         title: 'Isi saldo belum aktif',
         message: 'Hubungi admin untuk mengisi saldo ConnectPay-mu.',
       );
@@ -241,7 +243,7 @@ class _TopUpScreenState extends ConsumerState<TopUpScreen> with WidgetsBindingOb
           controller: _custom,
           labelText: 'Nominal lain',
           hintText: '150000',
-          prefixIcon: Icons.payments_outlined,
+          prefixIcon: AppIcons.payment,
           keyboardType: TextInputType.number,
           errorText: _inputError,
           onChanged: (value) => setState(() {
@@ -276,7 +278,7 @@ class _TopUpScreenState extends ConsumerState<TopUpScreen> with WidgetsBindingOb
 
         AppButton(
           label: 'Lanjut bayar',
-          icon: Icons.open_in_new,
+          icon: AppIcons.openInNew,
           loading: state.submitting,
           onPressed: state.submitting ? null : () => _submit(wallet),
         ),
@@ -334,7 +336,7 @@ class _TopUpScreenState extends ConsumerState<TopUpScreen> with WidgetsBindingOb
         if (intent.hasPaymentPage) ...[
           AppButton(
             label: 'Buka halaman pembayaran',
-            icon: Icons.open_in_new,
+            icon: AppIcons.openInNew,
             onPressed: _openPaymentPage,
           ),
           const SizedBox(height: AppSpacing.md),
@@ -344,7 +346,7 @@ class _TopUpScreenState extends ConsumerState<TopUpScreen> with WidgetsBindingOb
           AppButton(
             label: 'Saya sudah bayar',
             variant: AppButtonVariant.outlined,
-            icon: Icons.refresh,
+            icon: AppIcons.refresh,
             loading: state.checking,
             onPressed: state.checking ? null : () => ref.read(topUpProvider.notifier).check(),
           )
@@ -380,7 +382,7 @@ class _TopUpScreenState extends ConsumerState<TopUpScreen> with WidgetsBindingOb
       padding: const EdgeInsets.all(AppSpacing.lg),
       children: [
         const SizedBox(height: AppSpacing.xl),
-        const Icon(Icons.check_circle, size: 72, color: AppColors.primary),
+        const Icon(AppIcons.success, size: 72, color: AppColors.primary),
         const SizedBox(height: AppSpacing.lg),
         const Center(child: Text('Isi saldo berhasil', style: AppTypography.screenTitle)),
         const SizedBox(height: AppSpacing.sm),
@@ -438,7 +440,7 @@ class _InlineError extends StatelessWidget {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Icon(Icons.error_outline, size: 16, color: AppColors.error),
+          const Icon(AppIcons.error, size: 16, color: AppColors.error),
           const SizedBox(width: AppSpacing.sm),
           Expanded(
             child: Text(
