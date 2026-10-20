@@ -2685,6 +2685,22 @@ docker compose down -v             # matikan + hapus state lokal
 | `AUTO_CRON` | `false` | Picu Cron Trigger (`offer-scheduler`) tiap 60 detik lewat `/cdn-cgi/local/scheduled`. Sengaja **mati** — kalau Worker produksi juga masih menjalankan cron terhadap database yang sama, scheduler bisa jalan dua kali (tawaran/notifikasi dobel). Nyalakan hanya kalau container ini pengganti deploy Worker |
 | `PORT` | `8787` | Port di dalam container |
 
+### Konfigurasi otomatis (20 Okt 2026)
+
+Sasaran: `docker compose up -d --build` dari clone bersih — tanpa `.env`, tanpa
+`openssl rand` manual, tanpa langkah tambahan.
+
+| Perubahan | Efek |
+| --- | --- |
+| `env_file: - path: .env, required: false` | `.env` opsional; compose tetap valid walau file itu tidak ada |
+| Rahasia digenerate entrypoint | `JWT_SECRET`/`WS_TOKEN_SECRET` kosong atau < 32 karakter digenerate acak (48 byte base64) saat start |
+| Volume `admin-config` → `/app/.config/secrets.env` | Rahasia hasil generate bertahan lintas recreate, jadi cookie sesi tidak mendadak mati; nilai dari `.env`/`-e` selalu menang |
+| Migrasi dengan retry (10× / 2 dtk) | Start tidak gagal hanya karena Postgres baru menerima koneksi pertama |
+| `AUTO_SEED` (bawaan `false`) | Data contoh bisa diisi otomatis saat start; tetap mati secara bawaan karena seed menghapus isi tabel |
+| Perintah passthrough (`exec "$@"`) | `docker compose run --rm admin_api bun run db:seed` menjalankan seed, bukan menyalakan server (sebelumnya perintah diabaikan) |
+| `ENV NODE_ENV=production` + `GOOGLE_CLIENT_IDS` di binding | Mode produksi untuk hasil build, dan `GOOGLE_CLIENT_IDS` dari `.env` ikut terbaca runtime |
+| Log target database disamarkan | `postgresql://***@db:5432/connect` — kredensial tidak muncul di `docker compose logs` |
+
 ### Verifikasi live (5 Okt 2026, terhadap container hasil `docker compose up`)
 
 | Pemeriksaan | Hasil |

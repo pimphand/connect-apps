@@ -9,12 +9,17 @@
 #     Hyperdrive, dan Cron Trigger semuanya jalan, persis seperti produksi di
 #     Cloudflare. `wrangler dev` sengaja tidak dipakai: lapisan ProxyWorker-nya
 #     menggantung di dalam Docker (lihat catatan di docker/entrypoint.sh).
-#   - Database: TIDAK ada di container. Postgres tetap di Supabase, diakses
-#     lewat DATABASE_URL (dan binding Hyperdrive yang diturunkan darinya).
+#   - Database: TIDAK ada di dalam image. Postgres adalah service terpisah:
+#     `docker-compose.yml` menjalankan Postgres lokal (service `db`, host port
+#     5433) dan mengarahkan DATABASE_URL ke sana; tanpa compose, DATABASE_URL
+#     boleh menunjuk Postgres eksternal seperti Supabase. Binding Hyperdrive
+#     lokal selalu diturunkan dari DATABASE_URL itu (lihat docker/entrypoint.sh).
 #
-# Rahasia TIDAK ikut ter-bake: .env dan kunci service account dikecualikan oleh
-# .dockerignore; nilainya masuk lewat environment saat runtime
-# (lihat docker/entrypoint.sh dan docker-compose.yml).
+# Konfigurasi otomatis: rahasia wajib (JWT_SECRET, WS_TOKEN_SECRET) digenerate
+# sekali oleh docker/entrypoint.sh bila tidak disediakan dan disimpan di
+# /app/.config (volume `admin-config`). .env OPSIONAL dan tidak pernah ter-bake:
+# .env serta kunci service account dikecualikan .dockerignore; nilai yang diisi
+# eksplisit masuk lewat environment saat runtime (docker-compose.yml).
 # ---------------------------------------------------------------------------
 
 FROM oven/bun:1-slim AS deps
@@ -39,6 +44,9 @@ WORKDIR /app
 # Metrik wrangler dimatikan (dipakai bila menjalankan `bun run preview` manual
 # di dalam kontainer); tanpa TTY semua berjalan non-interaktif.
 ENV WRANGLER_SEND_METRICS=false
+# Image ini selalu menjalankan hasil `astro build`, jadi mode produksi — cookie
+# sesi memakai atribut Secure sesuai NODE_ENV. Bisa ditimpa `-e NODE_ENV=...`.
+ENV NODE_ENV=production
 
 # Dependensi penuh (termasuk devDependency `miniflare`/`wrangler`) — Miniflare
 # adalah runtime yang dijalankan entrypoint.
@@ -53,12 +61,13 @@ COPY --from=build /app/dist ./dist
 COPY docker/ ./docker/
 
 # Kontainer berjalan sebagai user non-root (bun); semua yang perlu ditulis
-# (.env hasil generate, .wrangler/state untuk R2 & Durable Object lokal) ada di /app.
-# Direktori .wrangler dibuat di sini supaya Docker menyalin ownership-nya ke named
-# volume `wrangler-state` saat pertama dipasang (kalau tidak, hasilnya root:root
-# dan state tidak bisa ditulis).
+# (.env hasil generate, .wrangler/state untuk R2 & Durable Object lokal,
+# .config/secrets.env untuk rahasia hasil generate) ada di /app.
+# Direktori .wrangler dan .config dibuat di sini supaya Docker menyalin
+# ownership-nya ke named volume `wrangler-state`/`admin-config` saat pertama
+# dipasang (kalau tidak, hasilnya root:root dan isinya tidak bisa ditulis).
 RUN chmod +x docker/entrypoint.sh \
-  && mkdir -p /app/.wrangler \
+  && mkdir -p /app/.wrangler /app/.config \
   && chown -R bun:bun /app
 
 # Catatan: kalau compose memasang named volume di /app/.wrangler, Docker menyalin
@@ -70,7 +79,7 @@ USER bun
 EXPOSE 8787
 
 # Miniflare mengikat 0.0.0.0:8787 lewat entrypoint (docker/serve.mjs).
-HEALTHCHECK --interval=30s --timeout=10s --start-period=45s --retries=5 \
+HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=5 \
   CMD bun -e "fetch('http://127.0.0.1:8787/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 
 ENTRYPOINT ["./docker/entrypoint.sh"]

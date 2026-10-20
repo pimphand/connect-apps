@@ -1,27 +1,84 @@
-# Connect Admin API — container penuh kecuali database.
+# Connect Admin API — container aplikasi + Postgres lokal di dalam satu stack.
 #
 #   docker compose up -d --build
 #
-# Semua rahasia diambil dari ./.env di direktori ini (tidak di-build ke image).
-# Database tetap di Supabase: tidak ada service db di sini, semua koneksi keluar
-# lewat DATABASE_URL / binding Hyperdrive lokal.
+# Tidak perlu menyiapkan apa pun: `./.env` OPSIONAL. Kalau file itu tidak ada,
+# entrypoint tetap menyiapkan semuanya sendiri —
+#   - JWT_SECRET & WS_TOKEN_SECRET digenerate acak sekali dan disimpan di volume
+#     `admin-config` (sesi login tidak putus saat container dibuat ulang),
+#   - DATABASE_URL dan koneksi Hyperdrive lokal diisi di sini (menunjuk `db`),
+#   - migrasi drizzle dijalankan otomatis sebelum server mulai.
+# Salin .env.example ke .env hanya kalau ingin menimpa nilai bawaan (Midtrans,
+# FCM, CORS, dsb.); nilai di .env menang atas nilai hasil generate.
+#
+# Postgres lokal (`db`) terbit di HOST port 5433, bukan 5432, supaya tidak bentrok
+# dengan Postgres yang mungkin sudah jalan di mesin host. admin_api terhubung ke
+# service itu (hostname `db`, port 5432 di jaringan compose) lewat DATABASE_URL
+# yang diisi di blok `environment` di bawah — nilai DATABASE_URL dari ./.env
+# (Supabase/Neon) DITIMPA selama dua baris itu ada. Untuk kembali memakai
+# database eksternal: hapus/comment kedua baris tersebut, lalu
+# `docker compose up -d --no-deps admin_api`.
 name: connect-admin
 
 services:
+  db:
+    image: postgres:17-alpine
+    init: true
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-connect}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-connect}
+      POSTGRES_DB: ${POSTGRES_DB:-connect}
+      # UTF8 + locale C: sama dengan Postgres terkelola, jadi perilaku urutan/teks
+      # di lokal tidak berbeda dari produksi.
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=C"
+    ports:
+      # Kredensial & database mengikuti POSTGRES_* di atas. Dipakai juga oleh
+      # tooling di host (psql, TablePlus, `bun run db:studio`): connect ke
+      # localhost:5433 dengan user/password/db yang sama.
+      - "${DB_PORT:-5433}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      # $$ = tanda $ literal untuk shell di dalam container (bukan interpolasi compose).
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U $${POSTGRES_USER:-connect} -d $${POSTGRES_DB:-connect}",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    restart: unless-stopped
+
   admin_api:
     build:
       context: .
       dockerfile: Dockerfile
     image: connect-admin:latest
     init: true
+    # Migrasi drizzle (AUTO_MIGRATE) baru jalan setelah Postgres menerima koneksi.
+    depends_on:
+      db:
+        condition: service_healthy
     ports:
       # Ubah lewat HOST_PORT di .env / shell, mis. HOST_PORT=8080.
       - "${HOST_PORT:-8787}:8787"
     env_file:
-      - .env
+      # Opsional: clone bersih tanpa .env tetap bisa `docker compose up`.
+      - path: .env
+        required: false
     environment:
-      # Migrasi drizzle dijalankan otomatis sebelum server mulai (ke Supabase).
+      # Satu-satunya sumber kebenaran koneksi: Postgres milik compose ini.
+      # Hyperdrive lokal diturunkan dari nilai yang sama, jadi runtime worker
+      # (src/db/client.ts) dan drizzle-kit menunjuk database yang sama.
+      DATABASE_URL: &database_url "postgresql://${POSTGRES_USER:-connect}:${POSTGRES_PASSWORD:-connect}@db:5432/${POSTGRES_DB:-connect}"
+      CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE: *database_url
+      # Migrasi drizzle dijalankan otomatis sebelum server mulai.
       AUTO_MIGRATE: "${AUTO_MIGRATE:-true}"
+      # Seed data contoh sekali setelah migrasi (menghapus isi tabel — hanya
+      # untuk database dev). Bawaan mati.
+      AUTO_SEED: "${AUTO_SEED:-false}"
       # Cron lokal wrangler: matikan selama Worker produksi masih menjalankan
       # cron yang sama terhadap database yang sama (risiko tawaran/notice dobel).
       AUTO_CRON: "${AUTO_CRON:-false}"
@@ -37,10 +94,15 @@ services:
       interval: 30s
       timeout: 10s
       retries: 5
-      start_period: 45s
+      start_period: 60s
     volumes:
       # State lokal wrangler: objek R2 (gambar chat) + SQLite Durable Object.
       - wrangler-state:/app/.wrangler
+      # Rahasia hasil generate (JWT_SECRET, WS_TOKEN_SECRET) — bertahan lintas
+      # `docker compose down` / recreate, supaya cookie sesi tidak mendadak mati.
+      - admin-config:/app/.config
 
 volumes:
+  pgdata:
   wrangler-state:
+  admin-config:

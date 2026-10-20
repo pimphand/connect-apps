@@ -24,9 +24,10 @@ const HOST = process.env.HOST ?? '0.0.0.0';
 const PORT = Number(process.env.PORT ?? 8787);
 
 // Rahasia & konfigurasi aplikasi diambil dari environment container
-// (compose: env_file ./.env, atau `docker run -e ...`). Daftar ini disama-kan
-// dengan ENV_KEYS di docker/entrypoint.sh. nodejs_compat mengisi process.env
-// worker dari bindings, jadi src/env.ts membacanya tanpa perubahan.
+// (compose: env_file ./.env yang opsional, rahasia hasil generate entrypoint,
+// atau `docker run -e ...`). Daftar ini disama-kan dengan ENV_KEYS di
+// docker/entrypoint.sh. nodejs_compat mengisi process.env worker dari bindings,
+// jadi src/env.ts membacanya tanpa perubahan.
 const BINDING_KEYS = [
   'NODE_ENV',
   'DATABASE_URL',
@@ -47,6 +48,7 @@ const BINDING_KEYS = [
   'MIDTRANS_IS_PRODUCTION',
   'FCM_SERVICE_ACCOUNT',
   'FCM_PROJECT_ID',
+  'GOOGLE_CLIENT_IDS',
 ];
 
 const cfg = JSON.parse(readFileSync(CONFIG_PATH, 'utf8'));
