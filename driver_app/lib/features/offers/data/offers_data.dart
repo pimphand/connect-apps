@@ -10,6 +10,7 @@ import '../../../core/realtime/ws_realtime_service.dart';
 import '../../../core/repositories/driver_repository.dart';
 import '../../active_order/data/active_order_data.dart';
 import '../../auth/data/auth_controller.dart';
+import '../../driver/data/driver_data.dart';
 
 /// Daftar tawaran order yang sedang tampil untuk driver.
 class OffersState {
@@ -135,6 +136,7 @@ class OffersController extends StateNotifier<OffersState> {
     required this.realtime,
     required this.onAccepted,
     required this.onForcedOffline,
+    required this.ensureFreshPosition,
   }) : _enabled = true,
        super(const OffersState());
 
@@ -145,12 +147,18 @@ class OffersController extends StateNotifier<OffersState> {
       realtime = null,
       onAccepted = null,
       onForcedOffline = null,
+      ensureFreshPosition = null,
       _enabled = false,
       super(const OffersState());
 
   final DriverRepository? repository;
   final RealtimeService? realtime;
   final void Function(String orderId)? onAccepted;
+
+  /// Mengirim satu laporan posisi sebelum aksi yang bergantung padanya dikirim; `force`
+  /// memaksa laporan baru walau laporan terakhir masih terlihat segar. (Pelapor lokasi yang
+  /// memegang kebijakannya — lihat `DriverLocationReporter.ensureFresh`.)
+  final Future<void> Function({bool force})? ensureFreshPosition;
 
   /// Dipanggil saat server mematikan Online sendiri (saldo di bawah batas): profil lokal
   /// harus ikut menjadi Offline, kalau tidak sakelar di beranda tetap menunjukkan Online
@@ -232,35 +240,58 @@ class OffersController extends StateNotifier<OffersState> {
   }
 
   /// Mengambil satu tawaran. `true` = server menerimanya dan order menjadi milik driver.
+  ///
+  /// Posisi dipastikan segar **sebelum** permintaan dikirim: server menilai jarak driver ke
+  /// titik jemput dari posisi yang tersimpan, dan posisi itu hanya diperbarui saat driver
+  /// bergerak. Kalau server tetap menolak karena posisi, satu laporan baru dikirim dan ACC
+  /// diulang sekali — driver tidak disuruh "menunggu sebentar" untuk hal yang aplikasinya
+  /// sendiri bisa selesaikan.
   Future<bool> accept(DriverOffer offer) async {
     if (!_enabled || state.acceptingOrderId != null) return false;
 
     state = state.copyWith(acceptingOrderId: offer.id, clearError: true, clearNotice: true);
 
-    try {
-      final order = await repository!.acceptOrder(offer.id);
-      if (!mounted) return false;
+    // Gratis kalau laporan terakhir masih segar (driver sedang bergerak).
+    await ensureFreshPosition?.call(force: false);
 
-      state = state.copyWith(offers: _without(offer.id), clearAccepting: true);
-      _scheduleExpiry();
-      onAccepted?.call(order.id);
-      return true;
-    } on ApiException catch (error) {
-      if (!mounted) return false;
+    for (var attempt = 0; ; attempt++) {
+      try {
+        final order = await repository!.acceptOrder(offer.id);
+        if (!mounted) return false;
 
-      // Tawaran yang sudah tidak bisa diambil harus **hilang** dari daftar, bukan sekadar
-      // memunculkan pesan: kalau tidak, driver akan menekan tombol yang sama berulang kali
-      // dan menganggap aplikasinya rusak.
-      final outcome = offerAcceptOutcome(error.code);
+        state = state.copyWith(offers: _without(offer.id), clearAccepting: true);
+        _scheduleExpiry();
+        onAccepted?.call(order.id);
+        return true;
+      } on ApiException catch (error) {
+        if (!mounted) return false;
 
-      state = state.copyWith(
-        offers: outcome.gone ? _without(offer.id) : state.offers,
-        clearAccepting: true,
-        notice: outcome.notice,
-        errorMessage: outcome.gone ? null : error.message,
-      );
-      _scheduleExpiry();
-      return false;
+        // `DRIVER_POSITION_STALE`/`UNKNOWN` bukan penolakan atas ordernya, hanya posisi yang
+        // belum layak: satu laporan posisi **paksa** (yang terakhir bisa saja tidak pernah
+        // sampai) lalu percobaan terakhir. Sekali saja, supaya jaringan yang benar-benar
+        // bermasalah tetap berakhir dengan pesan, bukan tombol yang berputar terus.
+        final outcome = offerAcceptOutcome(error.code);
+        if (attempt == 0 && outcome.retryWithFreshPosition) {
+          await ensureFreshPosition?.call(force: true);
+          continue;
+        }
+
+        // Tawaran yang sudah tidak bisa diambil harus **hilang** dari daftar, bukan sekadar
+        // memunculkan pesan: kalau tidak, driver akan menekan tombol yang sama berulang kali
+        // dan menganggap aplikasinya rusak.
+        //
+        // Kalau alasannya sudah dijelaskan lewat `notice`, `errorMessage` tidak diisi: pesan
+        // yang sama tidak perlu tampil dua kali, dan galat merah yang tertinggal di state akan
+        // muncul sendiri begitu daftar tawarannya kebetulan kosong.
+        state = state.copyWith(
+          offers: outcome.gone ? _without(offer.id) : state.offers,
+          clearAccepting: true,
+          notice: outcome.notice,
+          errorMessage: outcome.gone || outcome.notice != null ? null : error.message,
+        );
+        _scheduleExpiry();
+        return false;
+      }
     }
   }
 
@@ -359,11 +390,20 @@ class OffersController extends StateNotifier<OffersState> {
 /// daftar, dan pesan apa yang ditampilkan. Dipisah sebagai fungsi murni supaya pemetaannya bisa
 /// diuji tanpa jaringan (dan supaya kode galat baru tidak diam-diam jatuh ke perilaku lama).
 class OfferAcceptOutcome {
-  const OfferAcceptOutcome({required this.gone, this.notice});
+  const OfferAcceptOutcome({
+    required this.gone,
+    this.notice,
+    this.retryWithFreshPosition = false,
+  });
 
   /// `true` bila kartu tidak boleh lagi ditawarkan (sudah diambil, status berubah, di luar
   /// jangkauan, atau sudah tidak ada).
   final bool gone;
+
+  /// `true` bila penolakannya soal **posisi** driver, bukan soal ordernya: mengirim satu
+  /// laporan posisi baru lalu mencoba sekali lagi adalah tindakan yang benar, dan itulah yang
+  /// dilakukan [OffersController.accept] sebelum menampilkan pesan apa pun.
+  final bool retryWithFreshPosition;
 
   final String? notice;
 }
@@ -393,8 +433,9 @@ OfferAcceptOutcome offerDeclineOutcome(String? code) {
 /// `ORDER_OUT_OF_RANGE` sengaja **hilang** seperti `ORDER_TAKEN`: server menolaknya karena jarak,
 /// dan menekan ulang tombol yang sama tidak akan pernah berhasil.
 /// Sebaliknya `DRIVER_POSITION_UNKNOWN`/`STALE` **tidak** menghilangkan kartu — ordernya masih
-/// dalam jangkauan, hanya posisi driver yang belum layak; setelah lokasi terkirim, tombolnya
-/// bekerja lagi.
+/// dalam jangkauan, hanya posisi driver yang belum layak. Keduanya juga ditandai
+/// `retryWithFreshPosition`: dari sisi driver, "posisiku belum layak" adalah sesuatu yang bisa
+/// diperbaiki **sekarang** (baca GPS sekali, kirim), bukan sesuatu yang harus ditunggu.
 OfferAcceptOutcome offerAcceptOutcome(String? code) {
   switch (code) {
     case 'ORDER_TAKEN':
@@ -422,12 +463,17 @@ OfferAcceptOutcome offerAcceptOutcome(String? code) {
     case 'DRIVER_POSITION_UNKNOWN':
       return const OfferAcceptOutcome(
         gone: false,
+        retryWithFreshPosition: true,
         notice: 'Posisi kamu belum diketahui. Aktifkan lokasi lalu coba lagi.',
       );
     case 'DRIVER_POSITION_STALE':
+      // Pesannya **tidak** lagi menyuruh "tunggu sebentar": menunggu tidak memperbarui
+      // posisi apa pun, dan aplikasi sudah mengirim laporan baru sebelum pesan ini muncul.
+      // Yang tersisa sebagai penyebab adalah GPS/izin lokasi yang memang tidak memberi bacaan.
       return const OfferAcceptOutcome(
         gone: false,
-        notice: 'Posisi kamu sudah lama tidak diperbarui. Tunggu sebentar lalu coba lagi.',
+        retryWithFreshPosition: true,
+        notice: 'Posisi kamu belum bisa dipakai. Pastikan GPS menyala, lalu coba lagi.',
       );
     default:
       return const OfferAcceptOutcome(gone: false);
@@ -448,6 +494,11 @@ final offersProvider = StateNotifierProvider.autoDispose.family<OffersController
       realtime: ref.watch(driverOffersRealtimeProvider),
       onAccepted: (orderId) => ref.read(activeOrderIdProvider.notifier).set(orderId),
       onForcedOffline: () => ref.read(authControllerProvider.notifier).markOffline(),
+      // Pelapor lokasi yang sudah hidup di beranda (siklus hidupnya dijaga
+      // `shouldReportLocationProvider`). Kebijakan "kapan sebuah laporan dianggap segar"
+      // tinggal di satu tempat: `DriverLocationReporter.ensureFresh`.
+      ensureFreshPosition: ({bool force = false}) =>
+          ref.read(driverLocationReporterProvider).ensureFresh(force: force),
     );
 
     // Ketukan notifikasi tawaran memicu snapshot diambil ulang (`docs/phase2_notifikasi.md`

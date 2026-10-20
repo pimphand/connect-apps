@@ -112,6 +112,14 @@ final shouldReportLocationProvider = Provider<bool>((ref) {
 ///   hanya menyimpan posisi terakhir, jadi antrean panjang justru mengirim posisi basi.
 /// * **Throttle waktu** — dinilai dari jam perangkat, bukan "setiap perubahan koordinat",
 ///   supaya berhenti di lampu merah tidak mengirim puluhan titik per menit.
+///
+/// Yang tidak bisa dijaga keduanya: stream GPS memakai `distanceFilter`
+/// ([AppConfig.locationMinDistanceMeters]), sehingga driver yang **diam** tidak menerima satu
+/// pun pembacaan dan berhenti melapor. Server menyimpan kapan posisi terakhir dilihat
+/// (`lastSeenAt`) dan menolak aksi yang bergantung padanya setelah 5 menit — persis
+/// "Posisi kamu sudah lama tidak diperbarui" yang muncul saat ACC order berikutnya. Karena itu
+/// pelapor juga bisa dimintai laporan **tepat waktu** lewat [ensureFresh], dan itu hanya terjadi
+/// kalau ada aksi yang memang membutuhkannya — bukan timer yang berdetak sendiri.
 class DriverLocationReporter {
   DriverLocationReporter(this._repository, this._location);
 
@@ -119,8 +127,18 @@ class DriverLocationReporter {
   final LocationService _location;
 
   StreamSubscription<Position>? _subscription;
-  DateTime? _lastSentAt;
-  bool _sending = false;
+
+  /// Laporan yang sedang berjalan: single-flight **dan** janji "posisi sedang dikirim
+  /// sekarang" untuk pemanggil [ensureFresh] — laporan yang sedang berjalan tidak perlu
+  /// ditambah laporan kedua untuk posisi yang sama.
+  Future<void>? _inFlight;
+
+  /// Kapan laporan terakhir **mulai** dikirim — penjaga throttle.
+  DateTime? _lastAttemptAt;
+
+  /// Kapan laporan terakhir **berhasil** sampai ke server; `null` = belum pernah.
+  DateTime? _lastReportedAt;
+
   bool _running = false;
 
   bool get isRunning => _running;
@@ -144,24 +162,86 @@ class DriverLocationReporter {
     _subscription = null;
   }
 
+  /// Memastikan server punya laporan posisi yang layak dipakai aksi yang bergantung padanya.
+  ///
+  /// Kalau laporan terakhir masih lebih baru dari [AppConfig.locationFreshForAction],
+  /// tidak ada yang dikerjakan: pada driver yang bergerak, stream GPS sudah melapor tiap ±5
+  /// detik sehingga pemanggilnya tidak membayar apa-apa. Kalau sudah lewat — driver diam,
+  /// aplikasi baru dibuka lagi dari latar belakang — satu posisi dibaca sekali lalu dikirim.
+  ///
+  /// [force] dipakai setelah server **tetap** menolak karena posisi: laporan terakhir bisa
+  /// saja tidak pernah sampai (jaringan putus di tengah), jadi "menurut klien masih segar"
+  /// bukan alasan untuk tidak mengirim ulang.
+  Future<void> ensureFresh({bool force = false}) async {
+    final last = _lastReportedAt;
+    final fresh =
+        last != null &&
+        DateTime.now().difference(last) < AppConfig.locationFreshForAction;
+
+    if (!force && fresh) return;
+
+    await _sendCurrentPosition();
+  }
+
   void _onPosition(Position position) {
     final now = DateTime.now();
-    final last = _lastSentAt;
+    final last = _lastAttemptAt;
 
     if (last != null && now.difference(last) < AppConfig.locationReportInterval) return;
-    if (_sending) return;
+    if (_inFlight != null) return;
 
-    _lastSentAt = now;
-    _sending = true;
+    _lastAttemptAt = now;
 
     // Satu laporan terbaru; yang gagal tidak diulang berkala — laporan 5 detik berikutnya
     // sudah membawa posisi yang lebih benar.
     unawaited(
-      _repository
-          .reportLocation(lat: position.latitude, lng: position.longitude)
-          .catchError((Object _) {})
-          .whenComplete(() => _sending = false),
+      _deliver(
+        _repository.reportLocation(lat: position.latitude, lng: position.longitude),
+      ),
     );
+  }
+
+  /// Membaca posisi perangkat sekali sekarang lalu mengirimkannya — jalur untuk keadaan yang
+  /// tidak bisa ditunggu stream GPS ([ensureFresh]).
+  ///
+  /// Yang dikirim adalah posisi **saat ini**, bukan posisi pembacaan terakhir yang tersimpan:
+  /// mengirim ulang titik lama dengan cap waktu baru akan membuat server yakin posisi basi itu
+  /// benar, dan jarak yang dinilainya menjadi salah.
+  Future<void> _sendCurrentPosition() {
+    final running = _inFlight;
+    if (running != null) return running;
+
+    // Waktu percobaan dicatat lebih dulu supaya pembacaan yang lambat tidak memicu pembacaan
+    // kedua saat laporan stream berikutnya tiba.
+    _lastAttemptAt = DateTime.now();
+
+    return _deliver(() async {
+      final point = await _location.getCurrentLocation();
+      await _repository.reportLocation(lat: point.latitude, lng: point.longitude);
+    }());
+  }
+
+  /// Menjalankan satu pengiriman sebagai single-flight dan mencatat waktunya saat **berhasil**.
+  ///
+  /// Kegagalan tidak pernah dilempar ke pemanggil: izin dicabut, GPS mati, dan jaringan putus
+  /// semuanya berakhir sebagai "tidak ada laporan" — tombol Online dan tawaran berikutnya yang
+  /// akan memberi tahu pengguna, bukan lapisan ini.
+  Future<void> _deliver(Future<void> send) {
+    final guarded = send.then(
+      (_) {
+        _lastReportedAt = DateTime.now();
+      },
+      onError: (Object _) {},
+    );
+
+    _inFlight = guarded;
+    unawaited(
+      guarded.whenComplete(() {
+        if (identical(_inFlight, guarded)) _inFlight = null;
+      }),
+    );
+
+    return guarded;
   }
 }
 

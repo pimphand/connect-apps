@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:permission_handler/permission_handler.dart' as perm;
 
+import '../../app/config/app_config.dart';
 import '../../core/models/models.dart';
 import '../maps/map_service.dart';
 import '../maps/map_types.dart';
@@ -85,12 +86,17 @@ class LocationService {
   /// Stream posisi perangkat untuk pelaporan berkala driver.
   ///
   /// Dipisah dari [getCurrentLocation] supaya pengujian bisa menggantinya tanpa GPS:
-  /// `distanceFilter` 10 m menahan stream agar tidak mengirim titik yang praktis sama,
-  /// sementara throttle waktunya diatur pemanggil (§12 dokumen driver).
+  /// `distanceFilter` ([AppConfig.locationMinDistanceMeters]) menahan stream agar tidak
+  /// mengirim titik yang praktis sama, sementara throttle waktunya diatur pemanggil (§12
+  /// dokumen driver).
+  ///
+  /// Angka yang sama juga berarti perangkat **tidak** memberi pembacaan selama driver diam;
+  /// pelapor lokasi menutup itu lewat satu pembacaan tepat waktu sebelum aksi yang
+  /// membutuhkan posisi segar (`DriverLocationReporter.ensureFresh`).
   Stream<Position> positionStream() => Geolocator.getPositionStream(
     locationSettings: const LocationSettings(
       accuracy: LocationAccuracy.high,
-      distanceFilter: 10,
+      distanceFilter: AppConfig.locationMinDistanceMeters,
     ),
   );
 

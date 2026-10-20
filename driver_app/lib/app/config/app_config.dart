@@ -80,7 +80,28 @@ class AppConfig {
   static const Duration locationReportInterval = Duration(seconds: 5);
 
   /// Jarak minimum sebelum satu posisi baru dianggap perlu dikirim.
-  static const double locationMinDistanceMeters = 10;
+  ///
+  /// Nilai ini juga menjadi `distanceFilter` stream GPS (`LocationService.positionStream`, yang
+  /// bertipe `int`): perangkat **tidak** memberi pembacaan saat diam, sebesar apa pun jarak ini.
+  /// Akibatnya driver yang lama tidak bergerak juga berhenti melapor — lihat
+  /// [locationFreshForAction] untuk penanganannya.
+  static const int locationMinDistanceMeters = 10;
+
+  /// Usia maksimum laporan posisi terakhir yang masih dianggap layak untuk aksi yang
+  /// **memerlukan** posisi segar dari server.
+  ///
+  /// Saat ini hanya satu aksi seperti itu: menerima order. Server menilai jarak driver ke
+  /// titik jemput dari posisi yang **tersimpan** (`checkOfferRadius` di
+  /// `admin_api/src/lib/offer-radius.ts`) dan menolaknya dengan `DRIVER_POSITION_STALE` begitu
+  /// laporan terakhir lebih tua dari 5 menit — keadaan yang mudah terjadi justru setelah
+  /// sebuah order diselesaikan, karena driver berhenti bergerak sementara stream GPS hanya
+  /// melapor saat ada gerakan.
+  ///
+  /// Ambangnya dibuat beberapa kali [locationReportInterval], bukan mendekati batas server:
+  /// yang dipakai ACC harus posisi **saat ini** (jaraknya dipakai untuk memutuskan boleh
+  /// tidaknya order diambil), dan saat driver bergerak stream sudah melapor tiap ±5 detik
+  /// sehingga pemeriksaan ini gratis.
+  static const Duration locationFreshForAction = Duration(seconds: 15);
 
   static bool get isRelease => kReleaseMode;
 }
