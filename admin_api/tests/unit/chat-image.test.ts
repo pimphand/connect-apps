@@ -22,8 +22,9 @@ const SENDER_ID = 'c41b8e70-2f6d-4c39-8a15-6b0e93d7f204';
  * Batas-batas unggahan gambar chat yang diputuskan **server**, bukan klien.
  *
  * Yang diuji lebih dulu adalah penolakannya: berkas yang bukan gambar, dan gambar yang
- * dimensinya tidak masuk akal. Keduanya harus ditolak **sebelum** menyentuh R2 — dan itulah
- * sebabnya uji ini bisa berjalan tanpa binding Cloudflare sama sekali.
+ * dimensinya tidak masuk akal — keduanya harus ditolak **sebelum** apa pun ditulis ke disk.
+ * Karena penyimpanannya kini disk lokal (bukan R2 milik platform), jalur simpan yang sah
+ * ikut diuji: berkas ditulis, dibaca kembali, lalu dihapus.
  */
 describe('storeChatImage', () => {
   it('menolak byte yang bukan gambar yang didukung', async () => {
@@ -42,24 +43,30 @@ describe('storeChatImage', () => {
   });
 
   it('menerima gambar tepat di batas dimensi', async () => {
-    // Gambar sah, jadi kelanjutannya butuh R2 — yang tidak ada di lingkungan unit test.
-    // Justru itu yang diperiksa: kegagalannya soal penyimpanan, bukan soal validasi.
-    await expect(
-      storeChatImage({
-        orderId: ORDER_ID,
-        bytes: webpLossy(CHAT_IMAGE_MAX_DIMENSION, CHAT_IMAGE_MAX_DIMENSION),
-      }),
-    ).rejects.toMatchObject({ code: 'IMAGE_STORAGE_UNAVAILABLE', status: 503 });
+    const stored = await storeChatImage({
+      orderId: ORDER_ID,
+      bytes: webpLossy(CHAT_IMAGE_MAX_DIMENSION, CHAT_IMAGE_MAX_DIMENSION),
+    });
+
+    expect(stored.width).toBe(CHAT_IMAGE_MAX_DIMENSION);
+    await discardChatImage(stored.key);
   });
 
-  it('tanpa binding R2, gambar yang sah pun tetap ditolak sebagai masalah penyimpanan', async () => {
-    await expect(
-      storeChatImage({ orderId: ORDER_ID, bytes: png(320, 240) }),
-    ).rejects.toMatchObject({ code: 'IMAGE_STORAGE_UNAVAILABLE' });
+  it('menulis berkas ke penyimpanan lalu membacanya kembali', async () => {
+    const stored = await storeChatImage({ orderId: ORDER_ID, bytes: png(320, 240) });
+
+    expect(stored.key.startsWith(`chat/${ORDER_ID}/`)).toBe(true);
+    expect(stored.bytes).toBeGreaterThan(0);
+
+    const object = await readChatImage(stored.key);
+    expect(object?.size).toBe(stored.bytes);
+
+    await discardChatImage(stored.key);
+    expect(await readChatImage(stored.key)).toBeNull();
   });
 });
 
-describe('tanpa binding R2', () => {
+describe('objek yang hilang', () => {
   it('membaca gambar mengembalikan null, bukan melempar', async () => {
     expect(await readChatImage(`chat/${ORDER_ID}/apa-saja.webp`)).toBeNull();
   });
@@ -87,9 +94,7 @@ describe('URL gambar', () => {
   it('lingkungan uji memang tidak punya alamat publik', () => {
     // Menjaga asumsi di atas: kalau variabelnya suatu saat ikut keisi di test env,
     // uji-uji lain di berkas ini akan berbohong tanpa ketahuan.
-    expect(chatImageUrl(target)).toBe(
-      `/api/v1/orders/${ORDER_ID}/messages/${MESSAGE_ID}/image`,
-    );
+    expect(chatImageUrl(target)).toBe(`/api/v1/orders/${ORDER_ID}/messages/${MESSAGE_ID}/image`);
   });
 });
 

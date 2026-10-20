@@ -1,3 +1,5 @@
+import { env } from '@/env';
+import { logger } from '@/lib/logging';
 import {
   STAFF_REQUESTS_CHANNEL_KEY,
   driverOffersChannelKey,
@@ -6,59 +8,65 @@ import {
   type OrderChannelEvent,
 } from '@/types/realtime';
 
-import { logger } from '@/lib/logging';
-
-/** Stub Durable Object yang dipakai dari worker (RPC). */
-export interface OrderChannelStub {
-  fetch(request: Request): Promise<Response>;
-  broadcast(event: ChannelEvent): Promise<number>;
-  stats(): Promise<{ sockets: number; roles: string[] }>;
-  /** Menyetel alarm pengingat gelombang tawaran order ini pada `atMs` (epoch milidetik). */
-  scheduleOfferDeadline(atMs: number): Promise<void>;
-  /** Membatalkan alarm tawaran (order sudah diambil/dibatalkan). */
-  clearOfferDeadline(): Promise<void>;
-}
-
-/** Bentuk minimal binding DO — cukup untuk `idFromName` + `get`. */
-export interface OrderChannelNamespace {
-  idFromName(name: string): DurableObjectId;
-  get(id: DurableObjectId): OrderChannelStub;
-}
-
-let cached: OrderChannelNamespace | null | undefined;
-
 /**
- * Binding DO diambil **dinamis**: modul ini ikut dirantai oleh kode yang juga
- * dipakai di luar Worker (skrip `db:seed` memanggil `transitionOrder`, dan unit
- * test) — di runtime Node `cloudflare:workers` tidak ada, jadi import statis akan
- * mematahkan skrip. Kalau binding tidak tersedia, event cukup dilewati.
- */
-async function channelNamespace(): Promise<OrderChannelNamespace | null> {
-  if (cached !== undefined) return cached;
-
-  try {
-    const { env } = await import('cloudflare:workers');
-    cached = (env as { ORDER_CHANNEL?: OrderChannelNamespace }).ORDER_CHANNEL ?? null;
-  } catch {
-    cached = null;
-  }
-
-  return cached;
-}
-
-/**
- * Menyiarkan event ke semua klien WebSocket satu kanal.
+ * Penyiar event realtime.
  *
- * Selalu best-effort: request inti (simpan lokasi, ubah status order) tidak boleh
- * gagal hanya karena kanal realtime bermasalah — kegagalan cukup dicatat di log.
- * Karena itu fungsi ini tidak melempar.
+ * Koneksi WebSocket kini dipegang **gateway Go** (`ws_gateway/`, container terpisah).
+ * Node tidak menyimpan socket apa pun; setiap siaran dikirim lewat HTTP internal
+ * (`POST {WS_GATEWAY_URL}/internal/publish`, header `x-internal-token`) dan gateway
+ * yang menyebarkannya ke klien kanal tersebut.
+ *
+ * Semua fungsi di sini **best-effort**: request inti (simpan lokasi, ubah status order)
+ * tidak boleh gagal hanya karena kanal realtime bermasalah. Bila `WS_GATEWAY_URL` kosong
+ * (mis. `astro dev`), siaran dilewati tanpa error.
  */
+
+/** Batas waktu satu panggilan ke gateway — cukup longgar untuk jaringan compose, tidak menahan request. */
+const GATEWAY_TIMEOUT_MS = 3_000;
+
+/** Batas `setTimeout`: nilai lebih besar dari 2^31-1 ms dianggap 1 ms oleh Node. */
+const MAX_TIMEOUT_MS = 2_147_483_647;
+
+/** Alarm tawaran per order — pengganti `alarm()` Durable Object. */
+const offerDeadlines = new Map<string, NodeJS.Timeout>();
+
+interface Gateway {
+  url: string;
+  token: string;
+}
+
+/** Konfigurasi gateway, atau `null` kalau realtime tidak dikonfigurasi di proses ini. */
+function gateway(): Gateway | null {
+  const url = env.WS_GATEWAY_URL?.trim();
+  const token = env.WS_INTERNAL_TOKEN?.trim();
+  if (!url || !token) return null;
+
+  return { url: url.replace(/\/+$/, ''), token };
+}
+
+/** Menyiarkan event ke semua klien WebSocket satu kanal. */
 export async function publishToChannel(channelKey: string, event: ChannelEvent): Promise<void> {
-  const namespace = await channelNamespace();
-  if (!namespace) return;
+  const config = gateway();
+  if (!config) return;
 
   try {
-    await namespace.get(namespace.idFromName(channelKey)).broadcast(event);
+    const response = await fetch(`${config.url}/internal/publish`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-internal-token': config.token,
+      },
+      body: JSON.stringify({ channel_key: channelKey, event }),
+      signal: AbortSignal.timeout(GATEWAY_TIMEOUT_MS),
+    });
+
+    if (!response.ok) {
+      logger.warn('realtime_publish_rejected', {
+        channel_key: channelKey,
+        type: event.type,
+        status: response.status,
+      });
+    }
   } catch (error) {
     logger.warn('realtime_publish_failed', {
       channel_key: channelKey,
@@ -95,55 +103,80 @@ export async function publishDriverOffersEvent(
 }
 
 /**
- * Menyetel alarm DO order supaya gelombang tawaran berikutnya dijalankan tepat saat jendela
- * sekarang habis (mis. 15 detik). Cron Cloudflare minimumnya satu menit, jadi tanpa alarm ini
- * pengalihan order ke driver lain baru terjadi hingga satu menit terlambat.
+ * Menjalankan satu langkah tawaran untuk order saat jendela tawarannya habis.
  *
- * Best-effort seperti siaran lain: kegagalan menyetel alarm tidak boleh menggagalkan pembuatan
- * order — cron tetap menjadi jaring pengaman.
+ * Modul penjadwal diimpor **dinamis** supaya tidak ada siklus impor saat modul dimuat:
+ * `offer-scheduler.service` mengimpor `publish.ts` (untuk menjadwalkan alarm berikutnya),
+ * jadi impor statis di arah sebaliknya akan membuat inisialisasi saling menunggu.
  */
-export async function scheduleOrderOfferDeadline(orderId: string, atMs: number): Promise<void> {
-  const namespace = await channelNamespace();
-  if (!namespace) return;
+async function advanceOfferFromDeadline(orderId: string): Promise<void> {
+  const { advanceOrderOfferFromAlarm } = await import('@/server/offer-scheduler.service');
 
-  try {
-    await namespace.get(namespace.idFromName(orderId)).scheduleOfferDeadline(atMs);
-  } catch (error) {
-    logger.warn('offer_alarm_schedule_failed', {
-      order_id: orderId,
-      error: error instanceof Error ? error.message : String(error),
-    });
-  }
+  const nextAlarmAt = await advanceOrderOfferFromAlarm(orderId);
+  if (nextAlarmAt !== null) await scheduleOrderOfferDeadline(orderId, nextAlarmAt);
 }
 
 /**
- * Membatalkan alarm tawaran sebuah order. Dipanggil begitu order punya driver atau dibatalkan,
- * supaya tidak ada bangun-tidur DO yang tidak perlu (handler alarm juga sudah memeriksa
- * kelayakan order, jadi ini murni penghematan).
+ * Menyetel alarm tawaran sebuah order supaya gelombang berikutnya dijalankan tepat saat
+ * jendela sekarang habis (mis. 15 detik).
+ *
+ * Alarm tetap milik proses Node — gateway hanya mengantar event ke klien. Timer memakai
+ * `unref()` supaya tidak menahan proses saat shutdown; kalau proses sempat mati, penjadwal
+ * berkala menyelesaikan tawaran yang kedaluwarsa.
  */
-export async function clearOrderOfferDeadline(orderId: string): Promise<void> {
-  const namespace = await channelNamespace();
-  if (!namespace) return;
+export async function scheduleOrderOfferDeadline(orderId: string, atMs: number): Promise<void> {
+  const previous = offerDeadlines.get(orderId);
+  if (previous) clearTimeout(previous);
 
-  try {
-    await namespace.get(namespace.idFromName(orderId)).clearOfferDeadline();
-  } catch (error) {
-    logger.warn('offer_alarm_clear_failed', {
-      order_id: orderId,
-      error: error instanceof Error ? error.message : String(error),
+  const delay = Math.min(Math.max(atMs - Date.now(), 0), MAX_TIMEOUT_MS);
+
+  const timer = setTimeout(() => {
+    offerDeadlines.delete(orderId);
+
+    void advanceOfferFromDeadline(orderId).catch((error: unknown) => {
+      logger.warn('offer_alarm_run_failed', {
+        order_id: orderId,
+        error: error instanceof Error ? error.message : String(error),
+      });
     });
-  }
+  }, delay);
+
+  timer.unref();
+  offerDeadlines.set(orderId, timer);
 }
 
-/** Jumlah socket aktif untuk satu kanal — dipakai skrip pengecekan/ops. */
+/**
+ * Membatalkan alarm tawaran sebuah order. Dipanggil begitu order punya driver atau
+ * dibatalkan, supaya tidak ada timer yang bangun tanpa guna.
+ */
+export async function clearOrderOfferDeadline(orderId: string): Promise<void> {
+  const timer = offerDeadlines.get(orderId);
+  if (!timer) return;
+
+  clearTimeout(timer);
+  offerDeadlines.delete(orderId);
+}
+
+/** Jumlah socket aktif untuk satu kanal — ditanyakan ke gateway. */
 export async function channelStats(
   channelKey: string,
 ): Promise<{ sockets: number; roles: string[] } | null> {
-  const namespace = await channelNamespace();
-  if (!namespace) return null;
+  const config = gateway();
+  if (!config) return null;
 
   try {
-    return await namespace.get(namespace.idFromName(channelKey)).stats();
+    const response = await fetch(
+      `${config.url}/internal/stats?channel_key=${encodeURIComponent(channelKey)}`,
+      {
+        headers: { 'x-internal-token': config.token },
+        signal: AbortSignal.timeout(GATEWAY_TIMEOUT_MS),
+      },
+    );
+
+    if (!response.ok) return null;
+
+    const data = (await response.json()) as { sockets?: number; roles?: string[] };
+    return { sockets: data.sockets ?? 0, roles: data.roles ?? [] };
   } catch {
     return null;
   }

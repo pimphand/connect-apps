@@ -2,13 +2,16 @@
 node_modules
 dist
 .astro
-.wrangler
+uploads
+data
 coverage
+# Service Go punya image sendiri (context ./ws_gateway), tidak ikut build Node.
+ws_gateway
 playwright-report
 test-results
 
-# Rahasia: tidak boleh ikut ke konteks build (ter-bake di layer image).
-# Nilainya masuk lewat environment saat runtime (docker-compose env_file / -e).
+# Rahasia & data runtime: tidak boleh ikut ke konteks build (ter-bake di layer image).
+# Nilainya/berkasnya masuk lewat environment & volume saat runtime.
 .env
 .env.*
 !.env.example

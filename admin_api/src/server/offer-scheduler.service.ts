@@ -21,11 +21,13 @@ import { getOfferAllocationSettings } from './settings.service';
  * Penjadwal alokasi order.
  *
  * Dipanggil dari **dua** jalur yang memakai keputusan yang sama:
- * 1. **Alarm Durable Object** per order (`advanceOrderOfferFromAlarm`) — jalan tepat saat
- *    jendela tawaran habis (mis. 15 detik), sehingga order cepat dialihkan ke driver lain.
- * 2. **Cron Trigger** (`runOfferScheduler`) — jaring pengaman kalau alarm tidak terpasang
- *    (mis. tabel `order_offers` baru dimigrasi), sekaligus mengevaluasi order yang tawarannya
- *    kedaluwarsa karena sebab lain.
+ * 1. **Timer per order** (`advanceOrderOfferFromAlarm`) — dijadwalkan `realtime/publish.ts`
+ *    dan berjalan tepat saat jendela tawaran habis (mis. 15 detik), sehingga order cepat
+ *    dialihkan ke driver lain.
+ * 2. **Penjadwal berkala** (`runOfferScheduler`, tiap menit dari `src/server/main.ts`) —
+ *    jaring pengaman kalau timer tidak terpasang (mis. tabel `order_offers` baru dimigrasi)
+ *    atau proses sempat restart, sekaligus mengevaluasi order yang tawarannya kedaluwarsa
+ *    karena sebab lain.
  *
  * Aturan keputusannya dipisah murni di `@/lib/offer-advance` supaya bisa diuji tanpa database:
  * order yang sudah tidak layak atau yang masih punya tawaran aktif tidak diapa-apakan; setelah
@@ -76,9 +78,9 @@ async function advanceOfferWave(orderId: string): Promise<OfferAdvance> {
 }
 
 /**
- * Titik masuk alarm DO per order: tandai tawaran yang habis, beri tahu driver yang tidak
+ * Titik masuk timer per order: tandai tawaran yang habis, beri tahu driver yang tidak
  * merespons supaya kartunya hilang, lalu tawarkan gelombang berikutnya. Mengembalikan waktu
- * alarm berikutnya (`null` = berhenti) supaya Durable Object bisa menjadwalkannya ulang.
+ * alarm berikutnya (`null` = berhenti) supaya pemanggil bisa menjadwalkannya ulang.
  */
 export async function advanceOrderOfferFromAlarm(
   orderId: string,
@@ -92,7 +94,7 @@ export async function advanceOrderOfferFromAlarm(
 }
 
 /**
- * Cron Trigger. Mengembalikan hitungan ringkas untuk log/observabilitas:
+ * Penjadwal berkala (dipanggil tiap menit). Mengembalikan hitungan ringkas untuk log/observabilitas:
  * `expired` (tawaran yang lewat jendela), `advanced` (gelombang berikutnya dimulai),
  * `broadcast` (jatuh ke siaran radius).
  */

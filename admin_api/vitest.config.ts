@@ -3,15 +3,17 @@ import { defineConfig } from 'vitest/config';
 /**
  * Env uji ditulis eksplisit supaya test tidak bergantung pada .env lokal.
  *
- * Anotasinya `Record<string, string>` dengan sengaja: `wrangler types` menurunkan tipe
- * **literal** untuk variabel yang ada di `wrangler.jsonc` (mis. `CORS_ALLOWED_ORIGINS: ""`),
- * sehingga nilai uji yang memang berbeda dari produksi akan ditolak pemeriksa tipe. Yang
- * diuji di sini adalah perilaku kode terhadap nilai itu, bukan kesamaan dengan produksi.
+ * Anotasinya `Record<string, string>` supaya penambahan nilai uji tidak perlu ikut
+ * mengubah tipe: yang diuji di sini adalah perilaku kode terhadap nilai itu, bukan
+ * kesamaan dengan nilai produksi.
  */
 const testEnv: Record<string, string> = {
   NODE_ENV: 'test',
   DATABASE_URL: 'postgresql://test:test@localhost:5432/connect_test?sslmode=require',
   JWT_SECRET: 'test-secret-key-for-unit-tests-minimum-32-bytes',
+  // Penyimpanan berkas uji ditulis di dalam proyek (gitignored), supaya uji unggah
+  // tidak menyentuh direktori unggahan milik dev/container.
+  UPLOAD_DIR: '.vitest-uploads',
   JWT_ISSUER: 'connect-api-test',
   PUBLIC_TZ: 'Asia/Jakarta',
   PUBLIC_APP_NAME: 'Connect',

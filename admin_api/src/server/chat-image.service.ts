@@ -16,10 +16,10 @@ import {
 } from './image-bucket.service';
 
 /**
- * Penyimpanan gambar chat di R2 (lihat docs/chat_api.md).
+ * Penyimpanan gambar chat di disk server (lihat docs/chat_api.md).
  *
- * Akses bucketnya sendiri ada di `image-bucket.service.ts` — dipakai bersama aset driver.
- * Yang khusus di sini hanya penamaan kunci dan bentuk URL-nya.
+ * Akses penyimpanannya sendiri ada di `image-bucket.service.ts` — dipakai bersama aset
+ * driver. Yang khusus di sini hanya penamaan kunci dan bentuk URL-nya.
  */
 
 /**
@@ -60,7 +60,7 @@ export interface StoredChatImage extends DetectedImage {
 }
 
 /**
- * Memvalidasi byte gambar lalu menaruhnya di R2.
+ * Memvalidasi byte gambar lalu menaruhnya di penyimpanan berkas.
  *
  * Validasi **tidak** mempercayai `Content-Type` maupun nama berkas dari klien: format dan
  * dimensi dibaca dari kepala berkasnya sendiri (lihat `lib/image.ts`). Kalau bukan gambar yang

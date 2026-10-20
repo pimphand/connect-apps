@@ -6,7 +6,7 @@ import type { SimulationRequestDTO, SimulationRequestRemovalReason } from './sim
 /** Versi kontrak kanal realtime; klien menolak koneksi dengan versi yang tidak dikenal. */
 export const CHANNEL_PROTOCOL_VERSION = 1;
 
-/** Klien mengirim `{"type":"ping"}` setiap 30 detik agar koneksi tidak diputus edge Cloudflare. */
+/** Klien mengirim `{"type":"ping"}` setiap 30 detik agar koneksi idle tidak diputus proxy/reverse-proxy. */
 export const CHANNEL_HEARTBEAT_SECONDS = 30;
 
 /**
@@ -111,7 +111,7 @@ export interface ChannelChatReadEvent {
  * - `driver:{id}:offers` — tawaran order di sekitar satu driver. Dipakai aplikasi driver
  *   supaya ia tahu ada order baru tanpa memanggil `/driver/orders/available` berkala.
  *
- * Keduanya satu DO per kunci, persis seperti kanal order satu DO per order.
+ * Keduanya satu kanal per kunci, persis seperti kanal order satu kanal per order.
  */
 export const STAFF_REQUESTS_CHANNEL_KEY = 'staff:requests';
 
@@ -229,8 +229,8 @@ export type ChannelEvent =
 
 /**
  * Event yang terikat ke satu order **perjalanan** — inilah yang disiarkan lewat
- * `publishOrderEvent()`; sisanya (ready/pong/error) hanya dikirim Durable Object ke
- * socket yang bersangkutan.
+ * `publishOrderEvent()`; sisanya (ready/pong/error) hanya dikirim server ke socket yang
+ * bersangkutan.
  *
  * Sengaja berupa daftar tipe, bukan `'order_id' in event`: event feed juga membawa
  * `order_id`, jadi pengecekan properti akan salah menebak.
@@ -250,8 +250,6 @@ export interface ChannelClientMessage {
 
 export function isChannelClientMessage(value: unknown): value is ChannelClientMessage {
   return (
-    typeof value === 'object' &&
-    value !== null &&
-    (value as { type?: unknown }).type === 'ping'
+    typeof value === 'object' && value !== null && (value as { type?: unknown }).type === 'ping'
   );
 }

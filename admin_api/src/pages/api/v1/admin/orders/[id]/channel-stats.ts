@@ -10,8 +10,9 @@ export const prerender = false;
  * sudah dijaga middleware dengan sesi dashboard).
  *
  * Dipakai saat pengecekan manual: berapa socket yang sedang tersambung dan dengan
- * peran apa. `sockets: 0` berarti tidak ada klien yang menyimak; `realtime_active:
- * false` berarti binding Durable Object tidak tersedia di worker tersebut.
+ * peran apa. `sockets: 0` berarti tidak ada klien yang menyimak order itu. `realtime_active`
+ * tetap `true` selama proses server hidup; `false` hanya kalau registry kanal tidak
+ * mengembalikan apa pun (mis. dipanggil dari proses tanpa server realtime).
  */
 export const GET: APIRoute = async ({ params }) => {
   const orderId = params.id ?? '';

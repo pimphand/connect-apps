@@ -4,9 +4,8 @@ import { z } from 'zod';
  * Astro (Vite) tidak mengisi process.env dari file .env, dan nilai import.meta.env
  * ikut di-inline saat build — artinya rahasia bisa ikut terbundel. Karena itu env
  * dibaca dari process.env pada runtime, dengan .env dimuat sekali lewat API Node.
- * Di Cloudflare Workers, process.env terisi otomatis dari vars + secrets Worker
- * (nodejs_compat_populate_process_env, aktif sejak compatibility date 2025-04-01);
- * koneksi DB-nya lewat binding HYPERDRIVE, jadi DATABASE_URL boleh kosong di sana.
+ * Server berjalan sebagai proses Node biasa (VPS), jadi semua konfigurasi datang dari
+ * environment container / .env — tidak ada binding platform yang perlu dibaca.
  */
 function loadDotEnvIfNeeded(): void {
   if (process.env.DATABASE_URL) return;
@@ -23,8 +22,11 @@ loadDotEnvIfNeeded();
 
 const EnvSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
-  // Opsional: wajib hanya untuk dev lokal & script (migrate/seed). Di Workers pakai HYPERDRIVE.
+  // Wajib untuk server, dev lokal, dan script (migrate/seed).
   DATABASE_URL: z.string().min(1, 'DATABASE_URL tidak boleh kosong').optional(),
+  // Penyimpanan berkas gambar (gambar chat, foto & dokumen driver) di disk.
+  // Di container: /app/data/uploads (volume). Bawaan lokal: ./uploads.
+  UPLOAD_DIR: z.string().trim().min(1).optional(),
   JWT_SECRET: z.string().min(32, 'JWT_SECRET minimal 32 byte acak (openssl rand -base64 48)'),
   JWT_ISSUER: z.string().min(1).default('connect-api'),
   SESSION_COOKIE_NAME: z.string().min(1).default('connect_admin_session'),
@@ -34,13 +36,32 @@ const EnvSchema = z.object({
   PUBLIC_TZ: z.string().min(1).default('Asia/Jakarta'),
   DEFAULT_CITY: z.string().min(1).default('Bandung'),
   WS_TOKEN_SECRET: z.string().optional(),
+  // --- Realtime (gateway WebSocket Go di container terpisah) -------------------
+  // URL internal gateway, mis. http://ws_gateway:8090. Kosong = event realtime
+  // dilewati (mis. saat `astro dev`).
+  WS_GATEWAY_URL: z.string().trim().url().optional(),
+  // Token bersama admin_api ↔ gateway (header `x-internal-token`).
+  WS_INTERNAL_TOKEN: z.string().trim().min(16).optional(),
+  // Alamat publik gateway untuk klien (mis. wss://ws.connect.id). Kosong = URL
+  // tiket memakai host request (hanya cocok kalau gateway berbagi host).
+  WS_PUBLIC_BASE_URL: z
+    .string()
+    .trim()
+    .refine(
+      (value) => value === '' || /^(https?|wss?):\/\//.test(value),
+      'WS_PUBLIC_BASE_URL harus diawali http(s):// atau ws(s)://, atau dikosongkan.',
+    )
+    .optional(),
+  // Origin browser yang boleh membuka kanal realtime **selain** yang sudah diizinkan
+  // CORS dan host gateway itu sendiri. Perlu diisi saat gateway punya host terpisah:
+  // dashboard tetap mengirim Origin miliknya sendiri.
+  WS_ALLOWED_ORIGINS: z.string().optional(),
   // Daftar origin aplikasi web yang boleh memanggil /api/v1/* (dipisah koma).
   // Kosong = hanya klien native + localhost yang diizinkan (lihat src/lib/http/cors.ts).
   CORS_ALLOWED_ORIGINS: z.string().optional(),
-  // Alamat publik bucket gambar chat (r2.dev atau custom domain), mis.
-  // "https://pub-xxxxxxxx.r2.dev". Kosong = gambar disajikan lewat endpoint Worker — itu
-  // keadaan dev, karena `wrangler dev` menaruh objek R2 secara lokal sehingga alamat
-  // publik bucket produksi tidak akan menemukannya (lihat server/chat-image.service.ts).
+  // Alamat publik penyimpanan gambar (mis. Nginx/CDN di depan volume unggahan), seperti
+  // "https://cdn.connect.id". Kosong = gambar disajikan lewat endpoint aplikasi yang
+  // memeriksa hak akses — bawaan aman (lihat server/chat-image.service.ts).
   CHAT_IMAGE_PUBLIC_BASE_URL: z
     .string()
     .trim()

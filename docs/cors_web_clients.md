@@ -37,21 +37,15 @@ halaman lokal). Origin lain **harus** didaftarkan.
 
 ## 3. Konfigurasi
 
-`CORS_ALLOWED_ORIGINS` diisi daftar origin, mis.:
-
-```jsonc
-// admin_api/wrangler.jsonc → "vars"
-"CORS_ALLOWED_ORIGINS": "https://app.connect.id,https://connect-customer.pages.dev"
-```
-
-atau lewat `.env` untuk dev lokal (`CORS_ALLOWED_ORIGINS=http://localhost:8080`), atau
-sebagai secret kalau daftarnya tidak ingin terlihat publik:
+`CORS_ALLOWED_ORIGINS` diisi daftar origin lewat `.env` (dev lokal & server VPS), mis.:
 
 ```bash
-cd admin_api
-CLOUDFLARE_ACCOUNT_ID=d3ee240835c197d74ed87d9b9dc034e8 \
-  ./node_modules/.bin/wrangler secret put CORS_ALLOWED_ORIGINS
+# admin_api/.env
+CORS_ALLOWED_ORIGINS=https://app.connect.id,https://connect-customer.pages.dev
 ```
+
+Di Docker/VPS, nilai yang sama masuk ke environment container lewat `env_file` compose
+(lihat `admin_api/docker-compose.yml`) — tidak ada lagi `wrangler secret put`.
 
 Kosong/`""` = hanya klien native + localhost yang diizinkan (perilaku aman bawaan).
 
@@ -68,8 +62,8 @@ Tidak perlu mengatur apa pun lagi terhadap worker yang sudah di-deploy, karena o
 ## 5. Kanal WebSocket
 
 Browser **tidak** menerapkan CORS pada WebSocket, jadi aturan origin diperiksa manual di
-`handleChannelRequest` (`admin_api/src/realtime/channel-route.ts`): handshake dari origin
-yang tidak diizinkan ditolak `403 ORIGIN_NOT_ALLOWED`. Klien tanpa `Origin` (native) tetap
+`authorizeChannel` (`admin_api/src/realtime/channel-route.ts`): handshake dari origin yang
+tidak diizinkan ditolak `403 ORIGIN_NOT_ALLOWED`. Klien tanpa `Origin` (native) tetap
 lolos seperti sebelumnya. Tiket kanal tetap wajib dan tetap diperiksa kepemilikan order-nya.
 
 ## 6. Verifikasi

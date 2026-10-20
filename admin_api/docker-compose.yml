@@ -1,4 +1,5 @@
 # Connect Admin API — container aplikasi + Postgres lokal di dalam satu stack.
+# Runtime VPS: proses Node biasa (tanpa Cloudflare/wrangler/Worker).
 #
 #   docker compose up -d --build
 #
@@ -6,18 +7,15 @@
 # entrypoint tetap menyiapkan semuanya sendiri —
 #   - JWT_SECRET & WS_TOKEN_SECRET digenerate acak sekali dan disimpan di volume
 #     `admin-config` (sesi login tidak putus saat container dibuat ulang),
-#   - DATABASE_URL dan koneksi Hyperdrive lokal diisi di sini (menunjuk `db`),
+#   - DATABASE_URL diisi di sini (menunjuk `db`),
 #   - migrasi drizzle dijalankan otomatis sebelum server mulai.
 # Salin .env.example ke .env hanya kalau ingin menimpa nilai bawaan (Midtrans,
 # FCM, CORS, dsb.); nilai di .env menang atas nilai hasil generate.
 #
 # Postgres lokal (`db`) terbit di HOST port 5433, bukan 5432, supaya tidak bentrok
-# dengan Postgres yang mungkin sudah jalan di mesin host. admin_api terhubung ke
-# service itu (hostname `db`, port 5432 di jaringan compose) lewat DATABASE_URL
-# yang diisi di blok `environment` di bawah — nilai DATABASE_URL dari ./.env
-# (Supabase/Neon) DITIMPA selama dua baris itu ada. Untuk kembali memakai
-# database eksternal: hapus/comment kedua baris tersebut, lalu
-# `docker compose up -d --no-deps admin_api`.
+# dengan Postgres yang mungkin sudah jalan di mesin host. Untuk memakai Postgres
+# eksternal (mis. sudah ada di VPS yang sama atau database terkelola): hapus/comment
+# dua baris DATABASE_URL di blok `environment` admin_api, lalu isi DATABASE_URL di .env.
 name: connect-admin
 
 services:
@@ -34,7 +32,8 @@ services:
     ports:
       # Kredensial & database mengikuti POSTGRES_* di atas. Dipakai juga oleh
       # tooling di host (psql, TablePlus, `bun run db:studio`): connect ke
-      # localhost:5433 dengan user/password/db yang sama.
+      # localhost:5433 dengan user/password/db yang sama. Di VPS produksi baris
+      # ini boleh dihapus supaya database tidak terbuka ke internet.
       - "${DB_PORT:-5433}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
@@ -70,24 +69,35 @@ services:
         required: false
     environment:
       # Satu-satunya sumber kebenaran koneksi: Postgres milik compose ini.
-      # Hyperdrive lokal diturunkan dari nilai yang sama, jadi runtime worker
-      # (src/db/client.ts) dan drizzle-kit menunjuk database yang sama.
-      DATABASE_URL: &database_url "postgresql://${POSTGRES_USER:-connect}:${POSTGRES_PASSWORD:-connect}@db:5432/${POSTGRES_DB:-connect}"
-      CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE: *database_url
+      DATABASE_URL: "postgresql://${POSTGRES_USER:-connect}:${POSTGRES_PASSWORD:-connect}@db:5432/${POSTGRES_DB:-connect}"
+      # API internal untuk gateway WebSocket. Sengaja tidak dipublikasikan ke host:
+      # hanya bisa dihubungi dari jaringan compose (ws_gateway).
+      INTERNAL_HOST: 0.0.0.0
+      INTERNAL_PORT: "8788"
+      # Alamat gateway (container ws_gateway) untuk menyiarkan event realtime.
+      WS_GATEWAY_URL: http://ws_gateway:8090
+      # Berkas gambar (chat, foto & dokumen driver) — volume, bukan R2.
+      UPLOAD_DIR: /app/data/uploads
       # Migrasi drizzle dijalankan otomatis sebelum server mulai.
       AUTO_MIGRATE: "${AUTO_MIGRATE:-true}"
       # Seed data contoh sekali setelah migrasi (menghapus isi tabel — hanya
       # untuk database dev). Bawaan mati.
       AUTO_SEED: "${AUTO_SEED:-false}"
-      # Cron lokal wrangler: matikan selama Worker produksi masih menjalankan
-      # cron yang sama terhadap database yang sama (risiko tawaran/notice dobel).
-      AUTO_CRON: "${AUTO_CRON:-false}"
+      # Penjadwal tawaran in-process tiap menit (pengganti Cron Trigger).
+      AUTO_CRON: "${AUTO_CRON:-true}"
+    volumes:
+      # Berkas gambar: harus persisten, kalau tidak semua foto hangus saat recreate.
+      - uploads:/app/data/uploads
+      # Rahasia hasil generate (JWT_SECRET, WS_TOKEN_SECRET) — bertahan lintas
+      # `docker compose down` / recreate, supaya cookie sesi tidak mendadak mati.
+      - admin-config:/app/.config
+    stop_grace_period: 30s
     restart: unless-stopped
     healthcheck:
       test:
         [
           "CMD",
-          "bun",
+          "node",
           "-e",
           "fetch('http://127.0.0.1:8787/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
         ]
@@ -95,14 +105,40 @@ services:
       timeout: 10s
       retries: 5
       start_period: 60s
+
+  # Gateway WebSocket (Go) — memegang koneksi realtime. Otorisasi tiket tetap di
+  # admin_api; container ini hanya meneruskan keputusan itu dan menyiarkan event.
+  ws_gateway:
+    build:
+      context: ./ws_gateway
+      dockerfile: Dockerfile
+    image: connect-ws-gateway:latest
+    init: true
+    # Token bersama menunggu ditulis admin_api ke volume `admin-config` (entrypoint
+    # menggenerate sekali); gateway sendiri menunggu sampai 90 detik.
+    depends_on:
+      admin_api:
+        condition: service_started
+    ports:
+      # Port publik gateway untuk klien. Isi WS_PUBLIC_BASE_URL dengan alamat yang
+      # benar-benar dipakai klien (mis. wss://ws.domain-vps) supaya URL tiket cocok.
+      - "${WS_HOST_PORT:-8090}:8090"
+    environment:
+      PORT: "8090"
+      ADMIN_API_INTERNAL_URL: http://admin_api:8788
+      SECRETS_FILE: /app/config/secrets.env
     volumes:
-      # State lokal wrangler: objek R2 (gambar chat) + SQLite Durable Object.
-      - wrangler-state:/app/.wrangler
-      # Rahasia hasil generate (JWT_SECRET, WS_TOKEN_SECRET) — bertahan lintas
-      # `docker compose down` / recreate, supaya cookie sesi tidak mendadak mati.
-      - admin-config:/app/.config
+      # Read-only: hanya membaca WS_INTERNAL_TOKEN yang digenerate admin_api.
+      - admin-config:/app/config:ro
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8090/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
 
 volumes:
   pgdata:
-  wrangler-state:
+  uploads:
   admin-config:

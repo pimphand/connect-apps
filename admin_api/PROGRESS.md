@@ -2823,3 +2823,138 @@ ordernya tidak ada di daftar tawaran (sering: daftar sama sekali kosong).
 | `npm test` | ✅ 55 berkas / **491 uji** (uji baru: `driver-available-orders.test.ts` **6** — tawaran hidup tampil + `expires_at`, order tanpa tawaran `expires_at: null`, radius/jarak/halaman, tanpa posisi → kosong, pemanggil internal tanpa query kendaraan/jendela, **render SQL klausa `notExists(... status = 'declined')`**) |
 | `npm run build` | ✅ sukses |
 | Pemeriksaan live ke worker (2× deploy, skrip sementara dibersihkan) | ✅ order uji **tanpa tawaran tampil**, **tawaran aktif tampil + `expires_at`**, **yang pernah ditolak tidak tampil** — melalui `GET /driver/orders/available` dengan sesi driver sungguhan; seluruh baris uji dihapus setelahnya |
+
+## Migrasi runtime ke VPS: tanpa Cloudflare/wrangler (20 Okt 2026)
+
+Permintaan: aplikasi tidak lagi di-deploy sebagai Cloudflare Worker — VPS sendiri, proses
+Node biasa. Seluruh ketergantungan platform (Workers, Durable Object, R2, Hyperdrive, Cron
+Trigger, wrangler) dilepas, bukan sekadar dibungkus ulang.
+
+### Pengganti tiap komponen platform
+
+| Sebelum (Cloudflare) | Sekarang (VPS) |
+| --- | --- |
+| Adapter `@astrojs/cloudflare` + `src/worker.ts` | `@astrojs/node` mode `middleware`, dipasang di `src/server/main.ts` |
+| Durable Object `OrderChannel` (WebSocket) | Registry in-process `src/realtime/hub.ts` (satu proses, satu VPS) |
+| DO alarm per order (jendela tawaran 15 dtk) | Timer proses per order di `src/realtime/publish.ts` |
+| Cron Trigger offer-scheduler | `setInterval` 60 dtk di `src/server/main.ts` (`AUTO_CRON`, bawaan `true`) |
+| Binding `CHAT_IMAGES` (R2) | Disk `UPLOAD_DIR` (bawaan `./uploads`, container `/app/data/uploads`, volume `uploads`) |
+| Binding `HYPERDRIVE` | `DATABASE_URL` dengan satu pool proses (`src/db/client.ts`) |
+| Secrets Worker via `wrangler secret put` | Environment container / `.env` (rahasia wajib digenerate entrypoint) |
+
+### Berkas yang ditambahkan / dihapus
+
+| Berkas | Perubahan |
+| --- | --- |
+| `src/server/main.ts` | **Baru** — server HTTP: handler Astro, aset `dist/client`, upgrade WebSocket, penjadwal tawaran, shutdown rapi |
+| `src/realtime/hub.ts` | **Baru** — registry koneksi per kunci kanal + statistik socket |
+| `src/realtime/publish.ts` | Tanpa Durable Object; siaran langsung ke hub, timer order menggantikan alarm |
+| `src/realtime/channel-route.ts` | `authorizeChannel()`: origin + tiket + kepemilikan order, dipakai server (bukan `worker.ts`) |
+| `src/server/image-bucket.service.ts` | Bucket disk (put/get/delete, guard path traversal), `Content-Type` tetap diputuskan lapisan respons |
+| `src/db/client.ts` | Satu pool proses (dulu satu pool per request karena isolate), plus `closeDatabase()` |
+| `src/worker.ts`, `src/realtime/order-channel.ts`, `docker/serve.mjs`, `wrangler.jsonc`, `worker-configuration.d.ts` | **Dihapus** |
+| `Dockerfile` | Build dengan Bun, runtime `node:22-bookworm-slim`; tidak ada Miniflare/workerd |
+| `docker/entrypoint.sh` | Tanpa turunan Hyperdrive; migrate lewat `drizzle-kit` lokal; server `node --import tsx src/server/main.ts` |
+| `docker-compose.yml` | Volume `uploads` + `admin-config`; `AUTO_CRON` bawaan `true`; `wrangler-state` dihapus |
+
+### Catatan operasional
+
+- **Satu proses** memegang HTTP, WebSocket, dan penjadwal. Menjalankan lebih dari satu replika
+  di belakang load balancer butuh pub/sub lintas proses (mis. Postgres `LISTEN/NOTIFY`) karena
+  registry socket ada di memori proses. Untuk satu VPS, ini tidak diperlukan.
+- Jendela tawaran tetap presisi detik lewat timer per order; kalau proses restart, penjadwal
+  berkala menyelesaikan tawaran yang kedaluwarsa.
+- Berkas gambar wajib berada di volume (`uploads`); tanpa itu semua foto hilang saat recreate.
+- `CHAT_IMAGE_PUBLIC_BASE_URL` kosong = gambar disajikan aplikasi lewat endpoint ber-guard
+  (bawaan aman). Isi hanya kalau ada Nginx/CDN di depan volume unggahan.
+
+### Verifikasi
+
+| Pemeriksaan | Hasil |
+| --- | --- |
+| `bun run check` (`astro check`) | ✅ 0 errors / 0 warnings (315 berkas) |
+| `bun run lint` | ✅ bersih |
+| `bun test` | ✅ 55 berkas / **491 uji** (dua uji unggahan diperbarui: penyimpanan kini disk, jadi alurnya simpan → baca → hapus, bukan "binding R2 tidak ada") |
+| `bun run build` | ✅ `adapter: @astrojs/node`, `dist/server/entry.mjs` mengekspor `handler` |
+| Boot server lokal (`node --import tsx src/server/main.ts`) | ✅ `GET /login` 200, `/dashboard` → 302 `/login?next=…`, `/api/health` 503 saat DB tak terjangkau (sesuai harapan) |
+| Aset statis | ✅ `/_astro/*.css` 200 `text/css`, `Cache-Control: immutable` |
+| WebSocket | ✅ tanpa tiket → `401 CHANNEL_TICKET_INVALID`; path bukan kanal → `404`; tiket sah → **101** + `ready` (`protocol_version: 1`) + `pong` |
+| Hub & siaran | ✅ `publishStaffRequestsEvent` sampai ke socket terdaftar, `channelStats` benar, `detach` membersihkan map |
+| Penyimpanan disk | ✅ put/get/delete round-trip, `../../etc/passwd` ditolak |
+| Image Docker | ⚠️ belum dibangun di sesi ini (uji coba dilakukan di VPS) |
+- `bun run dev` (`astro dev`) tetap dipakai untuk halaman & REST API, tetapi **kanal WebSocket
+  dan penjadwal tawaran hanya hidup di server runtime** (`bun run preview`, atau container).
+  `astro dev` tidak memakai server HTTP kita, jadi tidak ada event `upgrade`/cron di sana.
+
+## Gateway WebSocket di container Go (20 Okt 2026)
+
+Permintaan lanjutan: kanal realtime dipisah ke container sendiri dan ditulis dengan Go.
+Keputusan yang dipakai: **gateway Go terpisah**, event dari Node lewat **HTTP internal**,
+klien menyambung ke **port/subdomain gateway** sendiri (tanpa Nginx).
+
+### Pembagian tanggung jawab
+
+| Bagian | Pemilik |
+| --- | --- |
+| Koneksi WebSocket, ping/pong, siaran ke klien | `ws_gateway/` (Go) |
+| Tiket kanal, masa berlaku, peran, origin, kepemilikan order | `admin_api` (`authorizeChannel`) |
+| Timer jendela tawaran + penjadwal tawaran tiap menit | `admin_api` (`realtime/publish.ts`, `server/main.ts`) |
+| Event masuk ke gateway | `POST /internal/publish` dari `src/realtime/publish.ts` |
+
+Alasannya: aturan akses butuh query database (`orderChannelAccess`) dan allowlist origin.
+Menyalinnya ke Go berarti dua sumber kebenaran yang bisa berbeda diam-diam. Jadi gateway
+memanggil `POST {ADMIN_API_INTERNAL_URL}/internal/channel/authorize` **sebelum** upgrade dan
+meneruskan status penolakan apa adanya (401/403/404/426).
+
+### Berkas
+
+| Berkas | Peran |
+| --- | --- |
+| `ws_gateway/main.go` | Bootstrap server + shutdown rapi |
+| `ws_gateway/config.go` | Env + menunggu `WS_INTERNAL_TOKEN` di `secrets.env` (volume `admin-config`) sampai 90 dtk |
+| `ws_gateway/handlers.go` | Kanal, `POST /internal/publish`, `GET /internal/stats`, `/healthz` |
+| `ws_gateway/hub.go` | Registry koneksi per kunci kanal, siaran, statistik |
+| `ws_gateway/authorize.go` | Klien HTTP ke endpoint otorisasi internal admin_api |
+| `ws_gateway/Dockerfile` | Build statis (`CGO_ENABLED=0`) → `alpine`, user non-root, healthcheck |
+| `src/server/main.ts` | Tambah **listener internal** (`INTERNAL_PORT`, tidak dipublikasikan) berisi endpoint otorisasi |
+| `src/realtime/publish.ts` | Siaran lewat HTTP ke gateway; statistik kanal ditanyakan ke gateway |
+| `src/realtime/channels.ts` | `WS_PUBLIC_BASE_URL` menentukan URL socket di tiket; skema http(s)→ws(s) |
+| `src/realtime/channel-route.ts` | Tambah `WS_ALLOWED_ORIGINS` (origin dashboard saat host gateway berbeda) |
+| `src/realtime/hub.ts` | **Dihapus** — koneksi tidak lagi di proses Node |
+
+### Konfigurasi baru
+
+| Variabel | Bawaan | Fungsi |
+| --- | --- | --- |
+| `WS_GATEWAY_URL` | — (compose: `http://ws_gateway:8090`) | Alamat gateway untuk siaran & statistik |
+| `WS_INTERNAL_TOKEN` | digenerate entrypoint | Token bersama Node ↔ gateway (`x-internal-token`) |
+| `WS_PUBLIC_BASE_URL` | kosong | Alamat gateway yang dipakai klien di tiket, mis. `wss://ws.connect.id` |
+| `WS_ALLOWED_ORIGINS` | kosong | Origin browser tambahan yang boleh membuka kanal |
+| `INTERNAL_HOST` / `INTERNAL_PORT` | `127.0.0.1` / `8788` | Listener internal (compose memakai `0.0.0.0:8788`, tanpa publish ke host) |
+| `WS_HOST_PORT` | `8090` | Port gateway di host (compose) |
+
+Catatan: kalau `WS_PUBLIC_BASE_URL` diisi host lain (bukan host aplikasi), masukkan origin
+dashboard ke `WS_ALLOWED_ORIGINS` — browser mengirim Origin halaman, bukan host gateway.
+Event tetap **best-effort** (timeout 3 dtk, gagal hanya dicatat) seperti sebelumnya.
+
+### Verifikasi
+
+| Pemeriksaan | Hasil |
+| --- | --- |
+| `go vet ./...` + `go test ./...` | ✅ 6 uji: pemetaan path kanal, pembacaan `secrets.env`, alur `ready`/`ping`/`pong`/siaran/stats, penolakan tiket & path, token internal, validasi event |
+| `bun run check` / `bun run lint` / `bun test` | ✅ 0 errors / bersih / **493 uji** (2 uji baru `channelSocketUrl`) |
+| `bun run build` | ✅ |
+| E2E lokal: Node (`main.ts`) + gateway Go | ✅ `ready` (`role=staff`, `key=staff:requests`), `ping`→`pong`, `publishStaffRequestsEvent` → gateway → klien, `orderChannelStats` = `{sockets:1, roles:["staff"]}`, tiket palsu **401**, path bukan kanal **404** |
+| Guard origin dengan host gateway berbeda | ✅ `WS_ALLOWED_ORIGINS=https://admin.example.com` → **101**; origin asing → **403** |
+| `docker compose config` | ✅ 3 service (`db`, `admin_api`, `ws_gateway`), dengan & tanpa `.env` |
+| `docker build` image gateway | ⚠️ belum selesai di sesi ini (daemon Docker berhenti merespons saat pull base image); `go build` lokal sukses, jadi tinggal diverifikasi di VPS |
+
+### Batasan
+
+- Satu replica gateway: registry socket ada di memori proses. Multi-instance butuh pub/sub
+  (mis. Redis) — untuk satu VPS tidak perlu.
+- Gateway membaca `WS_INTERNAL_TOKEN` saat start. Setelah `docker compose down -v`, token
+  digenerate ulang oleh admin_api; jalankan `docker compose up -d` sehingga gateway ikut
+  dibuat ulang dengan token yang sama.
+- Kanal realtime hanya hidup di stack Docker/`bun run preview` (server runtime). `astro dev`
+  tetap tidak menjalankan gateway maupun penjadwal.

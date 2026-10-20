@@ -1,25 +1,24 @@
 # syntax=docker/dockerfile:1
 
 # ---------------------------------------------------------------------------
-# Connect Admin API — container menjalankan SELURUH runtime kecuali database.
+# Connect Admin API — image untuk VPS. Satu proses Node, tanpa Cloudflare.
 #
-#   - Build:    bun install (frozen lockfile) → `astro build` → dist/
-#   - Runtime:  Miniflare (docker/serve.mjs) menjalankan worker hasil build —
-#     HTTP + aset, Durable Object WebSocket OrderChannel, R2 lokal, binding
-#     Hyperdrive, dan Cron Trigger semuanya jalan, persis seperti produksi di
-#     Cloudflare. `wrangler dev` sengaja tidak dipakai: lapisan ProxyWorker-nya
-#     menggantung di dalam Docker (lihat catatan di docker/entrypoint.sh).
+#   - Build:    bun install (frozen lockfile) → `astro build` (adapter @astrojs/node,
+#               mode `middleware`) → dist/client (aset) + dist/server/entry.mjs.
+#   - Runtime:  `node --import tsx src/server/main.ts` — server HTTP sendiri yang
+#     memasang handler Astro, melayani aset dari dist/client, menyediakan API internal
+#     untuk gateway WebSocket, dan menjalankan penjadwal tawaran tiap menit.
+#   - Realtime:  container terpisah `ws_gateway` (Go, lihat ws_gateway/) memegang
+#     koneksi WebSocket; image ini tidak menerima upgrade sendiri.
 #   - Database: TIDAK ada di dalam image. Postgres adalah service terpisah:
-#     `docker-compose.yml` menjalankan Postgres lokal (service `db`, host port
-#     5433) dan mengarahkan DATABASE_URL ke sana; tanpa compose, DATABASE_URL
-#     boleh menunjuk Postgres eksternal seperti Supabase. Binding Hyperdrive
-#     lokal selalu diturunkan dari DATABASE_URL itu (lihat docker/entrypoint.sh).
+#     `docker-compose.yml` menjalankan Postgres lokal (service `db`) dan mengarahkan
+#     DATABASE_URL ke sana; di VPS produksi, DATABASE_URL boleh menunjuk Postgres
+#     eksternal (atau service `db` yang sama dengan volume persisten).
+#   - Berkas gambar: disk lokal di UPLOAD_DIR (volume `uploads`), bukan R2/object storage.
 #
 # Konfigurasi otomatis: rahasia wajib (JWT_SECRET, WS_TOKEN_SECRET) digenerate
 # sekali oleh docker/entrypoint.sh bila tidak disediakan dan disimpan di
-# /app/.config (volume `admin-config`). .env OPSIONAL dan tidak pernah ter-bake:
-# .env serta kunci service account dikecualikan .dockerignore; nilai yang diisi
-# eksplisit masuk lewat environment saat runtime (docker-compose.yml).
+# /app/.config (volume `admin-config`). .env OPSIONAL dan tidak pernah ter-bake.
 # ---------------------------------------------------------------------------
 
 FROM oven/bun:1-slim AS deps
@@ -32,54 +31,42 @@ RUN bun install --frozen-lockfile
 
 FROM deps AS build
 COPY . .
-# Tidak ada .env di konteks build (lihat .dockerignore). Aman: nilai build-time
-# hanya PUBLIC_APP_NAME dan itu punya fallback 'Connect' di src/layouts/BaseLayout.astro.
-# `astro build` juga menulis dist/server/.dev.vars yang BERISI RAHASIA dari .env —
-# langsung dihapus (runtime mengambil rahasia dari environment container).
-RUN bun run build && rm -f dist/server/.dev.vars
+# Tidak ada .env di konteks build (lihat .dockerignore). Nilai build-time hanya
+# PUBLIC_APP_NAME (punya fallback 'Connect' di src/layouts/BaseLayout.astro), jadi
+# build tetap deterministik tanpa rahasia.
+RUN bun run build
 
-FROM oven/bun:1-slim AS runtime
+FROM node:22-bookworm-slim AS runtime
 WORKDIR /app
 
-# Metrik wrangler dimatikan (dipakai bila menjalankan `bun run preview` manual
-# di dalam kontainer); tanpa TTY semua berjalan non-interaktif.
-ENV WRANGLER_SEND_METRICS=false
-# Image ini selalu menjalankan hasil `astro build`, jadi mode produksi — cookie
-# sesi memakai atribut Secure sesuai NODE_ENV. Bisa ditimpa `-e NODE_ENV=...`.
+# Metrik/telemetri tidak diperlukan; mode produksi untuk hasil build.
 ENV NODE_ENV=production
+ENV PORT=8787
+# Berkas gambar chat + aset driver. Dipasang sebagai volume oleh docker-compose.
+ENV UPLOAD_DIR=/app/data/uploads
 
-# Dependensi penuh (termasuk devDependency `miniflare`/`wrangler`) — Miniflare
-# adalah runtime yang dijalankan entrypoint.
+# Dependensi penuh: selain runtime, dipakai entrypoint untuk `drizzle-kit migrate`
+# dan `tsx` (server berjalan sebagai TypeScript langsung, tanpa langkah build JS).
 COPY --from=deps /app/node_modules ./node_modules
-COPY package.json bun.lock tsconfig.json wrangler.jsonc drizzle.config.ts ./
+COPY package.json bun.lock tsconfig.json drizzle.config.ts ./
 # drizzle.config.ts + drizzle/ dibutuhkan langkah migrasi otomatis di entrypoint.
 COPY drizzle ./drizzle
 COPY src ./src
-# dist/ berisi hasil `astro build`: server/entry.mjs (worker), client/ (aset),
-# dan server/wrangler.json (sumber kebenaran binding untuk docker/serve.mjs).
+# dist/ berisi hasil `astro build`: server/entry.mjs (handler Astro) dan client/ (aset).
 COPY --from=build /app/dist ./dist
 COPY docker/ ./docker/
 
-# Kontainer berjalan sebagai user non-root (bun); semua yang perlu ditulis
-# (.env hasil generate, .wrangler/state untuk R2 & Durable Object lokal,
-# .config/secrets.env untuk rahasia hasil generate) ada di /app.
-# Direktori .wrangler dan .config dibuat di sini supaya Docker menyalin
-# ownership-nya ke named volume `wrangler-state`/`admin-config` saat pertama
-# dipasang (kalau tidak, hasilnya root:root dan isinya tidak bisa ditulis).
+# Kontainer berjalan sebagai user non-root `node`; semua yang perlu ditulis
+# (.env hasil generate, .config/secrets.env, data/uploads) ada di /app.
 RUN chmod +x docker/entrypoint.sh \
-  && mkdir -p /app/.wrangler /app/.config \
-  && chown -R bun:bun /app
+  && mkdir -p /app/.config /app/data/uploads \
+  && chown -R node:node /app
 
-# Catatan: kalau compose memasang named volume di /app/.wrangler, Docker menyalin
-# isi direktori ini (termasuk deploy/config.json di atas, ownership bun:bun) ke
-# volume saat pertama dibuat. Entrypoint juga menulis ulang file redirect kalau
-# hilang, jadi volume lama yang kosong tetap aman.
-USER bun
+USER node
 
 EXPOSE 8787
 
-# Miniflare mengikat 0.0.0.0:8787 lewat entrypoint (docker/serve.mjs).
 HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=5 \
-  CMD bun -e "fetch('http://127.0.0.1:8787/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+  CMD node -e "fetch('http://127.0.0.1:8787/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 
 ENTRYPOINT ["./docker/entrypoint.sh"]

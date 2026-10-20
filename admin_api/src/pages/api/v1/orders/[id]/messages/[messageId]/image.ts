@@ -15,13 +15,11 @@ export const prerender = false;
 /**
  * Menyajikan isi berkas gambar satu pesan **setelah** hak akses diperiksa.
  *
- * Produksi biasanya tidak melewati jalur ini: kalau `CHAT_IMAGE_PUBLIC_BASE_URL` diisi,
- * klien menerima URL bucket publik dan CDN yang melayani gambarnya — Worker tidak ikut
- * bekerja sama sekali. Endpoint ini yang membuat pengembangan lokal tetap jalan, karena
- * `wrangler dev` menaruh objek R2 secara lokal sehingga alamat publik bucket produksi tidak
- * menemukan apa pun. Ia juga jadi jalan keluar kalau kelak gambar perlu ditutup: kosongkan
- * variabel itu dan seluruh percakapan kembali hanya bisa dibaca pemiliknya, tanpa mengubah
- * kontrak klien.
+ * Bawaannya berkas dibaca dari disk server dan dikirim lewat jalur ini, karena hanya
+ * endpoint inilah yang memeriksa hak akses. Kalau `CHAT_IMAGE_PUBLIC_BASE_URL` diisi (mis.
+ * Nginx/CDN yang menyajikan volume unggahan), klien menerima URL itu dan proses Node tidak
+ * ikut bekerja untuk berkasnya. Mengosongkan variabel tersebut mengembalikan seluruh
+ * percakapan hanya bisa dibaca pemiliknya, tanpa mengubah kontrak klien.
  *
  * Ada **dua** jalur identitas, dan keduanya tidak mungkin bentrok:
  *

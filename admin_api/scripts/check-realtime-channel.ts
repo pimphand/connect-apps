@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 /**
- * Verifikasi kanal realtime (WebSocket + Durable Object) — lihat docs/realtime_channel.md.
+ * Verifikasi kanal realtime (WebSocket in-process) — lihat docs/realtime_channel.md.
  *
  * Yang diuji:
  *   1. tiket kanal hanya keluar untuk pemilik order (penumpang/driver yang ditugaskan);
@@ -20,8 +20,8 @@
  *      tiket feed tanpa sesi/token → 401, chat tanpa driver/tanpa lawan bicara → 409,
  *      dan **guard origin**: origin halaman sendiri diterima, origin asing ditolak.
  *
- * Pemakaian:
- *   BASE_URL=https://connect-admin.faisaldwiki69.workers.dev bun run scripts/check-realtime-channel.ts
+ * Pemakaian (server lokal / VPS):
+ *   BASE_URL=http://localhost:8787 bun run scripts/check-realtime-channel.ts
  *
  * Script membuat dua order percobaan (satu diselesaikan, satu dibatalkan di uji feed) dan
  * menyalakan status **online** driver uji — feed tawaran memang hanya dikirim ke driver yang
@@ -32,7 +32,7 @@ import { formatRupiah } from '../src/lib/money';
 import { CHAT_MESSAGE_MAX_LENGTH, type ChatMessageDTO } from '../src/types/chat';
 import type { ChannelEvent } from '../src/types/realtime';
 
-const BASE_URL = process.env.BASE_URL ?? 'https://connect-admin.faisaldwiki69.workers.dev';
+const BASE_URL = process.env.BASE_URL ?? 'http://localhost:8787';
 const CUSTOMER_EMAIL = process.env.CUSTOMER_EMAIL ?? 'ayu@example.com';
 const OTHER_CUSTOMER_EMAIL = process.env.OTHER_CUSTOMER_EMAIL ?? 'dimas@example.com';
 const PASSWORD = process.env.CUSTOMER_PASSWORD ?? 'Connect#2026';
@@ -254,11 +254,17 @@ async function main(): Promise<void> {
     orderId = created.body.data.id;
     pass(`order dibuat: ${orderId}`);
   } else {
-    const pending = await api<{ data: OrderData[] }>('GET', '/api/v1/orders?limit=10', { token: customerToken });
-    const candidate = pending.body.data.find((item) => item.status === 'pending' || item.status === 'searching_driver');
+    const pending = await api<{ data: OrderData[] }>('GET', '/api/v1/orders?limit=10', {
+      token: customerToken,
+    });
+    const candidate = pending.body.data.find(
+      (item) => item.status === 'pending' || item.status === 'searching_driver',
+    );
 
     if (!candidate) {
-      fail(`tidak bisa membuat order (HTTP ${created.status}) dan tidak ada order pending; selesaikan order aktif dulu`);
+      fail(
+        `tidak bisa membuat order (HTTP ${created.status}) dan tidak ada order pending; selesaikan order aktif dulu`,
+      );
       process.exit(1);
     }
 
@@ -267,9 +273,13 @@ async function main(): Promise<void> {
   }
 
   say('2. Tiket kanal & batas akses');
-  const ticketForOther = await api<{ error: { code: string } }>('POST', `/api/v1/orders/${orderId}/channel-ticket`, {
-    token: other.body.data.access_token,
-  });
+  const ticketForOther = await api<{ error: { code: string } }>(
+    'POST',
+    `/api/v1/orders/${orderId}/channel-ticket`,
+    {
+      token: other.body.data.access_token,
+    },
+  );
   check(`penumpang lain ditolak (HTTP ${ticketForOther.status})`, ticketForOther.status === 404);
 
   const ticketForUnassignedDriver = await api<{ error: { code: string } }>(
@@ -277,31 +287,56 @@ async function main(): Promise<void> {
     `/api/v1/orders/${orderId}/channel-ticket`,
     { token: driverToken },
   );
-  check(`driver belum ditugaskan ditolak (HTTP ${ticketForUnassignedDriver.status})`, ticketForUnassignedDriver.status === 404);
+  check(
+    `driver belum ditugaskan ditolak (HTTP ${ticketForUnassignedDriver.status})`,
+    ticketForUnassignedDriver.status === 404,
+  );
 
-  const anonymousTicket = await api<{ error: { code: string } }>('POST', `/api/v1/orders/${orderId}/channel-ticket`);
+  const anonymousTicket = await api<{ error: { code: string } }>(
+    'POST',
+    `/api/v1/orders/${orderId}/channel-ticket`,
+  );
   check(`tanpa token ditolak (HTTP ${anonymousTicket.status})`, anonymousTicket.status === 401);
 
-  const plainGet = await api<{ error: { code: string } }>('GET', `/api/v1/orders/${orderId}/channel?ticket=x`);
-  check(`GET tanpa upgrade → 426 (dapat ${plainGet.status} ${plainGet.body?.error?.code ?? ''})`, plainGet.status === 426);
+  const plainGet = await api<{ error: { code: string } }>(
+    'GET',
+    `/api/v1/orders/${orderId}/channel?ticket=x`,
+  );
+  check(
+    `GET tanpa upgrade → 426 (dapat ${plainGet.status} ${plainGet.body?.error?.code ?? ''})`,
+    plainGet.status === 426,
+  );
 
-  const ticket = await api<{ data: TicketData }>('POST', `/api/v1/orders/${orderId}/channel-ticket`, {
-    token: customerToken,
-  });
+  const ticket = await api<{ data: TicketData }>(
+    'POST',
+    `/api/v1/orders/${orderId}/channel-ticket`,
+    {
+      token: customerToken,
+    },
+  );
   check('tiket kanal diterbitkan untuk penumpang', ticket.status === 200);
-  check(`URL kanal memakai wss (${ticket.body.data.url})`, ticket.body.data.url.startsWith('wss://'));
+  check(
+    `URL kanal memakai ws/wss (${ticket.body.data.url})`,
+    /^wss?:\/\//.test(ticket.body.data.url),
+  );
   check('tiket berumur pendek (60 dtk)', ticket.body.data.expires_in_seconds === 60);
 
   const channelUrl = ticket.body.data.url;
 
   const withoutTicket = new ChannelClient(channelUrl, null);
   const closedWithoutTicket = await withoutTicket.waitUntilClosed(8_000);
-  check(`tanpa tiket tidak terhubung (kode ${closedWithoutTicket})`, closedWithoutTicket !== null && closedWithoutTicket !== 1000);
+  check(
+    `tanpa tiket tidak terhubung (kode ${closedWithoutTicket})`,
+    closedWithoutTicket !== null && closedWithoutTicket !== 1000,
+  );
   withoutTicket.close();
 
   const invalidTicket = new ChannelClient(channelUrl, 'tiket-palsu');
   const closedWithBadTicket = await invalidTicket.waitUntilClosed(8_000);
-  check(`tiket palsu ditolak (kode ${closedWithBadTicket})`, closedWithBadTicket !== null && closedWithBadTicket !== 1000);
+  check(
+    `tiket palsu ditolak (kode ${closedWithBadTicket})`,
+    closedWithBadTicket !== null && closedWithBadTicket !== 1000,
+  );
   invalidTicket.close();
 
   // Guard origin: halaman di host worker ini sendiri **wajib** bisa menyambung (dashboard
@@ -355,12 +390,19 @@ async function main(): Promise<void> {
 
   // Sebelum ACC driver belum terikat ke order ini; menyiarkan posisinya ke penumpang
   // justru salah (penumpang belum punya driver). Ini bukan kegagalan, tapi kontrak.
-  const prematureEvent = await customerChannel.waitFor((event) => event.type === 'driver.location', 1_500);
+  const prematureEvent = await customerChannel.waitFor(
+    (event) => event.type === 'driver.location',
+    1_500,
+  );
   check('tidak ada event lokasi sebelum ACC', prematureEvent === null);
 
-  const pendingBeforeAccept = await api<{ data: { status: string } }>('GET', `/api/v1/orders/${orderId}/track`, {
-    token: customerToken,
-  });
+  const pendingBeforeAccept = await api<{ data: { status: string } }>(
+    'GET',
+    `/api/v1/orders/${orderId}/track`,
+    {
+      token: customerToken,
+    },
+  );
   check('track masih `pending` sebelum ACC', pendingBeforeAccept.body.data.status === 'pending');
 
   say('5. Transisi status terdorong lewat kanal');
@@ -376,12 +418,19 @@ async function main(): Promise<void> {
     assignedEvent !== null,
   );
 
-  const driverTicket = await api<{ data: TicketData }>('POST', `/api/v1/orders/${orderId}/channel-ticket`, {
-    token: driverToken,
-  });
+  const driverTicket = await api<{ data: TicketData }>(
+    'POST',
+    `/api/v1/orders/${orderId}/channel-ticket`,
+    {
+      token: driverToken,
+    },
+  );
   check('driver yang ditugaskan boleh minta tiket', driverTicket.status === 200);
 
-  const driverChannel = new ChannelClient(channelUrl, driverTicket.status === 200 ? driverTicket.body.data.ticket : null);
+  const driverChannel = new ChannelClient(
+    channelUrl,
+    driverTicket.status === 200 ? driverTicket.body.data.ticket : null,
+  );
   const driverReady = await driverChannel.waitFor((event) => event.type === 'ready', 8_000);
   check('kanal driver tersambung', driverReady !== null);
 
@@ -394,7 +443,8 @@ async function main(): Promise<void> {
   await api('POST', '/api/v1/driver/location', { token: driverToken, body: onTheWayToPickup });
 
   const driverSeesLocation = await driverChannel.waitFor(
-    (event) => event.type === 'driver.location' && event.driver_location.lat === onTheWayToPickup.lat,
+    (event) =>
+      event.type === 'driver.location' && event.driver_location.lat === onTheWayToPickup.lat,
     8_000,
   );
   check('driver juga menerima event yang sama', driverSeesLocation !== null);
@@ -412,7 +462,8 @@ async function main(): Promise<void> {
   }
 
   const customerSeesSame = await customerChannel.waitFor(
-    (event) => event.type === 'driver.location' && event.driver_location.lat === onTheWayToPickup.lat,
+    (event) =>
+      event.type === 'driver.location' && event.driver_location.lat === onTheWayToPickup.lat,
     8_000,
   );
   check('penumpang menerima event lokasi yang sama', customerSeesSame !== null);
@@ -421,7 +472,9 @@ async function main(): Promise<void> {
     customerSeesSame?.type === 'driver.location' && customerSeesSame.route?.leg === 'pickup',
   );
 
-  const completedPickup = await api('POST', `/api/v1/orders/${orderId}/pickup-complete`, { token: driverToken });
+  const completedPickup = await api('POST', `/api/v1/orders/${orderId}/pickup-complete`, {
+    token: driverToken,
+  });
   check('tombol "sudah sampai"', completedPickup.status === 200);
 
   const tripEvent = await customerChannel.waitFor(
@@ -432,7 +485,10 @@ async function main(): Promise<void> {
 
   await api('POST', '/api/v1/driver/location', {
     token: driverToken,
-    body: { lat: PICKUP.lat + (DROP.lat - PICKUP.lat) * 0.5, lng: PICKUP.lng + (DROP.lng - PICKUP.lng) * 0.5 },
+    body: {
+      lat: PICKUP.lat + (DROP.lat - PICKUP.lat) * 0.5,
+      lng: PICKUP.lng + (DROP.lng - PICKUP.lng) * 0.5,
+    },
   });
 
   const tripProgress = await customerChannel.waitFor(
@@ -460,9 +516,13 @@ async function main(): Promise<void> {
   const staffSession = await staffLogin();
   check('login staf (sesi cookie)', staffSession !== null);
 
-  const staffTicket = await api<{ data: TicketData }>('POST', `/api/v1/admin/orders/${orderId}/channel-ticket`, {
-    headers: sessionHeaders(staffSession),
-  });
+  const staffTicket = await api<{ data: TicketData }>(
+    'POST',
+    `/api/v1/admin/orders/${orderId}/channel-ticket`,
+    {
+      headers: sessionHeaders(staffSession),
+    },
+  );
   check('staf dengan sesi boleh minta tiket', staffTicket.status === 200);
 
   const staffChannel = new ChannelClient(
@@ -480,7 +540,10 @@ async function main(): Promise<void> {
   // di halaman simulasi tidak perlu menebak posisi sendiri.
   await api('POST', '/api/v1/driver/location', {
     token: driverToken,
-    body: { lat: PICKUP.lat + (DROP.lat - PICKUP.lat) * 0.75, lng: PICKUP.lng + (DROP.lng - PICKUP.lng) * 0.75 },
+    body: {
+      lat: PICKUP.lat + (DROP.lat - PICKUP.lat) * 0.75,
+      lng: PICKUP.lng + (DROP.lng - PICKUP.lng) * 0.75,
+    },
   });
 
   const staffSeesLocation = await staffChannel.waitFor(
@@ -495,7 +558,10 @@ async function main(): Promise<void> {
     'POST',
     '/api/v1/admin/simulation/requests/channel-ticket',
   );
-  check(`tiket feed staf tanpa sesi ditolak (HTTP ${staffFeedWithoutSession.status})`, staffFeedWithoutSession.status === 401);
+  check(
+    `tiket feed staf tanpa sesi ditolak (HTTP ${staffFeedWithoutSession.status})`,
+    staffFeedWithoutSession.status === 401,
+  );
 
   const staffFeedTicket = await api<{ data: TicketData }>(
     'POST',
@@ -519,15 +585,23 @@ async function main(): Promise<void> {
     'POST',
     '/api/v1/driver/orders/channel-ticket',
   );
-  check(`tiket feed driver tanpa token ditolak (HTTP ${driverFeedWithoutToken.status})`, driverFeedWithoutToken.status === 401);
+  check(
+    `tiket feed driver tanpa token ditolak (HTTP ${driverFeedWithoutToken.status})`,
+    driverFeedWithoutToken.status === 401,
+  );
 
-  const driverFeedTicket = await api<{ data: TicketData }>('POST', '/api/v1/driver/orders/channel-ticket', {
-    token: driverToken,
-  });
+  const driverFeedTicket = await api<{ data: TicketData }>(
+    'POST',
+    '/api/v1/driver/orders/channel-ticket',
+    {
+      token: driverToken,
+    },
+  );
   check('driver boleh minta tiket feed tawaran', driverFeedTicket.status === 200);
   check(
     `URL feed driver benar (${driverFeedTicket.status === 200 ? driverFeedTicket.body.data.url : '-'})`,
-    driverFeedTicket.status === 200 && driverFeedTicket.body.data.url.endsWith('/api/v1/driver/orders/channel'),
+    driverFeedTicket.status === 200 &&
+      driverFeedTicket.body.data.url.endsWith('/api/v1/driver/orders/channel'),
   );
 
   const driverFeed = new ChannelClient(
@@ -539,7 +613,11 @@ async function main(): Promise<void> {
 
   // Driver harus online di dekat titik jemput: feed tawaran hanya menyasar driver yang
   // posisinya diketahui dan statusnya online, seperti order nyata yang ditawarkan.
-  const feedPickup = { lat: PICKUP.lat + 0.002, lng: PICKUP.lng + 0.002, address: 'Titik jemput uji feed' };
+  const feedPickup = {
+    lat: PICKUP.lat + 0.002,
+    lng: PICKUP.lng + 0.002,
+    address: 'Titik jemput uji feed',
+  };
   const feedDrop = { lat: DROP.lat, lng: DROP.lng, address: 'Tujuan uji feed' };
 
   const availability = await api('POST', '/api/v1/driver/availability', {
@@ -571,7 +649,8 @@ async function main(): Promise<void> {
   );
   check(
     `chat sebelum ada driver ditolak (HTTP ${chatTanpaDriver.status} ${chatTanpaDriver.body?.error?.code ?? ''})`,
-    chatTanpaDriver.status === 409 && chatTanpaDriver.body?.error?.code === 'ORDER_DRIVER_NOT_ASSIGNED',
+    chatTanpaDriver.status === 409 &&
+      chatTanpaDriver.body?.error?.code === 'ORDER_DRIVER_NOT_ASSIGNED',
   );
 
   const availableEvent = await staffFeed.waitFor(
@@ -640,12 +719,22 @@ async function main(): Promise<void> {
 
   say('8. Chat penumpang ↔ driver (kanal order yang sama)');
 
-  const customerMessage = await api<{ data: ChatMessageDTO }>('POST', `/api/v1/orders/${orderId}/messages`, {
-    token: customerToken,
-    body: { body: 'Saya tunggu di depan halte, pakai jaket biru' },
-  });
-  check(`penumpang mengirim pesan (HTTP ${customerMessage.status})`, customerMessage.status === 201);
-  check('pesan tercatat atas nama penumpang', customerMessage.body.data?.sender_role === 'customer');
+  const customerMessage = await api<{ data: ChatMessageDTO }>(
+    'POST',
+    `/api/v1/orders/${orderId}/messages`,
+    {
+      token: customerToken,
+      body: { body: 'Saya tunggu di depan halte, pakai jaket biru' },
+    },
+  );
+  check(
+    `penumpang mengirim pesan (HTTP ${customerMessage.status})`,
+    customerMessage.status === 201,
+  );
+  check(
+    'pesan tercatat atas nama penumpang',
+    customerMessage.body.data?.sender_role === 'customer',
+  );
   check(
     `nama pengirim ikut dikirim (${customerMessage.body.data?.sender_name || '-'})`,
     (customerMessage.body.data?.sender_name ?? '').length > 0,
@@ -664,10 +753,14 @@ async function main(): Promise<void> {
     pass(`isi: "${driverSeesChat.message.body}" dari ${driverSeesChat.message.sender_name}`);
   }
 
-  const emptyMessage = await api<{ error: { code: string } }>('POST', `/api/v1/orders/${orderId}/messages`, {
-    token: customerToken,
-    body: { body: '   ' },
-  });
+  const emptyMessage = await api<{ error: { code: string } }>(
+    'POST',
+    `/api/v1/orders/${orderId}/messages`,
+    {
+      token: customerToken,
+      body: { body: '   ' },
+    },
+  );
   check(`pesan kosong ditolak 400 (dapat ${emptyMessage.status})`, emptyMessage.status === 400);
 
   const tooLongMessage = await api<{ error: { code: string } }>(
@@ -680,18 +773,32 @@ async function main(): Promise<void> {
     tooLongMessage.status === 400,
   );
 
-  const otherChat = await api<{ error: { code: string } }>('GET', `/api/v1/orders/${orderId}/messages`, {
-    token: other.body.data.access_token,
-  });
-  check(`penumpang lain tidak bisa membaca percakapan (HTTP ${otherChat.status})`, otherChat.status === 404);
+  const otherChat = await api<{ error: { code: string } }>(
+    'GET',
+    `/api/v1/orders/${orderId}/messages`,
+    {
+      token: other.body.data.access_token,
+    },
+  );
+  check(
+    `penumpang lain tidak bisa membaca percakapan (HTTP ${otherChat.status})`,
+    otherChat.status === 404,
+  );
 
-  const anonymousChat = await api<{ error: { code: string } }>('GET', `/api/v1/orders/${orderId}/messages`);
+  const anonymousChat = await api<{ error: { code: string } }>(
+    'GET',
+    `/api/v1/orders/${orderId}/messages`,
+  );
   check(`tanpa token ditolak (HTTP ${anonymousChat.status})`, anonymousChat.status === 401);
 
-  const driverMessage = await api<{ data: ChatMessageDTO }>('POST', `/api/v1/orders/${orderId}/messages`, {
-    token: driverToken,
-    body: { body: 'Siap, saya berhenti di depan halte' },
-  });
+  const driverMessage = await api<{ data: ChatMessageDTO }>(
+    'POST',
+    `/api/v1/orders/${orderId}/messages`,
+    {
+      token: driverToken,
+      body: { body: 'Siap, saya berhenti di depan halte' },
+    },
+  );
   check(`driver membalas (HTTP ${driverMessage.status})`, driverMessage.status === 201);
   check('balasan tercatat atas nama driver', driverMessage.body.data?.sender_role === 'driver');
 
@@ -703,9 +810,13 @@ async function main(): Promise<void> {
 
   // Layar chat driver dibuka: riwayat turun sebagai snapshot dan sekaligus menandai pesan
   // penumpang sebagai dibaca. Tidak ada aksi "tandai dibaca" terpisah yang bisa terlupa.
-  const driverThread = await api<{ data: ChatMessageDTO[] }>('GET', `/api/v1/orders/${orderId}/messages`, {
-    token: driverToken,
-  });
+  const driverThread = await api<{ data: ChatMessageDTO[] }>(
+    'GET',
+    `/api/v1/orders/${orderId}/messages`,
+    {
+      token: driverToken,
+    },
+  );
   check(
     `driver membaca riwayat (${driverThread.body.data?.length ?? 0} pesan)`,
     driverThread.status === 200 && (driverThread.body.data?.length ?? 0) >= 2,
@@ -718,14 +829,20 @@ async function main(): Promise<void> {
   );
   check(
     'pesan penumpang langsung bertanda dibaca di respons yang sama',
-    driverThread.body.data?.some((message) => message.sender_role === 'customer' && message.read_at !== null) ?? false,
+    driverThread.body.data?.some(
+      (message) => message.sender_role === 'customer' && message.read_at !== null,
+    ) ?? false,
   );
 
   const readEvent = await customerChannel.waitFor(
-    (event) => event.type === 'chat.read' && event.last_read_message_id === customerMessage.body.data.id,
+    (event) =>
+      event.type === 'chat.read' && event.last_read_message_id === customerMessage.body.data.id,
     8_000,
   );
-  check(`penumpang menerima tanda dibaca \`chat.read\`${readEvent ? '' : ` (diagnosa: ${JSON.stringify(customerChannel.snapshot())})`}`, readEvent !== null);
+  check(
+    `penumpang menerima tanda dibaca \`chat.read\`${readEvent ? '' : ` (diagnosa: ${JSON.stringify(customerChannel.snapshot())})`}`,
+    readEvent !== null,
+  );
 
   // Penambal celah setelah kanal tersambung ulang: klien mengirim id pesan terakhir yang
   // dipegangnya dan hanya menerima sisanya — bukan seluruh riwayat lagi.
@@ -742,7 +859,9 @@ async function main(): Promise<void> {
   );
   check(
     'pesan driver bertanda dibaca setelah penumpang membuka layarnya',
-    newer.body.data?.some((message) => message.id === driverMessage.body.data.id && message.read_at !== null) ?? false,
+    newer.body.data?.some(
+      (message) => message.id === driverMessage.body.data.id && message.read_at !== null,
+    ) ?? false,
   );
 
   say('9. Beres-beres');
@@ -763,18 +882,26 @@ async function main(): Promise<void> {
 
   // Setelah perjalanan selesai percakapan menjadi **baca saja**: riwayatnya tetap terbuka
   // (kasus barang tertinggal), tapi klien tidak bisa lagi memulai percakapan baru.
-  const readAfterCompletion = await api<{ data: ChatMessageDTO[] }>('GET', `/api/v1/orders/${orderId}/messages`, {
-    token: customerToken,
-  });
+  const readAfterCompletion = await api<{ data: ChatMessageDTO[] }>(
+    'GET',
+    `/api/v1/orders/${orderId}/messages`,
+    {
+      token: customerToken,
+    },
+  );
   check(
     `riwayat tetap bisa dibaca setelah selesai (HTTP ${readAfterCompletion.status}, ${readAfterCompletion.body.data?.length ?? 0} pesan)`,
     readAfterCompletion.status === 200 && (readAfterCompletion.body.data?.length ?? 0) >= 2,
   );
 
-  const sendAfterCompletion = await api<{ error: { code: string } }>('POST', `/api/v1/orders/${orderId}/messages`, {
-    token: customerToken,
-    body: { body: 'Barang saya tertinggal' },
-  });
+  const sendAfterCompletion = await api<{ error: { code: string } }>(
+    'POST',
+    `/api/v1/orders/${orderId}/messages`,
+    {
+      token: customerToken,
+      body: { body: 'Barang saya tertinggal' },
+    },
+  );
   check(
     `mengirim setelah selesai ditutup (HTTP ${sendAfterCompletion.status} ${sendAfterCompletion.body?.error?.code ?? ''})`,
     sendAfterCompletion.status === 409 && sendAfterCompletion.body?.error?.code === 'CHAT_CLOSED',

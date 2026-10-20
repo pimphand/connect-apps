@@ -4,6 +4,7 @@ import { issueChannelTicket } from '@/realtime/channel-ticket';
 import {
   channelAllowsRole,
   channelPathFor,
+  channelSocketUrl,
   expectedChannelKey,
   matchChannelPath,
   mintChannelTicket,
@@ -23,7 +24,11 @@ function channelRequest(path: string, ticket: string): Request {
   });
 }
 
-async function ticketFor(channelKey: string, role: 'customer' | 'driver' | 'staff', subjectId: string) {
+async function ticketFor(
+  channelKey: string,
+  role: 'customer' | 'driver' | 'staff',
+  subjectId: string,
+) {
   return (await issueChannelTicket({ channelKey, role, subjectId })).ticket;
 }
 
@@ -106,7 +111,9 @@ describe('resolveChannelRequest', () => {
 
   it('menerima tiket driver pada kanal feed tawaran', async () => {
     const ticket = await ticketFor(driverOffersChannelKey(DRIVER_A), 'driver', DRIVER_A);
-    const resolved = await resolveChannelRequest(channelRequest('/api/v1/driver/orders/channel', ticket));
+    const resolved = await resolveChannelRequest(
+      channelRequest('/api/v1/driver/orders/channel', ticket),
+    );
 
     expect(resolved.ok).toBe(true);
     if (resolved.ok) expect(resolved.key).toBe(driverOffersChannelKey(DRIVER_A));
@@ -164,15 +171,49 @@ describe('resolveChannelRequest', () => {
   });
 
   it('menolak jalur yang bukan kanal', async () => {
-    const resolved = await resolveChannelRequest(channelRequest('/api/v1/driver/orders/available', ''));
+    const resolved = await resolveChannelRequest(
+      channelRequest('/api/v1/driver/orders/available', ''),
+    );
 
     expect(resolved).toMatchObject({ ok: false, status: 404 });
   });
 });
 
+describe('channelSocketUrl', () => {
+  const requestUrl = new URL('https://admin.test/api/v1/orders/x/channel-ticket');
+
+  it('memakai alamat gateway saat dikonfigurasi dan menormalkan skemanya', () => {
+    expect(
+      channelSocketUrl({
+        baseUrl: 'https://ws.admin.test',
+        requestUrl,
+        kind: 'staff-requests',
+        key: STAFF_REQUESTS_CHANNEL_KEY,
+      }),
+    ).toBe('wss://ws.admin.test/api/v1/admin/simulation/requests/channel');
+
+    expect(
+      channelSocketUrl({
+        baseUrl: 'http://localhost:8090/',
+        requestUrl,
+        kind: 'driver-offers',
+        key: driverOffersChannelKey(DRIVER_A),
+      }),
+    ).toBe('ws://localhost:8090/api/v1/driver/orders/channel');
+  });
+
+  it('jatuh ke host request saat alamat gateway kosong', () => {
+    expect(channelSocketUrl({ baseUrl: null, requestUrl, kind: 'order', key: ORDER_ID })).toBe(
+      `wss://admin.test/api/v1/orders/${ORDER_ID}/channel`,
+    );
+  });
+});
+
 describe('mintChannelTicket', () => {
   it('mengembalikan URL socket + tiket yang langsung diterima kanalnya', async () => {
-    const requestUrl = new URL('https://admin.test/api/v1/admin/simulation/requests/channel-ticket');
+    const requestUrl = new URL(
+      'https://admin.test/api/v1/admin/simulation/requests/channel-ticket',
+    );
 
     const ticket = await mintChannelTicket({
       kind: 'staff-requests',

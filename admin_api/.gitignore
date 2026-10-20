@@ -13,8 +13,11 @@ test-results/
 # project-nya — tidak pernah ikut ter-commit karena tersimpan di folder ini.
 *firebase-adminsdk*.json
 
-# Cloudflare
-.wrangler/
+# Berkas unggahan lokal saat dev (`UPLOAD_DIR` bawaan) dan saat unit test.
+uploads/
+.vitest-uploads/
+
+# Sisa variabel dev Cloudflare yang mungkin masih ada di mesin developer.
 .dev.vars
 .dev.vars.*
 .DS_Store

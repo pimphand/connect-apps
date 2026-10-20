@@ -6,16 +6,7 @@ import tseslint from 'typescript-eslint';
 export default defineConfig(
   {
     // File .astro diperiksa lewat `bun run check` (astro check), bukan ESLint.
-    ignores: [
-      'dist/**',
-      '.astro/**',
-      'node_modules/**',
-      'drizzle/**',
-      '**/*.astro',
-      'coverage/**',
-      // Tipe yang dibuat `wrangler types` (berisi eslint-disable bawaan).
-      'worker-configuration.d.ts',
-    ],
+    ignores: ['dist/**', '.astro/**', 'node_modules/**', 'drizzle/**', '**/*.astro', 'coverage/**'],
   },
   js.configs.recommended,
   ...tseslint.configs.recommended,
@@ -50,17 +41,9 @@ export default defineConfig(
     },
   },
   {
-    // Logger terstruktur dan skrip CLI memang menulis ke stdout.
-    files: ['src/lib/logging.ts', 'src/db/seed.ts', 'scripts/**/*.ts'],
-    rules: { 'no-console': 'off' },
-  },
-  {
-    // Runtime container (docker/serve.mjs) dijalankan di Node/Bun: pakai global
-    // Node dan menulis log ke stdout, seperti skrip scripts/ di atas.
-    files: ['docker/**/*.{mjs,js,cjs}'],
-    languageOptions: {
-      globals: { process: 'readonly', console: 'readonly' },
-    },
+    // Logger terstruktur, skrip CLI, dan entry server (src/server/main.ts) memang
+    // menulis ke stdout.
+    files: ['src/lib/logging.ts', 'src/db/seed.ts', 'src/server/main.ts', 'scripts/**/*.ts'],
     rules: { 'no-console': 'off' },
   },
 );

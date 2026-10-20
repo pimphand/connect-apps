@@ -2,16 +2,14 @@
 import { defineConfig } from 'astro/config';
 import vue from '@astrojs/vue';
 import tailwindcss from '@tailwindcss/vite';
-import cloudflare from '@astrojs/cloudflare';
+import node from '@astrojs/node';
 
 export default defineConfig({
   output: 'server',
-  // Adapter Cloudflare: dev & build lewat @cloudflare/vite-plugin.
-  // Binding dari wrangler.jsonc (HYPERDRIVE, ASSETS) terbaca otomatis di `astro dev`.
-  adapter: cloudflare({
-    // Tidak ada <Image>/astro:assets di proyek ini; lewati transformasi gambar Cloudflare.
-    imageService: 'passthrough',
-  }),
+  // Deploy VPS: aplikasi berjalan sebagai proses Node biasa (tanpa Workers/wrangler).
+  // Mode `middleware` dipakai karena kanal realtime butuh event `upgrade` dari HTTP server
+  // sendiri — handler Astro dipasang di dalam server itu (lihat src/server/main.ts).
+  adapter: node({ mode: 'middleware' }),
   integrations: [vue()],
   // cast: bun menaruh dua copy fisik vite (astro nested) — tipenya identik tapi path berbeda, jadi TS menganggapnya type berbeda.
   vite: { plugins: [/** @type {any} */ (tailwindcss())] },
@@ -49,8 +47,7 @@ export default defineConfig({
       },
     },
   },
-  // Proyek ini tidak memakai Astro sessions (session dashboard disimpan di Postgres),
-  // jadi nonaktifkan supaya adapter tidak auto-provision namespace KV "SESSION" saat deploy.
+  // Proyek ini tidak memakai Astro sessions (session dashboard disimpan di Postgres).
   session: false,
   server: { port: 4321, host: true },
 });

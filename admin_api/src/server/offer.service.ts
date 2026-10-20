@@ -8,7 +8,11 @@ import { DEFAULT_OFFER_RANKING, rankOfferCandidates } from '@/lib/offer-ranking'
 import { isAvailableOrder, isOfferableServiceType, vehicleTypeForService } from '@/types/orders';
 
 import { getDriverRatingSummaries } from './rating.service';
-import { getOfferAllocationSettings, getOfferRadiusMeters, type OfferAllocationSettings } from './settings.service';
+import {
+  getOfferAllocationSettings,
+  getOfferRadiusMeters,
+  type OfferAllocationSettings,
+} from './settings.service';
 
 /**
  * Alokasi order ke driver berbasis gelombang (docs/phase3_rating.md §15).
@@ -45,7 +49,7 @@ export function scoreAfterRecovery(scoreX10: number, recoveryX10: number): numbe
  * Batas akhir jendela tawaran: `offered_at + window_seconds`.
  *
  * Dipisah sebagai fungsi murni supaya jamnya bisa diuji tanpa database maupun waktu nyata,
- * dan supaya `expires_at` di baris tawaran, alarm Durable Object, dan jendela yang dilihat
+ * dan supaya `expires_at` di baris tawaran, timer penjadwal, dan jendela yang dilihat
  * driver selalu berasal dari perhitungan yang sama.
  */
 export function offerExpiryAt(offeredAt: Date, windowSeconds: number): Date {
@@ -168,7 +172,10 @@ export async function selectOfferRecipients(
     options.limit ?? settings.wave_size,
   );
 
-  return ranked.map((entry) => ({ driverId: entry.driverId, distanceMeters: entry.distanceMeters }));
+  return ranked.map((entry) => ({
+    driverId: entry.driverId,
+    distanceMeters: entry.distanceMeters,
+  }));
 }
 
 /**
@@ -275,7 +282,9 @@ export async function recordOfferDeclined(input: {
 
   await db
     .update(drivers)
-    .set({ scoreX10: sql`GREATEST(${MIN_SCORE_X10}, ${drivers.scoreX10} - ${settings.penalty_decline_x10})` })
+    .set({
+      scoreX10: sql`GREATEST(${MIN_SCORE_X10}, ${drivers.scoreX10} - ${settings.penalty_decline_x10})`,
+    })
     .where(eq(drivers.id, input.driverId));
 }
 
@@ -310,7 +319,9 @@ export async function recordOfferDeclinedOrExcluded(input: {
   if (updated.length > 0) {
     await db
       .update(drivers)
-      .set({ scoreX10: sql`GREATEST(${MIN_SCORE_X10}, ${drivers.scoreX10} - ${settings.penalty_decline_x10})` })
+      .set({
+        scoreX10: sql`GREATEST(${MIN_SCORE_X10}, ${drivers.scoreX10} - ${settings.penalty_decline_x10})`,
+      })
       .where(eq(drivers.id, input.driverId));
     return;
   }
@@ -350,8 +361,8 @@ export interface OfferSweep {
  * driver yang tidak merespons. Penalti hanya ditulis bila conditional UPDATE berhasil, jadi
  * alarm/cron yang berjalan bersamaan tidak pernah menambah penalti dua kali.
  *
- * `onlyOrderId` mempersempit ke satu order — itulah jalur yang dipakai alarm Durable Object
- * per order (lihat `offer-scheduler.service.ts`).
+ * `onlyOrderId` mempersempit ke satu order — itulah jalur yang dipakai timer per order
+ * (lihat `offer-scheduler.service.ts`).
  */
 async function sweepExpiredOffers(now: Date, onlyOrderId?: string): Promise<OfferSweep> {
   const settings = await getOfferAllocationSettings();
@@ -378,7 +389,9 @@ async function sweepExpiredOffers(now: Date, onlyOrderId?: string): Promise<Offe
     transitioned.push({ orderId: offer.orderId, driverId: offer.driverId });
     await db
       .update(drivers)
-      .set({ scoreX10: sql`GREATEST(${MIN_SCORE_X10}, ${drivers.scoreX10} - ${settings.penalty_silent_x10})` })
+      .set({
+        scoreX10: sql`GREATEST(${MIN_SCORE_X10}, ${drivers.scoreX10} - ${settings.penalty_silent_x10})`,
+      })
       .where(eq(drivers.id, offer.driverId));
   }
 
@@ -406,7 +419,7 @@ export async function sweepExpiredOfferWaves(now = new Date()): Promise<{
   };
 }
 
-/** Sapuan satu order untuk alarm Durable Object: mengembalikan driver yang tawarannya habis. */
+/** Sapuan satu order untuk timer penjadwal: mengembalikan driver yang tawarannya habis. */
 export async function sweepExpiredOffersForOrder(
   orderId: string,
   now = new Date(),
@@ -438,7 +451,9 @@ export async function recoverDriverScores(): Promise<number> {
 
   const updated = await db
     .update(drivers)
-    .set({ scoreX10: sql`LEAST(${MAX_SCORE_X10}, ${drivers.scoreX10} + ${settings.score_recovery_per_minute_x10})` })
+    .set({
+      scoreX10: sql`LEAST(${MAX_SCORE_X10}, ${drivers.scoreX10} + ${settings.score_recovery_per_minute_x10})`,
+    })
     .where(
       and(
         eq(drivers.isOnline, true),

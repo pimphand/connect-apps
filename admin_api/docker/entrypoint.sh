@@ -1,61 +1,54 @@
 #!/bin/sh
 # ---------------------------------------------------------------------------
-# Jalur masuk container Connect Admin API.
+# Jalur masuk container Connect Admin API (VPS, tanpa Cloudflare/wrangler).
 #
 # Konfigurasi otomatis — `docker compose up -d --build` cukup, tanpa menyiapkan
 # .env lebih dulu:
 #
-#   1. Rahasia wajib (JWT_SECRET, WS_TOKEN_SECRET) digenerate sekali kalau
-#      kosong/pendek, lalu disimpan di $CONFIG_DIR/secrets.env (volume
-#      `admin-config`) supaya sesi login tetap valid setelah container dibuat
-#      ulang. Nilai yang diisi eksplisit lewat environment SELALU menang.
+#   1. Rahasia wajib (JWT_SECRET, WS_TOKEN_SECRET, WS_INTERNAL_TOKEN) digenerate
+#      sekali kalau kosong/pendek, lalu disimpan di $CONFIG_DIR/secrets.env (volume
+#      `admin-config`) supaya sesi login tetap valid setelah container dibuat ulang
+#      dan gateway WebSocket memakai token internal yang sama. Nilai yang diisi
+#      eksplisit lewat environment SELALU menang.
 #   2. .env ditulis ulang dari environment container supaya perintah manual di
-#      dalam kontainer (`bun run db:seed`, skrip tsx) menemukan nilai yang sama.
-#   3. Koneksi Hyperdrive lokal diturunkan dari DATABASE_URL.
-#   4. Migrasi drizzle otomatis (AUTO_MIGRATE, bawaan true) dengan retry sampai
+#      dalam kontainer (`db:seed`, skrip tsx) menemukan nilai yang sama.
+#   3. Migrasi drizzle otomatis (AUTO_MIGRATE, bawaan true) dengan retry sampai
 #      database menerima koneksi.
-#   5. Seed data contoh opsional (AUTO_SEED, bawaan false — seed menghapus isi
+#   4. Seed data contoh opsional (AUTO_SEED, bawaan false — seed menghapus isi
 #      tabel, jadi tidak pernah aktif tanpa diminta).
-#   6. Perintah tambahan: `docker compose run --rm admin_api <perintah>`
+#   5. Perintah tambahan: `docker compose run --rm admin_api <perintah>`
 #      menjalankan <perintah> itu SETELAH langkah config/migrasi di atas,
 #      bukan menyalakan server.
 #
-# Container menjalankan semua komponen aplikasi dengan Miniflare (docker/serve.mjs):
-# HTTP + aset, Durable Object WebSocket OrderChannel, R2 lokal (gambar chat),
-# binding Hyperdrive/DATABASE_URL, dan Cron Trigger offer-scheduler. Satu-satunya
-# yang TIDAK ditangani container adalah database: compose menjalankan Postgres
-# lokal (service `db`, host port 5433) dan DATABASE_URL menunjuk ke sana; tanpa
-# compose, DATABASE_URL boleh menunjuk Postgres eksternal (Supabase/Neon).
-#
-# Catatan: `wrangler dev` SENGAJA tidak dipakai di container. Lapisan
-# ProxyWorker-nya menggantung di dalam Docker (workerd-core menerima koneksi TCP
-# tapi tidak pernah memprosesnya — mereproduksi bahkan dengan worker polos;
-# issue upstream cloudflare/workers-sdk#6280). Miniflare adalah mesin lokal yang
-# sama dengan yang dipakai wrangler dev, hanya lapisan proxy-nya yang dilewati.
+# Proses yang dijalankan: `src/server/main.ts` — server Node yang melayani HTTP +
+# aset, API internal untuk gateway (otorisasi kanal), dan penjadwal tawaran.
+# Koneksi WebSocket dipegang container terpisah `ws_gateway` (Go). Tidak ada Worker,
+# Miniflare, Durable Object, R2, atau Hyperdrive lagi.
 #
 # Variabel:
 #   PORT          port server di dalam container (bawaan 8787)
+#   UPLOAD_DIR    direktori berkas gambar (bawaan /app/data/uploads)
 #   CONFIG_DIR    tempat secrets.env disimpan (bawaan /app/.config)
 #   AUTO_MIGRATE  "true" (bawaan) → jalankan `drizzle-kit migrate` sebelum server
 #   AUTO_SEED     "false" (bawaan) → isi data contoh sekali setelah migrasi;
 #                 menghapus isi tabel, jadi nyalakan hanya untuk database dev
-#   AUTO_CRON     "false" (bawaan) → picu Cron Trigger lokal tiap menit; aktifkan
-#                 hanya kalau container ini pengganti deploy Worker, karena
-#                 offer-scheduler bisa berjalan dua kali bila Worker produksi
-#                 juga masih menjalankan cron terhadap database yang sama.
+#   AUTO_CRON     "true" (bawaan) → penjadwal tawaran in-process tiap menit.
+#                 Matikan (`false`) hanya kalau proses lain sudah menjalankan
+#                 penjadwal terhadap database yang sama.
 # ---------------------------------------------------------------------------
 set -eu
 
 PORT="${PORT:-8787}"
 CONFIG_DIR="${CONFIG_DIR:-/app/.config}"
+UPLOAD_DIR="${UPLOAD_DIR:-/app/data/uploads}"
 AUTO_MIGRATE="${AUTO_MIGRATE:-true}"
 AUTO_SEED="${AUTO_SEED:-false}"
-AUTO_CRON="${AUTO_CRON:-false}"
+AUTO_CRON="${AUTO_CRON:-true}"
 
 ENV_KEYS="
 NODE_ENV
 DATABASE_URL
-CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE
+UPLOAD_DIR
 JWT_SECRET
 JWT_ISSUER
 SESSION_COOKIE_NAME
@@ -65,6 +58,12 @@ PUBLIC_APP_NAME
 PUBLIC_TZ
 DEFAULT_CITY
 WS_TOKEN_SECRET
+WS_GATEWAY_URL
+WS_INTERNAL_TOKEN
+WS_PUBLIC_BASE_URL
+WS_ALLOWED_ORIGINS
+INTERNAL_HOST
+INTERNAL_PORT
 CORS_ALLOWED_ORIGINS
 CHAT_IMAGE_PUBLIC_BASE_URL
 MIDTRANS_SERVER_KEY
@@ -97,12 +96,12 @@ fi
 SECRETS_FILE="$CONFIG_DIR/secrets.env"
 
 # Rahasia acak 48 byte (base64 → 64 karakter, melewati batas minimal 32 byte
-# JWT_SECRET). openssl dipakai bila ada; selain itu lewat Bun (selalu ada di image).
+# JWT_SECRET). openssl dipakai bila ada; image runtime juga punya Node.
 new_secret() {
   if command -v openssl >/dev/null 2>&1; then
     openssl rand -base64 48 | tr -d '\n'
   else
-    bun -e "const { randomBytes } = require('node:crypto'); console.log(randomBytes(48).toString('base64'))"
+    node -e "const { randomBytes } = require('node:crypto'); console.log(randomBytes(48).toString('base64'))"
   fi
 }
 
@@ -149,6 +148,15 @@ ensure_secret() {
 
 ensure_secret JWT_SECRET
 ensure_secret WS_TOKEN_SECRET
+# Token bersama admin_api ↔ gateway WebSocket Go (`ws_gateway`). Gateway membaca
+# nilai yang sama dari volume `admin-config` (lihat ws_gateway/config.go).
+ensure_secret WS_INTERNAL_TOKEN
+
+# Berkas gambar (chat + aset driver) ditulis ke disk. Volume yang salah ownership
+# membuat unggahan gagal 503, jadi diperiksa lebih awal dengan pesan yang jelas.
+if ! mkdir -p "$UPLOAD_DIR" 2>/dev/null; then
+  echo "==> $UPLOAD_DIR tidak bisa dibuat; unggahan gambar akan gagal (503)" >&2
+fi
 
 # .env ditulis ulang dari environment container supaya perintah manual di dalam
 # kontainer menemukan nilai yang sama seperti runtime. Kalau .env dipasang
@@ -166,32 +174,28 @@ if [ ! -f .env ] || [ -w .env ]; then
 fi
 
 # ---------------------------------------------------------------------------
-# 2) Koneksi Hyperdrive lokal: diturunkan dari DATABASE_URL bila tidak diset
-#    eksplisit. Ini yang membuat runtime terhubung ke Postgres tanpa database
-#    apa pun di dalam image (DATABASE_URL ikut terbaca sebagai fallback).
+# 2) Ringkasan target koneksi (kredensial disamarkan) + pemeriksaan hasil build.
 # ---------------------------------------------------------------------------
-if [ -z "${CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE:-}" ] &&
-  [ -n "${DATABASE_URL:-}" ]; then
-  export CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE="$DATABASE_URL"
-fi
-
-# Ringkasan target koneksi tanpa membocorkan kredensial ke log.
 if [ -n "${DATABASE_URL:-}" ]; then
   echo "==> Database: $(printf '%s' "$DATABASE_URL" | sed -E 's#//[^@]*@#//***@#')"
 else
-  echo "==> Database: DATABASE_URL kosong — request yang memakai db akan gagal" >&2
+  echo "==> Database: DATABASE_URL kosong — server tidak akan bisa melayani API" >&2
+fi
+
+if [ ! -f dist/server/entry.mjs ]; then
+  echo "==> dist/server/entry.mjs tidak ada — image tidak berisi hasil build" >&2
+  exit 1
 fi
 
 # ---------------------------------------------------------------------------
-# 3) Migrasi skema otomatis sebelum server mulai — ke database DATABASE_URL
-#    (Postgres lokal milik compose atau Postgres eksternal). Retry singkat
-#    menutup celah saat Postgres baru saja menerima koneksi pertama.
+# 3) Migrasi skema otomatis sebelum server mulai. Retry singkat menutup celah
+#    saat Postgres baru saja menerima koneksi pertama.
 # ---------------------------------------------------------------------------
 if [ "$AUTO_MIGRATE" = "true" ]; then
   if [ -n "${DATABASE_URL:-}" ]; then
     echo "==> drizzle-kit migrate (target: DATABASE_URL)"
     attempt=1
-    while ! bun run db:migrate; do
+    while ! ./node_modules/.bin/drizzle-kit migrate; do
       if [ "$attempt" -ge 10 ]; then
         echo "==> Migrasi gagal setelah $attempt percobaan — container dihentikan" >&2
         exit 1
@@ -210,25 +214,12 @@ fi
 #     tidak pernah jalan otomatis.
 # ---------------------------------------------------------------------------
 if [ "$AUTO_SEED" = "true" ] && [ -n "${DATABASE_URL:-}" ]; then
-  echo "==> AUTO_SEED aktif: bun run db:seed"
-  bun run db:seed
+  echo "==> AUTO_SEED aktif: tsx src/db/seed.ts"
+  ./node_modules/.bin/tsx src/db/seed.ts
 fi
 
 # ---------------------------------------------------------------------------
-# 4) State lokal (objek R2 + SQLite Durable Object) ada di .wrangler/state.
-#    Kalau direktori tidak tertulis (mis. volume dengan ownership salah),
-#    pindahkan ke /tmp — hanya state yang hilang saat kontainer dibuat ulang.
-# ---------------------------------------------------------------------------
-if ! mkdir -p .wrangler 2>/dev/null || ! touch .wrangler/.write-test 2>/dev/null; then
-  echo "==> .wrangler tidak tertulis; state dipindah ke /tmp/wrangler-state" >&2
-  mkdir -p /tmp/wrangler-state
-  export PERSIST_PATH="/tmp/wrangler-state"
-else
-  rm -f .wrangler/.write-test
-fi
-
-# ---------------------------------------------------------------------------
-# 5) Perintah manual (`docker compose run --rm admin_api bun run db:seed`)
+# 4) Perintah manual (`docker compose run --rm admin_api npm run db:seed`)
 #    dijalankan setelah config/migrasi, bukan diganti server.
 # ---------------------------------------------------------------------------
 if [ "$#" -gt 0 ]; then
@@ -237,18 +228,8 @@ if [ "$#" -gt 0 ]; then
 fi
 
 # ---------------------------------------------------------------------------
-# 6) Cron Trigger: Miniflare (dan wrangler dev) tidak menembak `scheduled()`
-#    otomatis. Kalau AUTO_CRON=true, picu handler terjadwal (offer-scheduler)
-#    tiap menit lewat endpoint bawaan Miniflare.
+# 5) Server aplikasi: HTTP + aset + WebSocket realtime + penjadwal tawaran.
 # ---------------------------------------------------------------------------
-if [ "$AUTO_CRON" = "true" ]; then
-  echo "==> AUTO_CRON aktif: handler terjadwal dipicu tiap 60 detik"
-  (
-    while sleep 60; do
-      bun -e "fetch('http://127.0.0.1:${PORT}/cdn-cgi/local/scheduled').catch(() => {})"
-    done
-  ) &
-fi
-
-echo "==> Miniflare (workerd) di 0.0.0.0:${PORT}"
-exec bun docker/serve.mjs
+echo "==> Server Node di 0.0.0.0:${PORT} (AUTO_CRON=${AUTO_CRON})"
+export AUTO_CRON
+exec node --import tsx src/server/main.ts

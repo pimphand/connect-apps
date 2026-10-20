@@ -1,5 +1,3 @@
-import { AsyncLocalStorage } from 'node:async_hooks';
-
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 
@@ -7,24 +5,18 @@ import { env } from '@/env';
 
 import * as schema from './schema';
 
-/** Binding Cloudflare yang tersedia di `cloudflare:workers`. */
-export interface DatabaseRuntimeEnv {
-  HYPERDRIVE?: { connectionString: string } | undefined;
-}
-
 // Tanpa anotasi balik ke Database: ReturnType<typeof createDb> akan melingkar.
 function createDb(connectionString: string) {
-  // Hyperdrive sudah mengelola pooling koneksi di sisi Cloudflare, jadi yang kita
-  // butuh hanya koneksi "segar" per query:
-  // - maxUses: 1 -> socket dihancurkan setelah sekali pakai, sehingga tidak pernah
-  //   dipakai lintas request context di isolate Workers (penyebab error
-  //   "Workers runtime canceled this request ... code had hung").
-  // - connectionTimeoutMillis/query_timeout -> gagal cepat, bukan menggantung.
+  // Di VPS aplikasi berjalan sebagai satu proses panjang umur, jadi cukup satu pool
+  // bersama untuk seluruh request (dulu satu pool per request karena isolate Workers
+  // tidak boleh memakai koneksi lintas request).
+  //
+  // connectionTimeoutMillis/query_timeout membuat kegagalan jaringan terlihat cepat,
+  // bukan menggantung sampai klien menyerah.
   const pool = new Pool({
     connectionString,
     max: 10,
-    maxUses: 1,
-    allowExitOnIdle: true,
+    idleTimeoutMillis: 30_000,
     connectionTimeoutMillis: 10_000,
     query_timeout: 15_000,
   });
@@ -33,49 +25,21 @@ function createDb(connectionString: string) {
 
 export type Database = ReturnType<typeof createDb>;
 
-// Fallback jangka panjang untuk skrip luar request (tsx: db:migrate, db:seed, dll).
-let fallback: Database | null = null;
-if (env.DATABASE_URL) fallback = createDb(env.DATABASE_URL);
-
-/**
- * Satu pool per request. Pool global yang dipakai lintas request di isolate
- * Cloudflare membuat promise di dalam pg selesai di request context lain, sehingga
- * runtime membatalkan request ("code had hung"). Store ini menempel pada semua
- * async resource yang dibuat selama request berjalan, termasuk rendering streaming.
- */
-const requestScope = new AsyncLocalStorage<Database>();
-
-/**
- * Jalankan `fn` dengan scope database milik request sendiri.
- * Dipanggil middleware tiap request: di Cloudflare koneksi lewat binding HYPERDRIVE,
- * fallback ke DATABASE_URL (dev lokal & skrip).
- */
-export async function runWithDatabase<T>(
-  runtimeEnv: DatabaseRuntimeEnv | undefined,
-  fn: () => Promise<T>,
-): Promise<T> {
-  const connectionString = runtimeEnv?.HYPERDRIVE?.connectionString ?? env.DATABASE_URL;
-
-  // Tanpa koneksi: tetap jalankan request; `resolve()` akan melempar hanya jika
-  // ada kode yang benar-benar memakai `db`.
-  if (!connectionString) return await fn();
-
-  return await requestScope.run(createDb(connectionString), fn);
-}
+let database: Database | null = null;
 
 function resolve(): Database {
-  const scoped = requestScope.getStore();
-  if (scoped) return scoped;
-  if (fallback) return fallback;
+  if (!env.DATABASE_URL) {
+    throw new Error('Database belum terhubung: DATABASE_URL tidak tersedia.');
+  }
 
-  throw new Error(
-    'Database belum terhubung: binding HYPERDRIVE (Cloudflare) atau DATABASE_URL (lokal) tidak tersedia.',
-  );
+  database ??= createDb(env.DATABASE_URL);
+  return database;
 }
 
 /**
- * Proxy agar pemakaian `db.select(...)` tetap sama seperti sebelumnya, tetapi
- * menunjuk ke pool milik request yang sedang berjalan (atau fallback untuk skrip).
+ * Proxy agar pemakaian `db.select(...)` tetap sama dari mana pun, tetapi koneksi baru
+ * dibuat saat benar-benar dipakai — `db:seed` dan unit test tidak membuka pool hanya
+ * karena modulnya diimpor.
  */
 export const db: Database = new Proxy({} as Database, {
   get(_target, property) {
@@ -91,3 +55,14 @@ export const db: Database = new Proxy({} as Database, {
     return Reflect.set(target, property, value, target);
   },
 });
+
+/** Menutup pool — dipakai saat shutdown supaya koneksi tidak menggantung. */
+export async function closeDatabase(): Promise<void> {
+  if (!database) return;
+
+  const closing = database;
+  database = null;
+
+  // Pool milik drizzle tidak diekspos langsung; `$client` menunjuk instance pg Pool-nya.
+  await (closing as unknown as { $client: Pool }).$client.end();
+}

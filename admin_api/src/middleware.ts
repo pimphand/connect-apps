@@ -1,9 +1,6 @@
 import type { APIContext } from 'astro';
 import { defineMiddleware } from 'astro:middleware';
-// Binding Cloudflare (HYPERDRIVE) — `Astro.locals.runtime.env` sudah dihapus di Astro 6.
-import { env as cloudflareEnv } from 'cloudflare:workers';
 
-import { runWithDatabase, type DatabaseRuntimeEnv } from '@/db/client';
 import {
   resolveDashboardSession,
   sessionCookieName,
@@ -58,74 +55,71 @@ export const onRequest = defineMiddleware(async (context, next) => {
   context.locals.requestId = requestId;
   context.locals.staff = null;
 
-  // Di Cloudflare, koneksi DB disediakan binding Hyperdrive (bukan DATABASE_URL).
-  // Satu pool per request: pool global dipakai lintas request context di isolate
-  // Workers dan membuat request sesekali menggantung (lihat src/db/client.ts).
-  return runWithDatabase(cloudflareEnv as DatabaseRuntimeEnv, () =>
-    runWithRequestId(requestId, async () => {
-      try {
-        if (STAFF_ONLY_PREFIXES.some((prefix) => pathname.startsWith(prefix))) {
-          const staff = await resolveStaffSession(context.request);
+  // Koneksi database memakai satu pool proses (lihat src/db/client.ts) — di VPS tidak
+  // ada binding Hyperdrive maupun isolate per request.
+  return runWithRequestId(requestId, async () => {
+    try {
+      if (STAFF_ONLY_PREFIXES.some((prefix) => pathname.startsWith(prefix))) {
+        const staff = await resolveStaffSession(context.request);
 
-          if (!staff) {
-            if (isApiRequest) return withHeaders(fail(unauthorized()), requestId, corsOrigin);
-            return context.redirect(
-              `/login?next=${encodeURIComponent(pathname + context.url.search)}`,
-            );
-          }
-
-          context.locals.staff = staff;
+        if (!staff) {
+          if (isApiRequest) return withHeaders(fail(unauthorized()), requestId, corsOrigin);
+          return context.redirect(
+            `/login?next=${encodeURIComponent(pathname + context.url.search)}`,
+          );
         }
 
-        // Pesan sekali-tampil diambil **dan dihapus** di sini, sebelum halaman dirender.
-        // Kalau pembacaan dilakukan di komponen, runtime Cloudflare bisa sudah men-flush header
-        // response saat komponen jalan sehingga `Set-Cookie` penghapusnya hilang dan pesan itu
-        // muncul lagi di setiap muat ulang. Hanya permintaan halaman (bukan API) yang perlu pesan.
-        context.locals.flash = isApiRequest ? null : consumeFlash(context.cookies);
-
-        const response = await next();
-        logRequest(context, response.status, startedAt);
-
-        return withHeaders(response, requestId, corsOrigin);
-      } catch (error) {
-        const duration = Date.now() - startedAt;
-        const status = isAppError(error) ? error.status : 500;
-
-        if (status >= 500) {
-          logger.error('request_failed', {
-            request_id: requestId,
-            route: pathname,
-            method: context.request.method,
-            status,
-            duration_ms: duration,
-            code: isAppError(error) ? error.code : 'UNEXPECTED_ERROR',
-            error: error instanceof Error ? error.message : String(error),
-            stack: error instanceof Error ? error.stack : undefined,
-          });
-        } else {
-          logger.warn('request_rejected', {
-            request_id: requestId,
-            route: pathname,
-            method: context.request.method,
-            status,
-            duration_ms: duration,
-            code: isAppError(error) ? error.code : 'UNEXPECTED_ERROR',
-          });
-        }
-
-        if (isApiRequest) return withHeaders(fail(error), requestId, corsOrigin);
-
-        return withHeaders(
-          new Response(errorPage(status), {
-            status,
-            headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
-          }),
-          requestId,
-          corsOrigin,
-        );
+        context.locals.staff = staff;
       }
-    }),
-  );
+
+      // Pesan sekali-tampil diambil **dan dihapus** di sini, sebelum halaman dirender.
+      // Kalau pembacaan dilakukan di komponen, runtime Cloudflare bisa sudah men-flush header
+      // response saat komponen jalan sehingga `Set-Cookie` penghapusnya hilang dan pesan itu
+      // muncul lagi di setiap muat ulang. Hanya permintaan halaman (bukan API) yang perlu pesan.
+      context.locals.flash = isApiRequest ? null : consumeFlash(context.cookies);
+
+      const response = await next();
+      logRequest(context, response.status, startedAt);
+
+      return withHeaders(response, requestId, corsOrigin);
+    } catch (error) {
+      const duration = Date.now() - startedAt;
+      const status = isAppError(error) ? error.status : 500;
+
+      if (status >= 500) {
+        logger.error('request_failed', {
+          request_id: requestId,
+          route: pathname,
+          method: context.request.method,
+          status,
+          duration_ms: duration,
+          code: isAppError(error) ? error.code : 'UNEXPECTED_ERROR',
+          error: error instanceof Error ? error.message : String(error),
+          stack: error instanceof Error ? error.stack : undefined,
+        });
+      } else {
+        logger.warn('request_rejected', {
+          request_id: requestId,
+          route: pathname,
+          method: context.request.method,
+          status,
+          duration_ms: duration,
+          code: isAppError(error) ? error.code : 'UNEXPECTED_ERROR',
+        });
+      }
+
+      if (isApiRequest) return withHeaders(fail(error), requestId, corsOrigin);
+
+      return withHeaders(
+        new Response(errorPage(status), {
+          status,
+          headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
+        }),
+        requestId,
+        corsOrigin,
+      );
+    }
+  });
 });
 
 async function resolveStaffSession(request: Request): Promise<StaffPrincipal | null> {

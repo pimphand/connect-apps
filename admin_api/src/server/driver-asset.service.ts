@@ -15,13 +15,14 @@ import {
 } from './image-bucket.service';
 
 /**
- * Foto profil dan dokumen driver di R2.
+ * Foto profil dan dokumen driver di penyimpanan berkas server.
  *
  * Yang membedakan keduanya bukan tempatnya (satu bucket), melainkan **siapa yang boleh
  * membukanya**:
  *
- * - **Foto profil** boleh disajikan lewat alamat publik bucket kalau dikonfigurasi — ia memang
- *   akan terlihat di layar penumpang begitu driver menerima order.
+ * - **Foto profil** boleh disajikan lewat alamat publik (`CHAT_IMAGE_PUBLIC_BASE_URL`, mis. CDN
+ *   di depan volume ini) kalau dikonfigurasi — ia memang akan terlihat di layar penumpang
+ *   begitu driver menerima order.
  * - **Dokumen** (KTP/SIM/STNK) tidak pernah lewat alamat publik, titik. Kalau ditaruh di sana,
  *   siapa pun yang pernah melihat tautannya bisa membuka identitas driver, dan tautan seperti
  *   itu tidak pernah kedaluwarsa. Karena itu berkasnya hanya keluar lewat Worker setelah hak

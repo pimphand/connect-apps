@@ -2,12 +2,10 @@
  * Keputusan murni satu langkah lanjutan tawaran order (docs/phase3_rating.md §15.3).
  *
  * Dipisah dari `offer-scheduler.service.ts` supaya bisa diuji tanpa database, kanal, maupun
- * waktu nyata — dan supaya cron serta alarm Durable Object benar-benar memakai aturan yang sama.
+ * waktu nyata — dan supaya timer per order serta penjadwal berkala memakai aturan yang sama.
  */
 export type OfferAdvancePlan =
-  | { action: 'stop' }
-  | { action: 'broadcast' }
-  | { action: 'wave'; wave: number };
+  { action: 'stop' } | { action: 'broadcast' } | { action: 'wave'; wave: number };
 
 /**
  * Langkah berikutnya untuk satu order setelah gelombang berjalan habis.
