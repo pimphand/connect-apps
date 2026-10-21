@@ -12,8 +12,11 @@ import { runOfferScheduler } from '@/server/offer-scheduler.service';
  *
  * Dua listener dalam satu proses Node:
  *
- *   1. **HTTP publik** — handler Astro (adapter `@astrojs/node`, mode `middleware`)
- *      dipasang di server HTTP ini, ditambah penyajian aset `dist/client`.
+ *   1. **HTTP aplikasi** — handler Astro (adapter `@astrojs/node`, mode `middleware`)
+ *      dipasang di server HTTP ini, ditambah penyajian aset `dist/client`. Port ini
+ *      hanya di-publish ke loopback host; Nginx yang menjadi pintu masuk publik dan
+ *      mengakhiri TLS (lihat `docker/nginx.conf.example`), jadi `TRUST_PROXY` aktif
+ *      secara bawaan dan `x-forwarded-proto: https` dipercaya (lihat di bawah).
  *   2. **HTTP internal** (`INTERNAL_HOST`/`INTERNAL_PORT`, tidak dipublikasikan compose) —
  *      satu endpoint: `POST /internal/channel/authorize`. Gateway WebSocket Go memanggilnya
  *      untuk memverifikasi tiket + kepemilikan order **sebelum** menerima upgrade, sehingga
@@ -40,6 +43,33 @@ const CLIENT_DIR = resolve('dist/client');
 
 const CRON_ENABLED = (process.env.AUTO_CRON ?? 'true') !== 'false';
 const CRON_INTERVAL_MS = 60_000;
+
+/**
+ * Nginx di host mengakhiri TLS lalu meneruskan `x-forwarded-proto: https`.
+ *
+ * Adapter `@astrojs/node` menentukan protokol request hanya dari `req.socket.encrypted`
+ * (bukan header proxy), jadi tanpa penyesuaian ini semua request dari Nginx dianggap
+ * `http://…`. Akibatnya: cek same-origin menolak POST dashboard dengan `403`, cookie
+ * pesan sekali-tampil (flash) tidak memakai `Secure`, dan URL tiket kanal memakai
+ * `ws://` bukan `wss://`.
+ *
+ * Aman karena port 8787 hanya di-publish ke loopback host (lihat docker-compose.yml),
+ * sehingga satu-satunya pengirim header ini adalah reverse proxy di mesin yang sama.
+ * Set `TRUST_PROXY=false` kalau server dibuka langsung tanpa reverse proxy.
+ */
+const TRUST_PROXY = (process.env.TRUST_PROXY ?? 'true') !== 'false';
+
+function applyForwardedProto(req: IncomingMessage): void {
+  if (!TRUST_PROXY) return;
+
+  const header = req.headers['x-forwarded-proto'];
+  const forwarded = (Array.isArray(header) ? header[0] : header)?.split(',')[0]?.trim().toLowerCase();
+  if (forwarded !== 'https') return;
+
+  // Nilai inilah yang dibaca `createRequestFromNodeRequest()` milik Astro.
+  const socket = req.socket as IncomingMessage['socket'] & { encrypted?: boolean };
+  socket.encrypted = true;
+}
 
 const MAX_INTERNAL_BODY_BYTES = 16 * 1024;
 
@@ -95,6 +125,17 @@ function serveStatic(req: IncomingMessage, res: ServerResponse): boolean {
   const target = resolve(join(CLIENT_DIR, pathname));
   // Batas direktori: nama berkas dari URL tidak boleh keluar dari dist/client.
   if (!target.startsWith(CLIENT_DIR + sep)) return false;
+
+  // `public/adminer.php` ikut tersalin ke `dist/client`, tetapi server Node bukan
+  // pengeksekusi PHP: melayaninya berarti membocorkan isi skrip apa adanya, dan
+  // meneruskannya ke Astro hanya menghasilkan `500`. Jawab `404` di sini supaya
+  // jalur yang salah gagal dengan jelas. Halaman Adminer hanya boleh masuk lewat
+  // Nginx → php-fpm (docker/nginx.conf.example).
+  if (extname(target).toLowerCase() === '.php') {
+    res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
+    res.end('Not Found');
+    return true;
+  }
 
   const info = statSync(target, { throwIfNoEntry: false });
   if (!info?.isFile()) return false;
@@ -238,6 +279,8 @@ async function handleInternalRequest(req: IncomingMessage, res: ServerResponse):
 }
 
 const server = createServer((req, res) => {
+  applyForwardedProto(req);
+
   if (serveStatic(req, res)) return;
 
   handler(req, res, (error?: unknown) => {

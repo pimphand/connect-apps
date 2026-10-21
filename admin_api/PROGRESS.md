@@ -2958,3 +2958,69 @@ Event tetap **best-effort** (timeout 3 dtk, gagal hanya dicatat) seperti sebelum
   dibuat ulang dengan token yang sama.
 - Kanal realtime hanya hidup di stack Docker/`bun run preview` (server runtime). `astro dev`
   tetap tidak menjalankan gateway maupun penjadwal.
+
+## Port tidak terekspos + Adminer lewat Nginx (21 Okt 2026)
+
+Permintaan: `http://<ip-vps>:8787` tidak boleh bisa dibuka dari internet karena VPS akan
+memakai Nginx, dan Adminer disediakan di `public/adminer.php`.
+
+### Yang berubah
+
+| Berkas | Perubahan |
+| --- | --- |
+| `docker-compose.yml` | Semua `ports` diberi prefiks `127.0.0.1:` — `8787` (aplikasi), `8090` (gateway), `5433` (Postgres). Komentar menjelaskan kenapa prefiks itu wajib |
+| `docker/nginx.conf.example` | **Baru**: vhost TLS `admin.<domain>` (proxy ke `127.0.0.1:8787`) dan `ws.<domain>` (upgrade ke `127.0.0.1:8090`), plus `location = /adminer.php` → php-fpm |
+| `src/server/main.ts` | `TRUST_PROXY` (bawaan `true`): `x-forwarded-proto: https` dari Nginx diubah menjadi `socket.encrypted = true` sebelum Astro membaca request; `serveStatic()` menolak `.php` dengan `404` |
+| `public/adminer.php` | **Baru**: pembungkus tipis yang memuat inti Adminer (`ADMINER_CORE`, `adminer-core.php`, paket distro) + header `no-store`/`noindex`/`nosniff` |
+| `.dockerignore` | `public/adminer.php` tidak ikut konteks build — Adminer dijalankan php-fpm di host, image Node tidak perlu berkasnya |
+| `.env.example` | Catatan bahwa port hanya loopback, plus `TRUST_PROXY` |
+| `docker/entrypoint.sh` | `TRUST_PROXY` diteruskan dari environment ke `.env` runtime |
+
+Kenapa `127.0.0.1:` dan bukan sekadar `8787:8787`: Docker memasang aturan DNAT langsung di
+iptables, jadi port yang di-publish **menembus** ufw/firewalld. Tanpa prefiks loopback, API
+terbuka ke internet tanpa TLS meskipun firewall host terlihat tertutup.
+
+### Kenapa `TRUST_PROXY` perlu
+
+Adapter `@astrojs/node` menurunkan protokol request hanya dari `req.socket.encrypted`,
+bukan header proxy. Tanpa penyesuaian, semua request dari Nginx dianggap `http://…`:
+cek same-origin menolak `POST` dashboard (`403`), cookie flash tidak `Secure`, dan tiket
+kanal memakai `ws://`. `applyForwardedProto()` menyalin `x-forwarded-proto: https` ke
+`socket.encrypted` sebelum handler Astro dipanggil. Aman karena port 8787 hanya loopback,
+jadi satu-satunya pengirim header itu adalah Nginx di mesin yang sama; set
+`TRUST_PROXY=false` kalau server dibuka langsung.
+
+### Adminer
+
+`public/adminer.php` **bukan** halaman yang dilayani aplikasi: server Node tidak punya
+pengeksekusi PHP, dan menyajikan berkasnya apa adanya akan membocorkan skrip. Karena itu
+`serveStatic()` membalas `404` untuk `.php`, dan satu-satunya jalan masuk adalah Nginx →
+php-fpm:
+
+```bash
+sudo apt install adminer php-fpm
+sudo mkdir -p /var/www/connect
+sudo cp admin_api/public/adminer.php /var/www/connect/adminer.php
+# lalu salin blok `location = /adminer.php` dari docker/nginx.conf.example
+sudo nginx -t && sudo systemctl reload nginx
+```
+
+Tanpa `auth_basic`, siapa pun yang tahu URL-nya melihat halaman login Adminer (hanya form
+login; kredensial tetap dibutuhkan). Dua baris `auth_basic` disediakan sebagai komentar di
+contoh konfigurasi. Login memakai `127.0.0.1:5433` (Postgres compose dari host) atau
+`db:5432` dari dalam jaringan compose.
+
+### Verifikasi
+
+| Pemeriksaan | Hasil |
+| --- | --- |
+| `docker compose config` | ✅ ketiga port ber-`host_ip: 127.0.0.1` (`8787`, `8090`, `5433`) |
+| Nginx + php-fpm 8.4 lokal (konfigurasi contoh, PHP 8.4.25) | ✅ `GET /adminer.php` `200`, `<title>Login - Adminer</title>`, `X-Robots-Tag: noindex`, cookie `Secure; HttpOnly; SameSite=lax` |
+| `php -l public/adminer.php` | ✅ tidak ada error sintaks |
+| `GET /adminer.php` di server Node (`:8795`) | ✅ `404 Not Found` (isi skrip tidak pernah terkirim); `/_astro/*.css` tetap `200` |
+| `TRUST_PROXY` postur CSRF | ✅ `POST /api/auth/login` + `Origin: https://admin.connect.id` → `403` tanpa header proxy, lolos cek (lanjut ke handler, `500` karena DB uji tidak ada) saat `x-forwarded-proto: https` dikirim |
+| `bun run check` / `bun run lint` / `bun run test` | ✅ 0 errors / bersih / **493/493** (314 berkas) |
+| `bun run build` | ✅ `dist/client` tetap memuat `adminer.php` (ditolak `serveStatic`) |
+
+Catatan: uji Nginx memakai biner Nginx + php-fpm dari Herd di folder sementara, bukan VPS;
+yang belum diuji di sini adalah `systemctl reload nginx` dan sertifikat Let's Encrypt nyata.

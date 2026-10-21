@@ -1,0 +1,126 @@
+# =============================================================================
+# Contoh konfigurasi Nginx di HOST untuk Connect Admin API.
+#
+# Container tidak lagi membuka port ke internet: `docker-compose.yml` mem-publish
+#   127.0.0.1:8787  → admin_api (HTTP + aset + API dashboard/mobile)
+#   127.0.0.1:8090  → ws_gateway (kanal WebSocket realtime)
+#   127.0.0.1:5433  → Postgres (hanya untuk tooling di host)
+# Nginx di host yang menjadi satu-satunya pintu masuk, memegang TLS, lalu
+# meneruskan ke port loopback di atas.
+#
+# Pakai:
+#   1. Ganti `admin.connect.id` / `ws.connect.id` dengan domain Anda, dan arahkan
+#      ssl_certificate ke sertifikat yang berlaku (mis. certbot Let's Encrypt).
+#   2. Simpan sebagai /etc/nginx/conf.d/connect.conf (blok `map` di bawah harus ada
+#      di konteks `http`; conf.d sudah berada di dalamnya).
+#   3. `nginx -t && systemctl reload nginx`.
+#   4. Di `.env` compose, isi WS_PUBLIC_BASE_URL=wss://ws.connect.id supaya URL tiket
+#      kanal menunjuk ke gateway, bukan ke host aplikasi. Kalau gateway memakai host
+#      sendiri, daftarkan juga origin dashboard di WS_ALLOWED_ORIGINS
+#      (mis. WS_ALLOWED_ORIGINS=https://admin.connect.id).
+#
+# Adminer (opsional) ikut di domain admin di `/adminer.php`, dilayani php-fpm host —
+# lihat blok `location = /adminer.php` di bawah untuk persiapan berkasnya.
+#
+# Verifikasi tidak terekspos dari luar (jalankan dari mesin lain):
+#   curl -m 5 http://<ip-vps>:8787/api/health   # harus connection refused/timeout
+#   curl -m 5 http://<ip-vps>:8090/healthz      # harus connection refused/timeout
+# Dari VPS sendiri (lewat Nginx) harus 200:
+#   curl -sS https://admin.connect.id/api/health
+# =============================================================================
+
+# Hanya disetup kalau klien meminta upgrade; dipakai blok WebSocket di bawah.
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
+# --- Aplikasi (dashboard + /api/v1) ------------------------------------------
+server {
+    listen 80;
+    listen [::]:80;
+    server_name admin.connect.id;
+
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    server_name admin.connect.id;
+
+    ssl_certificate     /etc/letsencrypt/live/admin.connect.id/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/admin.connect.id/privkey.pem;
+
+    # Unggahan terbesar 8 MB (dokumen driver); beri ruang untuk overhead multipart.
+    # Tanpa ini Nginx membalas 413 dan aplikasi tidak pernah menerima berkasnya.
+    client_max_body_size 12m;
+
+    # `X-Forwarded-Proto` dibaca server (TRUST_PROXY) untuk cek same-origin, cookie
+    # flash `Secure`, dan URL tiket kanal. Jangan biarkan klien menimpanya: header di
+    # blok ini selalu menang atas header kiriman klien.
+    proxy_set_header Host              $host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+    proxy_set_header X-Real-IP         $remote_addr;
+
+    location / {
+        proxy_pass http://127.0.0.1:8787;
+        proxy_http_version 1.1;
+        proxy_read_timeout 60s;
+    }
+
+    # --- Adminer (php-fpm di host) --------------------------------------------
+    # Server Node menolak melayani `.php` (lihat serveStatic() di
+    # src/server/main.ts), jadi Adminer hanya hidup di jalur ini.
+    #
+    # Siapkan berkasnya di host (bukan di dalam container):
+    #   sudo apt install adminer php-fpm
+    #   sudo mkdir -p /var/www/connect
+    #   sudo cp admin_api/public/adminer.php /var/www/connect/adminer.php
+    # Lalu sesuaikan versi socket di bawah (`php -v` untuk melihat versinya).
+    #
+    # Tanpa `auth_basic`: siapa pun yang tahu URL-nya bisa membuka halaman login
+    # Adminer. Tambahkan dua baris berikut di dalam blok ini kalau VPS sudah berisi
+    # data sungguhan (buat berkasnya dengan `htpasswd -c /etc/nginx/.htpasswd admin`):
+    #   auth_basic           "Adminer";
+    #   auth_basic_user_file /etc/nginx/.htpasswd;
+    location = /adminer.php {
+        root  /var/www/connect;
+        include snippets/fastcgi-php.conf;
+        fastcgi_pass unix:/run/php/php8.3-fpm.sock;
+    }
+}
+
+# --- Gateway WebSocket --------------------------------------------------------
+# Host terpisah membuat jalur kanal tidak bercampur dengan halaman aplikasi.
+server {
+    listen 80;
+    listen [::]:80;
+    server_name ws.connect.id;
+
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    server_name ws.connect.id;
+
+    ssl_certificate     /etc/letsencrypt/live/ws.connect.id/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/ws.connect.id/privkey.pem;
+
+    location / {
+        proxy_pass http://127.0.0.1:8090;
+        proxy_http_version 1.1;
+        proxy_set_header Host       $host;
+        proxy_set_header Upgrade    $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+
+        # Socket berumur panjang: heartbeat klien tiap 30 dtk, jadi timeout besar
+        # mencegah Nginx memutus koneksi yang sebenarnya sehat.
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+        proxy_buffering off;
+    }
+}

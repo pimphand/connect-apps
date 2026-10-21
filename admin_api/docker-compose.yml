@@ -16,6 +16,14 @@
 # dengan Postgres yang mungkin sudah jalan di mesin host. Untuk memakai Postgres
 # eksternal (mis. sudah ada di VPS yang sama atau database terkelola): hapus/comment
 # dua baris DATABASE_URL di blok `environment` admin_api, lalu isi DATABASE_URL di .env.
+#
+# SEMUA PORT YANG DI-PUBLISH HANYA DI LOOPBACK HOST (127.0.0.1). Satu-satunya pintu
+# masuk dari internet adalah Nginx di host (contoh konfigurasi:
+# docker/nginx.conf.example) yang meneruskan ke 127.0.0.1:8787 (HTTP) dan
+# 127.0.0.1:8090 (WebSocket). Artinya http://<ip-vps>:8787 TIDAK bisa dibuka dari luar.
+# Jangan menghapus prefiks `127.0.0.1:` pada baris `ports`: port yang di-publish Docker
+# dipasang langsung di iptables/netfilter dan menembus ufw/firewalld, jadi menulis
+# "8787:8787" saja sama dengan membuka API ke seluruh internet tanpa TLS.
 name: connect-admin
 
 services:
@@ -32,9 +40,10 @@ services:
     ports:
       # Kredensial & database mengikuti POSTGRES_* di atas. Dipakai juga oleh
       # tooling di host (psql, TablePlus, `bun run db:studio`): connect ke
-      # localhost:5433 dengan user/password/db yang sama. Di VPS produksi baris
-      # ini boleh dihapus supaya database tidak terbuka ke internet.
-      - "${DB_PORT:-5433}:5432"
+      # localhost:5433 dengan user/password/db yang sama. Loopback saja, jadi
+      # database tidak pernah terbuka ke internet. Hapus baris ini di VPS yang
+      # tidak butuh akses dari host.
+      - "127.0.0.1:${DB_PORT:-5433}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -61,8 +70,14 @@ services:
       db:
         condition: service_healthy
     ports:
+      # Loopback saja: Nginx di host yang menjadi pintu masuk publik (lihat
+      # docker/nginx.conf.example). `docker compose port admin_api 8787` menampilkan
+      # 127.0.0.1:8787 — http://<ip-vps>:8787 tertutup dari internet.
       # Ubah lewat HOST_PORT di .env / shell, mis. HOST_PORT=8080.
-      - "${HOST_PORT:-8787}:8787"
+      #
+      # Server di dalam container tetap listen 0.0.0.0 (dibutuhkan port forwarding
+      # Docker); yang dibatasi adalah sisi host, bukan `HOST` di main.ts.
+      - "127.0.0.1:${HOST_PORT:-8787}:8787"
     env_file:
       # Opsional: clone bersih tanpa .env tetap bisa `docker compose up`.
       - path: .env
@@ -85,6 +100,11 @@ services:
       AUTO_SEED: "${AUTO_SEED:-false}"
       # Penjadwal tawaran in-process tiap menit (pengganti Cron Trigger).
       AUTO_CRON: "${AUTO_CRON:-true}"
+      # Nginx mengakhiri TLS dan mengirim `x-forwarded-proto: https`; server memakai
+      # header itu supaya request dianggap https (cek same-origin lolos, cookie flash
+      # `Secure`, URL tiket kanal memakai wss). Aman karena port 8787 hanya loopback.
+      # Set "false" kalau API dibuka langsung tanpa reverse proxy.
+      TRUST_PROXY: "${TRUST_PROXY:-true}"
     volumes:
       # Berkas gambar: harus persisten, kalau tidak semua foto hangus saat recreate.
       - uploads:/app/data/uploads
@@ -120,9 +140,10 @@ services:
       admin_api:
         condition: service_started
     ports:
-      # Port publik gateway untuk klien. Isi WS_PUBLIC_BASE_URL dengan alamat yang
-      # benar-benar dipakai klien (mis. wss://ws.domain-vps) supaya URL tiket cocok.
-      - "${WS_HOST_PORT:-8090}:8090"
+      # Loopback saja: Nginx meneruskan upgrade WebSocket ke 127.0.0.1:8090
+      # (lihat docker/nginx.conf.example, blok `ws.domain`). Isi WS_PUBLIC_BASE_URL
+      # dengan alamat publik gateway (mis. wss://ws.domain-vps) supaya URL tiket cocok.
+      - "127.0.0.1:${WS_HOST_PORT:-8090}:8090"
     environment:
       PORT: "8090"
       ADMIN_API_INTERNAL_URL: http://admin_api:8788

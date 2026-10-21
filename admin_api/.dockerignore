@@ -19,6 +19,11 @@ test-results
 .dev.vars
 .dev.vars.*
 
+# Adminer dijalankan php-fpm di host, bukan di image Node: berkasnya disalin ke
+# /var/www/connect (lihat komentar di public/adminer.php). Tanpa baris ini Astro
+# menyalinnya ke dist/client dan ikut ter-bake di image aplikasi.
+public/adminer.php
+
 # Berkas lain yang tidak dipakai runtime.
 *.log
 .DS_Store
