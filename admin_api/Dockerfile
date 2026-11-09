@@ -9,7 +9,8 @@
 #     memasang handler Astro, melayani aset dari dist/client, menyediakan API internal
 #     untuk gateway WebSocket, dan menjalankan penjadwal tawaran tiap menit.
 #   - Realtime:  container terpisah `ws_gateway` (Go, lihat ws_gateway/) memegang
-#     koneksi WebSocket; image ini tidak menerima upgrade sendiri.
+#     koneksi WebSocket; image ini tidak menerima upgrade sendiri. Setelah cutover
+#     recode, kanal realtime pindah ke `go_api` (docs/recode_api_golang.md).
 #   - Database: TIDAK ada di dalam image. Postgres adalah service terpisah:
 #     `docker-compose.yml` menjalankan Postgres lokal (service `db`) dan mengarahkan
 #     DATABASE_URL ke sana; di VPS produksi, DATABASE_URL boleh menunjuk Postgres

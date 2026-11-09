@@ -1,0 +1,6 @@
+# Artefak build lokal — dibangun ulang di image, tidak pernah di-commit.
+/connect-api
+/out
+*.test
+*.out
+.env

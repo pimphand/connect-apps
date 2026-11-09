@@ -12,6 +12,14 @@
 # Salin .env.example ke .env hanya kalau ingin menimpa nilai bawaan (Midtrans,
 # FCM, CORS, dsb.); nilai di .env menang atas nilai hasil generate.
 #
+# Dua peran di stack ini:
+#   admin_api  → frontend Astro (halaman /dashboard, /simulasi, /login) + /api/auth
+#                staf; sampai cutover juga masih melayani seluruh /api/v1.
+#   go_api     → backend Go (REST + WebSocket) hasil recode, lihat
+#                docs/recode_api_golang.md. Profil `go`, jadi TIDAK ikut
+#                `docker compose up` biasa:
+#                  docker compose --profile go up -d --build go_api
+#
 # Postgres lokal (`db`) terbit di HOST port 5433, bukan 5432, supaya tidak bentrok
 # dengan Postgres yang mungkin sudah jalan di mesin host. Untuk memakai Postgres
 # eksternal (mis. sudah ada di VPS yang sama atau database terkelola): hapus/comment
@@ -126,8 +134,63 @@ services:
       retries: 5
       start_period: 60s
 
+  # Backend Go (REST + WebSocket) — kerangka F1 (docs/recode_api_golang.md).
+  #
+  # Profil `go`: sengaja tidak menyala pada `docker compose up` biasa supaya
+  # stack Node tetap menjadi satu-satunya yang melayani trafik sampai cutover.
+  # REST di host 8081 (belum dipakai Nginx) dan WebSocket di host 8091, supaya
+  # gateway lama tetap bisa hidup di 8090 sebagai jalur rollback.
+  go_api:
+    profiles: ["go"]
+    build:
+      # Context terpisah: modul Go tidak ikut konteks build Node (lihat
+      # admin_api/.dockerignore) dan sebaliknya (go_api/.dockerignore).
+      context: ../go_api
+      dockerfile: Dockerfile
+    image: connect-go-api:latest
+    init: true
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      # Loopback saja, sama seperti service lain. Port ini baru diarahkan Nginx
+      # pada jendela cutover (§10 dokumen recode).
+      - "127.0.0.1:${GO_API_PORT:-8081}:8080"
+      - "127.0.0.1:${GO_WS_PORT:-8091}:8090"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      # Satu-satunya sumber koneksi: Postgres milik compose ini.
+      DATABASE_URL: "postgresql://${POSTGRES_USER:-connect}:${POSTGRES_PASSWORD:-connect}@db:5432/${POSTGRES_DB:-connect}"
+      PORT: "8080"
+      WS_PORT: "8090"
+      # Listener internal tidak di-publish; 0.0.0.0 hanya agar bisa dijangkau
+      # dari container lain di jaringan compose.
+      INTERNAL_HOST: 0.0.0.0
+      INTERNAL_PORT: "8088"
+      TRUST_PROXY: "${TRUST_PROXY:-true}"
+      # Penjadwal tawaran masih milik Node sampai cutover. Dua penjadwal pada
+      # database yang sama = tawaran & notifikasi dobel.
+      AUTO_CRON: "false"
+      BUILD_VERSION: "${BUILD_VERSION:-dev}"
+    volumes:
+      # Volume yang sama dengan container Node saat transisi, supaya gambar
+      # chat/dokumen tetap terbaca setelah upstream ditukar.
+      - uploads:/app/data/uploads
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    stop_grace_period: 15s
+
   # Gateway WebSocket (Go) — memegang koneksi realtime. Otorisasi tiket tetap di
   # admin_api; container ini hanya meneruskan keputusan itu dan menyiarkan event.
+  # Setelah recode selesai (F9), service ini dihapus: kanal realtime pindah ke
+  # listener 8090 milik go_api.
   ws_gateway:
     build:
       context: ./ws_gateway

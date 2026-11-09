@@ -1,0 +1,21 @@
+# Yang tidak perlu masuk konteks build Go.
+
+# VCS & artefak lokal
+.git
+.gitignore
+connect-api
+out
+*.test
+*.out
+*.log
+.DS_Store
+
+# Rahasia & data runtime
+.env
+.env.*
+!.env.example
+uploads
+data
+
+# Dokumentasi (dokumen proyek ada di ../docs, bukan di image)
+*.md
